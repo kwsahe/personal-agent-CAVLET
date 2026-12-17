@@ -1,0 +1,32 @@
+[project]
+name = "personal-agent"
+version = "0.1.0"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+  "browser: 실제 Chromium 을 띄우는 시험",
+  "gui: Docker 가상 데스크톱이 필요한 시험",
+  "web: 인터넷의 공개 페이지를 여는 시험",
+  "e2e: 전체 앱을 띄우는 시험",
+  "live: 실제 Claude API 를 부르는 유료 시험 (RUN_LIVE=1 일 때만)",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["app/db/migrations/versions"]
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC", "S"]
+ignore = ["S101", "S603", "S607", "B008", "ASYNC240", "ASYNC109"]
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S", "E501"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+exclude = ["app/db/migrations"]

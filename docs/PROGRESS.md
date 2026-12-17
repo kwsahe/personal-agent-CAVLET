@@ -1,0 +1,184 @@
+# 진행 상황
+
+마지막 갱신: 2026-12-17
+
+## 요약
+
+- 지시서의 P0와 P1(MVP)을 구현했다. P2(예약, 이메일·일정)와 P3(빅터스, Windows 앱 제어, 음성·모바일)는 만들지 않았고 화면에도 없다.
+- 자동 시험은 모두 연습용 공급자(`FakeProvider`)로 돌렸다. 브라우저, 공개 웹사이트, 가상 데스크톱은 실제로 움직였다.
+- 2026-12-17에 실제 K-EXAONE을 연결했다. 글, 도구 호출, 도구 결과 이해, 정해진 형식의 답이 모두 되는 것을 확인했고 자동 선택이 켜졌다.
+- **실제 모델에게 일을 맡겨 본 적은 아직 없고, Claude는 한 번도 부르지 않았다.** 쓴 돈은 $0이다. 실제 모델이 일을 얼마나 잘하는지, 얼마나 드는지는 아직 모른다.
+
+## 단계별 현황
+
+| 단계 | 상태 | 남은 일 |
+|---|---|---|
+| 0 환경 점검, 설계 | 완료 | |
+| 1 비용 통제, 실행 엔진 | 완료 | |
+| 2 장기 기억, 대화 | 완료 | 실제 모델이 뽑은 기억 후보의 품질 확인 |
+| 3 브라우저, 가상 데스크톱 | 완료 | 실제 모델의 조작 확인 |
+| 4 화면 | 완료 | |
+| 5 통합, 실측, 설치·백업 | 연습 모드로 완료 | 실제 비용·성공률·시간, Haiku와 Sonnet 비교, 배터리 |
+| 추가 K-EXAONE | 완료. 실제 연결 확인 | 실제 작업을 맡겨 본 결과 |
+
+## 인수 시험
+
+`통과`는 아래 근거를 실제로 실행해 확인했다는 뜻이다. 시험은 `backend/tests`에 있다.
+
+| ID | 결과 | 근거 |
+|---|---|---|
+| A01 기본 실행 | 통과 | 깨끗한 사본에서 `setup.ps1`부터 시작까지. `test_first_run_and_restart_survive` |
+| A02 실제 Claude | **SKIPPED** | 키와 사용자 허락이 필요하다 |
+| A03 비용 차단 | 통과 | `test_stop_line_blocks`, `test_unknown_or_premium_model_never_calls`, `test_db_error_fails_closed` |
+| A04 동시성 | 통과 | `test_concurrent_reservations_cannot_exceed_limit`, `test_only_one_paid_call_at_a_time` |
+| A05 미정산 | 통과 | `test_timeout_keeps_reservation_and_definite_failure_releases`, `test_unknown_billing_stops_and_waits` |
+| A06 재시작 | 통과 | `test_restart_resumes_from_checkpoint`. 실제 콘솔에서 가상 데스크톱 작업 세 번째 행동 때 끄고 네 번째부터 이어 감 |
+| A07 PC 전용 | 통과 | `test_local_only_stop_and_idle`, `test_other_hosts_are_refused` |
+| A08 유휴 비용 | 통과 | `test_idle_worker_makes_no_calls` |
+| A09 기억 | 통과 | `test_edit_and_delete_are_reflected_immediately`, `test_memory_crud`, `test_paused_task_forgets_changed_memory` |
+| A10 승인 | 통과 | `test_submit_waits_for_user_then_runs_once`, `test_page_changed_while_waiting_needs_new_approval`, `test_rejected_and_expired`, `test_approval_shows_everything_that_is_sent` |
+| A11 샌드박스 | 통과 | `test_isolation` (실제 컨테이너 안에서 확인) |
+| A12 브라우저 | 통과 | `test_web_task_completes_with_evidence`, `test_form_post_needs_exact_approval` (시험용 사이트) |
+| A13 GUI | 통과, 연습 모드 | `test_practice_mode_really_types_and_saves` (실제 컨테이너, 정해진 순서대로 조작) |
+| A14 공격 방어 | 통과 | `test_malicious_page_cannot_send_anything`, `test_dns_answer_with_any_private_ip_is_blocked` |
+| A15 결과 검증 | 통과 | `test_claiming_success_without_work_fails`, `test_verifier_rejects_unvisited_source` |
+| A16 비상정지 | 통과 | `test_emergency_stop_halts_running_and_queued`, `test_emergency_stop_blocks_everything` |
+| A17 예산 지속 | 통과 | `test_total_survives_restart_and_wiped_db`, `test_daily_limit_counts_today_only`, `test_reconcile_does_not_hide_missing_spending` |
+| A18 실환경 | **일부만**, API는 SKIPPED | 공개 웹과 가상 데스크톱은 실제로 실행. 실제 모델 호출은 A02와 같은 이유로 하지 않음 |
+| A19 실제 웹 | 통과, 연습 모드 | `test_memory_web_desktop_result`: example.com과 iana.org를 열어 근거와 파일까지 확인 |
+| A20 대화 기억 | 통과, 연습 모드 | `test_preference_used_in_new_chat_and_gone_after_delete` |
+| A21 통합 업무 | 통과, 연습 모드 | `test_memory_web_desktop_result`, `test_memory_web_and_desktop_together` |
+| A22 신규 독립성 | 통과 | 저장소 파일만 빈 폴더에 복사해 설치·실행. REA를 참조하는 곳 없음 |
+| A23 장치 경계 | 통과 | `test_remote_worker_is_refused` |
+| A24 비서 화면 | 통과 | `test_everyday_use_with_keyboard`, `test_every_screen_fits` (320·390·768·1440px) |
+| A25 그램 실측 | 통과, 배터리 제외 | 아래 실측 |
+
+### K-EXAONE (지시서 부록 A)
+
+| ID | 결과 | 근거 |
+|---|---|---|
+| E01 라우팅 | 통과 | `test_auto_policy`, `test_calls_are_recorded_with_reason_and_time` |
+| E02 수동 선택 | 통과 | `test_manual_choice_is_never_replaced`, `test_manual_exaone_never_spends_on_claude` |
+| E03 도구 호출 확인 | 통과 | `test_auto_waits_for_tool_check`, `test_compat_check_rejects_imitations`, `test_written_json_is_not_a_tool_call` |
+| E04 장애 처리 | 통과 | `test_short_limit_retries_twice_then_claude`, `test_long_limit_switches_at_once`, `test_no_endless_retry_without_claude` |
+| E05 전환 비용 | 통과 | `test_switch_still_obeys_budget`, `test_budget_stop_leaves_free_model_working` |
+| E06 개인정보 | 통과 | `test_personal_data_never_leaves`, `test_sensitive_topic_about_a_person_is_blocked`, `test_whole_site_counts_as_signed_in`, `test_answer_from_signed_in_site_stays_away_from_exaone` |
+| E07 사용 조건 | 통과 | `test_every_condition_fails_closed` |
+| E08 요금·약관 변화 | 통과 | `test_docs_watch_stops_on_paid_or_new_terms`, `test_price_in_response_stops_next_call` |
+| E09 사용 기록 | 통과 | `test_calls_are_recorded_with_reason_and_time` |
+| E10 실제 API | 통과 | 2026-12-17 설정 화면의 연결 확인과 같은 경로로 실제 호출 4번, 4가지 모두 통과. 첫 시도에서 나온 문제는 아래 "실제 연결에서 나온 것"에 적었다 |
+
+E01~E09는 공식 문서의 모양대로 만든 모의 응답으로 확인했다. 무료·약관 감시는 실제 공식 페이지를 두 번 읽어 같은 결과가 나오는 것까지 확인했다.
+
+## 마지막 전체 검사
+
+`scripts\check.ps1` (화면 빌드, ruff, mypy, 시험 전부)
+
+2026-12-17, K-EXAONE 호출 간격을 고친 뒤: 317개 가운데 309개 통과. Docker Desktop을 끈 채로 돌려 가상 데스크톱 시험 6개는 건너뛰고 2개는 실패했다. Docker를 켜고 가상 데스크톱 시험 9개만 다시 돌려 모두 통과했다. 화면 빌드, ruff, mypy(48개 파일)도 문제없음.
+
+그 뒤 연결 확인에 쓰는 자료(`providers/check.py`)를 고치고 시험 하나를 더했다. 이때는 `check.ps1 -Quick`만 다시 돌렸다: 273개 통과, 실패 0 (58.05초, 브라우저·가상 데스크톱·인터넷 시험 45개는 제외).
+
+## 그램 실측
+
+2026-12-16, LG 17ZD90TL-GX79K (Core Ultra 7 258V, 메모리 31.6GB), 전원 연결, 연습 모드.
+
+| 항목 | 값 |
+|---|---|
+| 시작해서 쓸 수 있을 때까지 | 4.8초 |
+| 쉬는 동안 | 메모리 144MiB (프로세스 4개), CPU 코어 하나의 0.86% (60초 평균) |
+| 웹 작업 | 4.4초, 메모리 최대 268MiB |
+| 가상 데스크톱 작업 | 10.6초, 앱 최대 224MiB + 컨테이너 약 58MiB |
+| 작업이 끝난 뒤 | 메모리 147MiB, 컨테이너 0개 |
+| 강제로 끈 20초 뒤 | 남은 프로세스 0개, 컨테이너 0개 |
+| 디스크 | `.venv` 293MiB, `.browsers` 977MiB, `node_modules` 411MiB, 화면 8MiB, 가상 데스크톱 이미지 1.3GB |
+
+시간은 연습 모드 기준이다. 실제 모델은 생각하는 시간이 더해진다. Docker Desktop 자체의 메모리는 다른 프로젝트의 컨테이너와 섞여 따로 재지 못했다.
+
+## 쓴 돈
+
+| | 호출 | 비용 |
+|---|---|---|
+| Claude | 0회 | $0 |
+| K-EXAONE | 18회 (성공 16, 실패 2) | 무료, $0 |
+
+프롬프트 캐시는 넣지 않았다. 실제 호출로 절약을 확인한 뒤 정한다.
+
+## 오류와 해결
+
+| 문제 | 원인 | 해결 | 다시 막는 시험 |
+|---|---|---|---|
+| 승인한 사이트를 같은 작업에서 또 물음 | 승인 직후의 허용 목록이 도구에 전달되지 않음 | 승인 즉시 작업 맥락에 반영 | `test_allowing_a_site_once_is_enough` |
+| 백업을 되돌리면 예전 유료 허락과 로그인 표시가 되살아남 | 설정 표를 통째로 되돌림 | 허락, 동의, 로그인 표시는 지우고 다시 묻게 함 | `test_backup_then_restore` |
+| 되돌리는 중 결과 파일이 열려 있으면 기록이 반만 바뀜 | 폴더를 하나씩 옮기다 멈춤 | 하나라도 실패하면 모두 원래대로 | `test_file_in_use_puts_everything_back` |
+| 시작 1분 뒤 서버가 꺼짐 | `start.ps1`이 `/health`에 없는 값을 기다림 | 응답 모양(`db`, `worker`)에 맞춤 | 실제 콘솔에서 확인 |
+| 끌 때 영어 오류가 쏟아짐 | 일꾼이 Ctrl+C를 그대로 받음 | 조용히 마무리하고 종료 | 실제 콘솔에서 확인 |
+| 절전 뒤 작업이 시간 초과로 실패 | 멈춰 있던 시간도 제한 시간에 들어감 | 15초 넘게 건너뛴 시간은 빼고 셈 | `test_sleep_does_not_count_as_work` |
+| 인터넷이 끊겨 실패했는데 이유가 안 나옴 | 점검 실패 문구만 보여 줌 | 마지막 오류를 함께 표시 | `test_failure_tells_the_real_reason` |
+| 화면 그림을 직접 지울 방법이 없음 (지시서 §9) | 자동 삭제만 만들고 빠뜨림 | 설정 화면에 보관 기간과 삭제 버튼 추가 | `test_delete_screens_keeps_running_task_and_results` |
+| 좁은 화면에서 글이 옆으로 넘침 | 긴 주소와 버튼 줄바꿈 | CSS 수정 | `test_every_screen_fits` |
+| Windows에서 빌드한 화면 파일 이름이 나뉘어 일부 페이지가 안 열림 | Next.js 정적 빌드의 폴더 구조 | `flatten-export.mjs`로 정리 | `test_every_screen_fits` |
+
+### 2026-12-17 실제 연결에서 나온 것
+
+모의 서버로는 드러나지 않던 문제다. 첫 확인은 사용자가 설정 화면에서 눌렀고, 원인을 찾고 고친 뒤 다시 확인했다.
+
+| 문제 | 원인 | 해결 | 다시 막는 시험 |
+|---|---|---|---|
+| 세 번째 호출에서 429로 거절됨 | K-EXAONE은 1초에 1번만 받는데 앞 호출이 0.7초 만에 끝나자 바로 이어 보냄. 한도를 기록만 하고 간격은 지키지 않았음 | 보내기 직전에 차례를 기다림(1.2초 간격). 서버와 일꾼이 차례를 DB로 나눔 | `test_check_keeps_the_pace_the_server_allows`, `test_turns_are_shared_and_survive_clock_change` |
+| "도구 결과 이해"가 부족으로 나옴 | 모델은 결과를 바르게 읽었지만, 확인용 결과에 본문이 없어 답하기 전에 본문을 더 읽으려 함 | 확인용 결과를 실제 `browser_open_url`과 같은 모양으로 바꿈. 합격 기준은 그대로 | `test_check_shows_a_page_like_the_real_tool` |
+| 첫 호출이 30초 뒤 500으로 실패 (한 번) | K-EXAONE 서버 쪽 오류로 보임. 1분 뒤 같은 요청은 성공 | 고칠 것 없음. 작업 중이라면 두 번까지 다시 해 본다 | `test_short_limit_retries_twice_then_claude` |
+| 남은 호출이 늘 "1초에 1번 중 0번"으로 보임 | 방금 부른 직후의 값이라 항상 0 | 1분과 하루 한도만 보여 줌 | 없음 |
+
+응답 시간은 짧은 답 0.7~3초, 생각이 길어지면 7~12초였다(성공한 16번 기준).
+
+### 2026-12-17 독립 검토에서 찾은 것
+
+다른 검토자가 코드만 읽고 의심한 곳과, 브라우저 코드를 다시 읽으며 의심한 곳을 모두 실제로 재현해 본 뒤 고쳤다. 아래는 재현된 것만 적었다.
+
+| 문제 | 해결 | 다시 막는 시험 |
+|---|---|---|
+| 로그인한 주소와 다른 하위 주소(`nid.naver.com`과 `mail.naver.com`)의 내용이 K-EXAONE으로 나감 | 로그인이 이어지는 사이트 전체를 같은 곳으로 봄 | `test_whole_site_counts_as_signed_in` |
+| 로그인한 사이트를 읽고 쓴 답이 대화에 남아 K-EXAONE으로 나감 | 그 대화에 표시를 남겨 K-EXAONE에 맡기지 않음. 로그인을 지워도 표시는 남음 | `test_answer_from_signed_in_site_stays_away_from_exaone` |
+| `010 - 1234 - 5678`, `(010) 1234-5678`, 긴 줄표, `hong(at)example.com` 같은 표기를 가리지 못함 | 구분 기호를 넓힘 | `test_personal_data_never_leaves` |
+| JSON 글 속 비밀번호(`{"password": …}`)를 가리지 못하고, 줄바꿈 뒤 이메일을 되돌릴 때 글자가 하나 더 붙음 | 도구 결과의 JSON을 풀어서 값마다 가림 | `test_secret_in_json_text_is_removed`, `test_line_breaks_in_page_text_survive_masking` |
+| 지출 기록이 어긋나 막힌 상태에서 미정산 하나를 닫으면 막힘이 풀림 | 그 건의 차액만 최고 기록에 반영 | `test_reconcile_does_not_hide_missing_spending` |
+| 다른 프로그램이 최고 기록 파일을 여는 순간 정산이 실패해 작업이 죽음 | 잠깐씩 다시 시도하고, 그래도 안 되면 다음 정산 때 따라잡음 | `test_busy_highwater_file_does_not_lose_a_paid_answer` |
+| 보내지지 않은 양식(빈 필수 칸, 확인 창)을 "보냄"으로 기록 | 실제로 나간 요청과 사이트의 응답을 보고 판단 | `test_unsent_form_is_not_reported_as_sent`, `test_rejected_form_is_not_success` |
+| 승인 한 번으로 페이지가 같은 주소에 여러 번 보낼 수 있음 | 요청 하나가 지나가면 닫음 | `test_one_approval_sends_once` |
+| 승인 카드에 이름이 같은 칸은 하나만, 긴 글은 500자까지만 보임. 칸 이름이 `action`이면 양식을 잘못 읽음 | 실제로 보내는 값을 모두 읽음 | `test_approval_shows_everything_that_is_sent` |
+| `?mode=delete` 같은 주소나 그림뿐인 로그아웃 링크, 그런 주소를 바로 여는 일에 승인을 묻지 않음 | 주소 전체와 이름표를 보고, 주소를 열 때도 같은 기준으로 물음 | `test_addresses_that_change_things_need_approval` |
+| 읽는 중에 페이지가 허용하지 않은 사이트로 넘어가면 그 글을 읽음 | 읽을 때마다 지금 주소를 다시 확인 | `test_late_redirect_to_unapproved_site_is_not_read` |
+| 새 창 링크를 누르면 실패로 나오고, 창이 닫히면 브라우저를 하나 더 켬 | 지금 창에서 열고, 창이 닫히면 남은 창으로 돌아감 | `test_new_windows` |
+| IP 숫자로 된 주소를 허용 사이트로 받음 | 거절 코드가 바로 위의 예외 무시 구문에 묻혀 있던 것을 고침 | `test_bad_domains` |
+| 모델이 답하는 순간 누른 취소가 승인 요청에 묻힘 | 상태를 바꿀 때 취소를 먼저 확인 | `test_cancel_pressed_as_a_step_ends_is_kept` |
+| 승인 카드가 뜨자마자 승인하면 작업이 계속 기다림 | 기다림으로 바꿀 때 남은 승인 요청이 있는지 확인 | `test_approval_faster_than_status_is_not_lost` |
+| 멈춰 둔 사이 지우거나 고친 기억이 이어서 할 때 모델에게 다시 감 | 이어서 하기 전에 앞서 보낸 글에서도 바꿈 | `test_paused_task_forgets_changed_memory` |
+| 백업을 되돌리면 승인을 기다리던 작업이 이어지지 않고, 막 승인한 것은 되살아남 | 모두 만료시키고 "이어서 하기"로 멈춰 둠 | `test_restored_approvals_are_asked_again` |
+| 깨진 글자나 실행 전 판정 오류가 작업 전체를 실패시킴 | 깨진 글자는 물음표로 바꾸고, 오류는 모델에게 돌려줌 | `test_broken_characters_do_not_kill_the_task`, `test_cut_emoji_can_be_stored`, `test_tool_preparation_error_is_reported_to_model` |
+| 페이지가 판정 뒤 누르기 직전에 검색 양식을 보내기 양식으로 바꾸면 승인 없이 전송됨 | 누르기 직전에 다시 판정해 달라졌으면 누르지 않음 | `test_form_changed_after_judgement_is_not_clicked` |
+| 접수 뒤 다른 사이트로 넘어가면 모델이 보낸 줄 모르고 다시 보내려 함 | 이미 보냈다고 결과에 적음 | `test_model_is_told_that_form_was_sent` |
+| 멈춘 페이지 하나가 다른 작업과 대화까지 세움 | 도구 하나를 180초로 제한하고 브라우저를 새로 켬 | `test_frozen_tool_does_not_freeze_the_assistant` |
+| 가상 데스크톱의 파일을 꺼내는 순간 취소하면 작업이 계속됨 | 일하는 중에는 취소 표시를 지우지 않고 다음 확인 때 멈춤 | `test_cancel_while_collecting_files_really_stops` |
+| 프로그램을 다시 켠 뒤 바로 끝내면 가상 데스크톱에 저장한 파일을 잃음 | 켜져 있던 데스크톱을 이어받아 꺼냄 | `test_desktop_files_survive_restart` |
+| 동작을 마치고 기록하는 사이에 꺼지면 같은 동작을 되풀이함 | 끝난 기록이 있으면 다시 하지 않음 | `test_finished_action_is_not_repeated_after_crash` |
+| 계좌번호를 가릴 때 다음 줄의 날짜까지 지움 | 같은 줄에서만 찾음 | `test_next_line_after_account_number_survives` |
+| 브라우저가 켜지지 않을 때마다 보조 프로세스가 남음 | 실패하면 바로 정리 | `test_failed_browser_start_leaves_nothing_running` |
+| 시험이 끝나고 정리할 때 번호만 같은 남의 프로세스(`csrss.exe` 등)를 끄려고 함. 이번에는 권한이 없어 실패했고 그 프로세스들이 살아 있는 것을 확인함. 앞선 실행까지는 확인할 수 없음 | 부모보다 먼저 생긴 프로세스는 자식으로 보지 않음 | 시험 도우미 `processes`. 그 번호로 다시 불러 빈 목록이 나오는 것을 확인 |
+
+## 확인하지 못한 것
+
+- 실제 Claude 호출 (A02, A18 일부)
+- 실제 K-EXAONE에게 대화와 웹 작업을 처음부터 끝까지 맡긴 결과. 연결 확인만 했다
+- K-EXAONE 키의 실제 만료일. `.env`에 발급일이 비어 있어 처음 본 날부터 센다
+- 노트북을 실제로 덮었다 여는 경우. 프로세스를 25초 얼리는 방식으로만 확인했다.
+- 배터리로 쓸 때의 소모량
+- 검은 창의 X 단추로 끄기. Ctrl+C와 터미널 탭 닫기는 확인했다.
+- 로그인 창에서 사람이 실제 사이트에 로그인하는 과정. 시험용 사이트의 쿠키가 남는 것까지 확인했다.
+- WSL 안에서 비서 자체를 실행하기
+
+## 다음에 할 일
+
+1. K-EXAONE으로 대화와 간단한 웹 작업을 맡겨 보고 결과를 여기에 적는다. 무료다.
+2. Claude 키를 넣고 한 번 호출해 사용량 기록을 Console과 맞춰 본다 (A02). 개발 검증에는 $5까지만 쓴다.
+3. 같은 일을 Haiku와 Sonnet으로 해 보고 비용, 시간, 성공률을 여기에 적는다.
+4. P2(예약 실행, 이메일·일정)는 1~3이 끝난 뒤 사용자와 정한다.

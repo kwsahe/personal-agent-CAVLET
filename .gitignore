@@ -1,0 +1,24 @@
+# 비밀·사용자 기록·실행 산출물은 저장소에 넣지 않는다
+.env
+.env.*
+!.env.example
+/data/
+/workspace/
+/backups/
+/.venv/
+/.browsers/
+node_modules/
+.next/
+/apps/web/out/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.log
+*.db
+*.db-wal
+*.db-shm
+.claude/
+next-env.d.ts
+*.tsbuildinfo

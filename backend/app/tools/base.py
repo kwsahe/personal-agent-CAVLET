@@ -1,0 +1,81 @@
+"""도구 공통 계약. 모든 도구는 입력 검증 → 정책 판정 → 실행 → 같은 모양의 결과를 따른다."""
+
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict
+
+from app.core.policy import ALLOW, Decision
+
+
+class Args(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+SideEffect = Literal["none", "done", "unknown"]
+
+
+@dataclass
+class ToolResult:
+    ok: bool
+    data: dict[str, Any] = field(default_factory=dict)
+    evidence: list[dict[str, Any]] = field(default_factory=list)
+    error_code: str | None = None
+    retryable: bool = False
+    side_effect_status: SideEffect = "none"
+    # 모델에 보낼 화면. base64 PNG 와 크기.
+    image: tuple[str, int, int] | None = None
+    # 사용자가 직접 해야 하는 일이 생겼을 때의 안내
+    needs_user: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "ok": self.ok,
+            "data": self.data,
+            "evidence": self.evidence,
+            "error_code": self.error_code,
+            "retryable": self.retryable,
+            "side_effect_status": self.side_effect_status,
+        }
+
+
+def fail(code: str, message: str, *, retryable: bool = False, **kw: Any) -> ToolResult:
+    return ToolResult(False, {"message": message}, error_code=code, retryable=retryable, **kw)
+
+
+@dataclass
+class ToolContext:
+    task_id: str
+    conversation_id: str | None
+    domains: list[str]
+    backend: Any  # ExecutionBackend. 순환 참조를 피하려고 느슨하게 둔다.
+
+
+async def _always(_a: Any, _c: ToolContext) -> Decision:
+    return ALLOW
+
+
+@dataclass
+class Tool:
+    name: str
+    description: str
+    args: type[Args]
+    execute: Callable[[Any, ToolContext], Awaitable[ToolResult]]
+    capability: str  # chat | work | web | gui
+    risk_level: str = "LOW"
+    # True 면 실행 중 끊겼을 때 자동으로 다시 실행하지 않는다.
+    side_effect: bool = False
+    assess: Callable[[Any, ToolContext], Awaitable[Decision]] = _always
+    toolset: str | None = None
+
+    @property
+    def input_schema(self) -> dict[str, Any]:
+        schema = self.args.model_json_schema()
+        schema.pop("title", None)
+        for prop in schema.get("properties", {}).values():
+            prop.pop("title", None)
+        return schema
+
+    def definition(self) -> dict[str, Any]:
+        return {"name": self.name, "description": self.description, "input_schema": self.input_schema}

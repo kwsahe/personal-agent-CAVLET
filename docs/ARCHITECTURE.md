@@ -1,0 +1,136 @@
+# 구조
+
+명세는 [개발 지시서 v0.2](../Personal_Agent_개발지시서_v0.2.md)와 그 [부록 A](../Personal_Agent_개발지시서_v0.2.md#부록-a-변경-이력)이고, 이 문서는 지금 코드가 실제로 어떻게 움직이는지 적는다. 왜 이렇게 정했는지는 [결정 기록](adr/)에 있다.
+
+## 한눈에
+
+```mermaid
+flowchart LR
+  user([사용자]) --> ui[비서 화면<br/>정적 파일]
+  subgraph gram["LG 그램 (Windows)"]
+    ui --> api["서버 프로세스<br/>FastAPI · 127.0.0.1:8321"]
+    api <--> db[("SQLite<br/>대화·기억·작업·승인·비용")]
+    worker["일꾼 프로세스<br/>한 번에 작업 하나"] <--> db
+    api -. "켜고, 죽으면 다시 켬" .-> worker
+    worker --> broker{"도구 브로커<br/>검증 → 정책 → 승인"}
+    broker --> web["비서 전용 Chromium"]
+    broker --> files["작업 폴더"]
+    broker --> desk["가상 데스크톱 컨테이너<br/>네트워크 없음"]
+    worker --> router["모델 라우터"] --> gate["모델 호출 관문<br/>예산·개인정보 검사"]
+    web --> proxy["접속 관문<br/>사설망 차단"]
+  end
+  gate --> ex["K-EXAONE<br/>무료 · 글 전용"]
+  gate --> cl["Claude<br/>유료"]
+  proxy --> net((공개 웹))
+```
+
+- 서버와 일꾼은 서로 부르지 않고 DB로만 이야기한다. 화면은 SSE로 DB의 이벤트를 읽는다. 그래서 어느 한쪽이 꺼져도 작업 상태가 남는다.
+- 일꾼은 서버의 자식 프로세스다. 서버가 사라지면 표준 입력이 닫혀 스스로 멈춘다.
+- 일꾼은 12초짜리 점유 표시를 3초마다 갱신한다. 두 개가 동시에 일하지 못한다.
+
+## 작업 하나가 지나는 길
+
+```mermaid
+stateDiagram-v2
+  [*] --> QUEUED
+  QUEUED --> PLANNING: 일꾼이 가져감
+  PLANNING --> RUNNING: 도구 사용
+  RUNNING --> WAITING_APPROVAL: 승인 필요
+  WAITING_APPROVAL --> QUEUED: 승인·거절
+  RUNNING --> RETRY_WAIT: 일시 오류(최대 2번)
+  RETRY_WAIT --> PLANNING
+  RUNNING --> WAITING_USER: 질문·불확실
+  RUNNING --> PAUSED_BUDGET: 한도
+  RUNNING --> PAUSED_POLICY: 비상 정지·모델 없음
+  WAITING_USER --> QUEUED: 이어서 하기
+  PAUSED_BUDGET --> QUEUED: 이어서 하기
+  PAUSED_POLICY --> QUEUED: 이어서 하기
+  RUNNING --> VERIFYING: 답이 나옴
+  VERIFYING --> PLANNING: 부족함(한 번만, 더 강한 모델로)
+  VERIFYING --> COMPLETED
+  VERIFYING --> FAILED
+```
+
+1. 모델은 도구를 쓰겠다고 제안만 한다. `agents/harness.py`가 입력 모양을 검사하고, 정책을 묻고, 필요하면 승인을 받은 뒤 실행한다.
+2. 한 단계가 끝날 때마다 체크포인트를 DB에 쓴다. 다시 켜면 그다음 단계부터 이어 간다.
+3. 글 보내기처럼 되돌릴 수 없는 동작은 실행 전에 "시작함"을 먼저 적는다. 도중에 끊기면 다시 하지 않고 사용자에게 묻는다.
+4. 모델이 "다 했다"고 말해도 `agents/verifier.py`가 읽은 페이지, 만든 파일, 근거 주소를 확인해야 끝난다.
+5. 모델 호출 12번, 행동 30번(가상 데스크톱 25번), 5분(가상 데스크톱 8분)을 넘으면 멈춘다. 도구 하나는 180초 안에 끝나지 않으면 끊는다. 절전으로 멈춰 있던 시간은 세지 않는다. 같은 행동을 되풀이해도 멈춘다.
+
+대화도 작업의 한 종류(`kind=chat`)라서 같은 엔진, 같은 비용 기록을 쓴다. 대화는 브라우저나 가상 데스크톱을 직접 쓰지 못하고 일을 제안만 한다.
+
+## 모델 고르기
+
+| 하는 일 | 자동 선택 | 이유 |
+|---|---|---|
+| 대화, 의도 파악, 계획, 기억 정리 | K-EXAONE | 무료, 글로 충분함 |
+| 글로 읽는 웹 작업 | K-EXAONE | DOM을 글로 바꿔 줌 |
+| 화면 그림을 봐야 할 때 | Claude Haiku 5.5 | K-EXAONE은 글 전용 |
+| 가상 데스크톱 | Claude Haiku 5.5 | 공식 컴퓨터 사용 도구가 필요함 |
+| 점검을 통과하지 못해 다시 할 때 | Claude Sonnet 5.5 | 작업당 한 번만 |
+| K-EXAONE이 막혔을 때 | Claude Haiku 5.5 | 일시 오류는 두 번 다시 해 본 뒤, 60초 넘게 기다려야 하면 바로 |
+
+- 판단은 [router.py](../backend/app/providers/router.py), 모델별 기능은 [models.py](../backend/app/providers/models.py) 한 곳에 있다.
+- K-EXAONE은 연결 확인에서 실제 도구 호출과 구조화 출력이 검증된 뒤에만 자동 선택에 들어간다. `{"name": "browser_open_url"}`처럼 글로 적은 JSON은 도구 호출로 치지 않는다.
+- 사용자가 직접 고른 모델은 바꾸지 않는다. 쓸 수 없으면 멈추고 이유를 말한다.
+- Claude로 넘어갈 때도 작업·하루·누적 한도는 그대로 적용된다.
+- K-EXAONE은 1초에 1번만 받는다. 서버와 일꾼이 이 한도를 나눠 쓰므로 다음 차례를 DB에 적고, `gateway`가 보내기 직전에 그때까지(보통 1.2초 이내) 기다린다.
+- 고른 이유는 호출마다 `model_calls.route_reason`에 남는다.
+- 둘 다 연결되지 않았으면 연습 모드(`FakeProvider`)로 움직인다. 실제 모델로 시작한 작업이 도중에 연습 모드로 바뀌는 일은 없다.
+
+## 모델 호출 관문
+
+모든 호출은 [budget/gateway.py](../backend/app/budget/gateway.py)의 `invoke` 하나를 지난다. SDK를 다른 곳에서 부르면 시험이 실패한다.
+
+```mermaid
+flowchart TD
+  a[호출 요청] --> b{유료?}
+  b -- 예 --> c["최대 비용 계산"] --> d{"확정 + 예약 + 미정산 + 이번 최대액이<br/>누적·하루·작업 한도 안인가"}
+  d -- 아니오 --> x[부르지 않음]
+  d -- 예 --> e["한 트랜잭션으로 예약"] --> f[호출]
+  f -- 응답 --> g[실제 사용량으로 정산]
+  f -- "과금 안 됨이 확실" --> h[예약 해제]
+  f -- "알 수 없음" --> i["미정산으로 남기고 쓴 돈으로 셈"]
+  b -- 아니오 --> j{"K-EXAONE?"}
+  j -- 예 --> k["사용 조건 재확인 → 개인정보 가리기 → 남았는지 재검사"] --> l[호출]
+  j -- "연습 모드" --> l
+```
+
+금액은 정수 micro-USD다. 장부(`budget_ledger`)는 추가만 되고, DB 트리거가 수정과 삭제를 막는다. 누적 지출의 최고 기록은 DB 밖(`%USERPROFILE%\.personal-agent`)에도 남겨 DB가 지워진 것을 알아챈다.
+
+## 기억
+
+- `memories` 표와 SQLite FTS5 색인을 쓴다. 한국어는 조사가 붙어도 찾도록 낱말의 앞 두 글자로 찾는다.
+- 대화에서 알게 된 것은 **후보**로만 들어가고 사용자가 확인해야 쓰인다. 사용자가 "기억해 줘"라고 하면 바로 저장한다.
+- 작업마다 관련 있는 기억을 최대 8개까지 보낸다.
+- 지우거나 고치면 색인과 진행 중인 작업에서 빠지고, 그 기억을 바탕으로 했던 예전 답도 모델에게 다시 보내지 않는다. 예전 백업 파일에는 남는다.
+
+## 브라우저와 가상 데스크톱
+
+| | 브라우저 | 가상 데스크톱 |
+|---|---|---|
+| 어디서 | Windows에서 Playwright Chromium | Docker 컨테이너(Xvfb) |
+| 프로필 | 비서 전용. 개인 Chrome과 따로 | 작업마다 새로 만들고 지움 |
+| 네트워크 | 접속 관문을 지나 공개 주소만 | 없음 |
+| 모델이 보는 것 | 글로 바꾼 페이지, 필요할 때만 그림 | 화면 그림 |
+| 파일 | 승인 받고 작업 폴더로 | 끝날 때 `/work`의 파일을 검사해 가져옴 |
+
+## 장치 경계
+
+작업을 실제로 수행하는 장치는 `ExecutionBackend`로 나눠 두었고 지금은 `LocalGram` 하나다. 장부와 승인은 장치가 아니라 중앙 DB가 관리한다. 빅터스를 붙일 때는 이 계약을 구현하고, 상호 인증과 작업 폴더 전송을 먼저 설계해야 한다. `ENABLE_REMOTE_WORKER=true`로 바꾸면 시작을 거부한다.
+
+## 폴더
+
+| 위치 | 내용 |
+|---|---|
+| `apps/web` | Next.js 화면. 빌드한 정적 파일을 서버가 함께 제공한다 |
+| `backend/app/core` | 설정, 승인 정책, 이벤트 |
+| `backend/app/agents` | 실행 루프, 안내문, 점검, 장치 경계 |
+| `backend/app/providers` | `claude`, `exaone`, `fake`, 라우터, 전송 검사, 약관·키 관리 |
+| `backend/app/budget` | 단가표, 장부, 호출 관문 |
+| `backend/app/tools` | 브라우저, 접속 관문, 가상 데스크톱, 파일 |
+| `backend/app/memory` | 기억 저장과 검색 |
+| `backend/app/worker` | 작업 가져오기, 복구, 청소 |
+| `backend/app/api` | HTTP와 SSE. 명세는 실행 중 `/openapi.json` |
+| `sandbox` | 가상 데스크톱 이미지 |
+| `data`, `workspace`, `backups` | 기록, 결과, 백업. Git에 올리지 않는다 |

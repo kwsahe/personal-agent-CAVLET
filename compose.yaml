@@ -1,0 +1,12 @@
+# 비서가 쓰는 가상 데스크톱 이미지를 만드는 파일. `docker compose build sandbox`
+#
+# 컨테이너는 여기서 띄우지 않는다. 작업마다 앱이 새로 띄우고 끝나면 지우며, 네트워크 차단·읽기 전용·
+# 권한 제거 같은 안전 옵션은 backend/app/tools/gui.py 의 RUN_ARGS 한 곳에서 강제한다.
+# 화면·API·일꾼은 컨테이너가 아니라 Windows 에서 바로 실행한다(scripts/start.ps1).
+name: personal-agent
+services:
+  sandbox:
+    image: personal-agent-sandbox:1
+    build: ./sandbox
+    profiles: [build-only]
+    network_mode: none
