@@ -5,6 +5,7 @@ from typing import Literal
 
 from sqlalchemy import select
 
+from app.agents.verifier import wanted_files
 from app.core.policy import ALLOW, Decision
 from app.db.models import Memory, Message
 from app.db.session import get_setting, read
@@ -100,9 +101,12 @@ async def _forget(a: ForgetArgs, _c: ToolContext) -> ToolResult:
     return ToolResult(True, {"message": "기억을 지웠습니다."}, side_effect_status="done")
 
 
-async def _propose(a: ProposeArgs, _c: ToolContext) -> ToolResult:
+async def _propose(a: ProposeArgs, c: ToolContext) -> ToolResult:
     if not (a.needs_web or a.needs_desktop):
         return fail("NO_TOOL", "웹이나 가상 데스크톱이 필요 없는 일은 지금 대화에서 바로 답하세요.")
+    said = _last_user_message(c)
+    if said and (lost := [f for f in wanted_files(said.content) if f not in a.goal]):
+        return fail("FILE_NAME", f"사용자가 말한 파일 이름을 바꾸지 말고 goal 에 그대로 적으세요: {', '.join(lost)}")
     try:
         sites = list(dict.fromkeys(normalize_domain(x) for x in a.sites))[:10]
     except ValueError as e:
@@ -141,7 +145,9 @@ CHAT_TOOLS = [
     ),
     Tool(
         "propose_task",
-        "웹페이지를 열거나(needs_web) 가상 데스크톱에서 문서를 만드는(needs_desktop) 일을 사용자에게 제안한다. "
+        "웹페이지를 열거나 파일을 만드는 일을 사용자에게 제안한다. "
+        "웹 조사와 글 파일(.md .txt .csv .json) 만들기는 needs_web 하나로 된다. "
+        "needs_desktop 은 사용자가 가상 데스크톱이나 그 안의 프로그램을 써 달라고 했을 때만 켠다. "
         "goal 에는 조사할 내용, 주소, 만들 파일 이름까지 빠짐없이 적는다. sites 에는 열어야 할 사이트를 적는다.",
         ProposeArgs,
         _propose,

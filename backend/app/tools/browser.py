@@ -55,7 +55,9 @@ _COLLECT = f"""() => [...document.querySelectorAll({_SELECTOR!r})].filter(e => {
   return r.width > 1 && r.height > 1 && s.visibility !== 'hidden' && e.type !== 'hidden';
 }})"""
 _DESCRIBE = """e => {
-  const label = (e.labels && e.labels[0] && e.labels[0].innerText) || e.getAttribute('aria-label') || '';
+  const img = e.querySelector('img[alt]');
+  const label = (e.labels && e.labels[0] && e.labels[0].innerText) || e.getAttribute('aria-label')
+    || e.getAttribute('title') || (img && img.alt) || '';
   const f = e.form, tag = e.tagName.toLowerCase();
   // 이름이 action 이나 elements 인 입력란이 있으면 f.action 이 그 입력란을 가리킨다. 원래 값을 꺼낸다.
   const own = k => Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, k).get.call(f);
@@ -254,6 +256,7 @@ class TextArgs(Args):
 
 class ElementsArgs(Args):
     contains: str = ""
+    offset: int = 0
 
 
 class RefArgs(Args):
@@ -451,14 +454,26 @@ async def _get_elements(a: ElementsArgs, c: ToolContext) -> ToolResult:
     assert b.page
     arr = await b.page.evaluate_handle(_COLLECT)
     infos = whole_characters(await arr.evaluate(f"els => els.map({_DESCRIBE})"))
-    b.refs.clear()
+    if a.offset <= 0:
+        b.refs.clear()
     out: list[dict[str, Any]] = []
     want = a.contains.strip().lower()
+    seen: set[tuple[str, str]] = set()
+    matched, more = 0, False
     for i, d in enumerate(infos):
         name = d["text"] or d["label"] or d["placeholder"] or d["name"]
+        if d["label"] and d["text"].endswith(("...", "…")):  # 화면에서 줄여 보인 이름
+            name = d["label"]
         if want and want not in f"{name} {d['href']}".lower():
             continue
+        if d["href"] and (name, d["href"]) in seen:  # 그림과 제목이 같은 곳으로 가는 목록
+            continue
+        seen.add((name, d["href"]))
+        matched += 1
+        if matched <= a.offset:
+            continue
         if len(out) >= MAX_ELEMENTS:
+            more = True
             break
         ref = f"e{i + 1}"
         handle = (await arr.evaluate_handle("(els, i) => els[i]", i)).as_element()
@@ -471,7 +486,10 @@ async def _get_elements(a: ElementsArgs, c: ToolContext) -> ToolResult:
         if d["submit"]:
             item["submits"] = d["method"]
         out.append(item)
-    return ToolResult(True, {"url": b.page.url, "elements": out, "found": len(out), "total": len(infos)})
+    data: dict[str, Any] = {"url": b.page.url, "elements": out, "found": len(out), "total": len(infos)}
+    if more:
+        data["next_offset"] = max(0, a.offset) + len(out)
+    return ToolResult(True, data)
 
 
 # ── 클릭·입력 ────────────────────────────────────────────────
@@ -750,7 +768,8 @@ TOOLS = [
     Tool("browser_get_text", "지금 열린 페이지의 본문을 offset 부터 이어서 읽는다.", TextArgs, _get_text, "web"),
     Tool(
         "browser_get_elements",
-        "지금 페이지의 링크·버튼·입력란 목록과 ref 를 얻는다. contains 로 걸러 짧게 받는다.",
+        "지금 페이지의 링크·버튼·입력란 목록과 ref 를 얻는다. 줄여 보인 제목도 전체 이름으로 나온다. "
+        "contains 로 걸러 짧게 받고, next_offset 이 있으면 offset 에 넣어 이어서 본다.",
         ElementsArgs,
         _get_elements,
         "web",
