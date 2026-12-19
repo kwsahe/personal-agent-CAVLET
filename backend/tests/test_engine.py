@@ -338,6 +338,10 @@ async def test_model_call_limit(monkeypatch):
     t, p = await play(script, make_task())
     assert (t.status, t.error_code) == ("FAILED", "LIMIT_MODEL_CALLS") and len(p.requests) == 12
     assert t.result["partial"]
+    # 2026-12-17 실제 작업은 파일까지 다 만들고 답을 쓰기 직전에 한도에 닿았다. 끝이 다가오면 알린다.
+    said = [str(r.messages[-1]) for r in p.requests]
+    assert not any("남았습니다" in s or "마지막" in s for s in said[:10])
+    assert "2번 남았습니다" in said[10] and "마지막 모델 호출" in said[11]
 
 
 async def test_action_limit():
@@ -765,3 +769,55 @@ async def test_old_screens_are_removed(env):
         )  # fmt: skip
     await Worker(FakeProvider([])).sweep()
     assert not f.exists()
+
+
+async def test_broken_csv_goes_back_to_the_model():
+    """2026-12-17 실제 작업에서 쉼표가 든 제목을 감싸지 않아 칸이 밀렸다. Excel 에서 한글이 깨지지 않게 BOM 도 붙인다."""
+    tid = make_task("책.csv 로 저장")
+    good = '제목,가격\n"1,000 Places","£26.08"\n'
+    script = [
+        [use("files_write", name="책.csv", content="제목,가격\n1,000 Places,£26.08\n")],
+        [use("files_write", name="책.csv", content=good)],
+        [use("files_write", name="책.csv", content=good)],  # 같은 내용이면 덮어쓰기를 묻지 않는다
+        [use("files_read", name="책.csv")],
+        "책.csv 를 저장했습니다.",
+    ]
+    t, p = await play(script, tid)
+    assert t.status != "WAITING_APPROVAL" and "2번째 줄" in str(p.requests[1].messages[-1])
+    assert files.safe_path(tid, "책.csv").read_bytes() == b"\xef\xbb\xbf" + good.encode()
+    assert "\ufeff" not in str(p.requests[4].messages[-1]) and "ufeff" not in str(p.requests[4].messages[-1])
+
+
+async def test_proposal_keeps_the_file_name_the_user_said():
+    """2026-12-17 실제 대화에서 파이썬버전.md 를 python버전.md 로 바꿔 제안했다."""
+    with session.write() as s:
+        c = Conversation(user_id=OWNER_ID, title="t")
+        s.add(c)
+        s.flush()
+        s.add(Message(conversation_id=c.id, role="user", content="최신 버전을 파이썬버전.md 로 정리해 줘"))
+        conv = c.id
+    tid = make_task("최신 버전을 파이썬버전.md 로 정리해 줘", kind="chat", caps=(), conversation_id=conv)
+    wrong, right = (
+        use("propose_task", title="t", goal=f"{n}.md 로 저장", needs_web=True) for n in ("python버전", "파이썬버전")
+    )
+    _, p = await play([[wrong], [right], "제안했어요."], tid)
+    assert "파이썬버전.md" in str(p.requests[1].messages[-1])
+    assert "파이썬버전.md" in reply(conv).meta["proposal"]["goal"]
+
+
+async def test_file_name_the_goal_did_not_ask_for_is_sent_back():
+    """2026-12-17 실제 작업에서 여행책.csv 를 travelbook.csv 로 저장했다가 다시 저장하느라 호출을 더 썼다."""
+    tid = make_task("가격을 여행책.csv 로 저장해 줘")
+    script = [
+        [use("files_write", name="travelbook.csv", content="제목,가격\n")],
+        [use("files_write", name="여행책.csv", content="제목,가격\n")],
+        "여행책.csv 를 저장했습니다.",
+    ]
+    t, p = await play(script, tid)
+    assert "여행책.csv" in str(p.requests[1].messages[-1]) and "FILE_NAME" in str(p.requests[1].messages[-1])
+    assert [f.name for f in files.task_dir(tid).iterdir() if f.suffix == ".csv"] == ["여행책.csv"]
+    # 목표에 글 파일이 아닌 이름만 있으면 글 파일 저장을 막지 않는다
+    t, _ = await play(
+        [[use("files_write", name="요약.md", content="x")], "요약.md 를 만들었습니다."], make_task("보고서.pdf 를 요약")
+    )
+    assert files.safe_path(t.id, "요약.md").exists()

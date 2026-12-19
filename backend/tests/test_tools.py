@@ -292,6 +292,30 @@ def put(site):
     yield lambda body, path="/x": site.pages.update({path: f"<title>x</title>{body}"}) or site.url + path
 
 
+@pytest.mark.browser
+async def test_list_page_gives_full_names_and_the_rest(web, put):
+    """2026-12-17 실제 작업에서 줄인 제목과 이름 없는 그림 링크 때문에 모델이 상세 페이지를 모두 열다 한도를 다 썼다."""
+    books = "".join(
+        f"<li><a href=/b/{i}><img src=data:, alt='긴 제목의 책 {i}' width=20 height=20></a>"
+        f"<a href=/b/{i} title='긴 제목의 책 {i}'>긴 제목의 ...</a></li>"
+        for i in range(70)
+    )
+    await web.run("browser_open_url", url=put(f"<main><ul>{books}</ul></main>"))
+    first = (await web.run("browser_get_elements", contains="/b/")).data
+    rest = (await web.run("browser_get_elements", contains="/b/", offset=first["next_offset"])).data
+    got = first["elements"] + rest["elements"]
+    assert [e["name"] for e in got] == [f"긴 제목의 책 {i}" for i in range(70)] and "next_offset" not in rest
+    assert (await web.run("browser_click", ref=got[0]["ref"])).error_code != "NOT_FOUND"  # 앞 목록의 ref 도 쓸 수 있다
+
+
+@pytest.mark.browser
+async def test_picture_link_is_judged_by_its_description(web, put):
+    await web.run(
+        "browser_open_url", url=put("<main><a href=/x9><img src=data:, alt=로그아웃 width=20 height=20></a></main>")
+    )
+    assert (await web.assess("browser_click", ref=await web.ref("로그아웃"))).action == "ask"
+
+
 POST = "<form method=post action=/contact "
 
 

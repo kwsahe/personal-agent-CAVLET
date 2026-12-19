@@ -310,6 +310,15 @@ class Runner:
         cfg = get_config()
         if self.cp["model_calls"] >= cfg.max_agent_model_calls:
             raise Stop("FAILED", "LIMIT_MODEL_CALLS", f"모델 호출 한도 {cfg.max_agent_model_calls}번을 다 썼습니다.")
+        left = cfg.max_agent_model_calls - self.cp["model_calls"]
+        if left == 1:
+            self.cp["notes"].append(
+                "[안내] 이번이 마지막 모델 호출입니다. 도구를 부르지 말고 지금까지 한 일로 답을 마무리하세요."
+            )
+        elif left == 2:
+            self.cp["notes"].append(
+                "[안내] 모델 호출이 2번 남았습니다. 꼭 필요한 저장만 하고 다음 차례에 답을 마무리하세요."
+            )
         self._flush_notes()
         self._forget_changed_memories()
         route = self._pick()
