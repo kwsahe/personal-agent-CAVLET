@@ -110,6 +110,11 @@ class Seen:
     items: dict[str, tuple[str, Any]]  # 번호 → ("element", Node) 또는 ("window", 창 번호)
 
 
+def chrome_ui(p: dict[str, Any]) -> bool:
+    """Chrome 이 자기 화면을 그리려고 쓰는 문서(주소 추천 목록 등). 웹페이지가 아니다."""
+    return p["type"] == 50030 and ".top-chrome/" in str(p["content"] or "")
+
+
 def letters(i: int) -> str:
     """1 → a, 27 → aa. 숫자로 매기면 모델이 계산기에서 3 을 누르려다 3번 요소를 고른다."""
     out = ""
@@ -178,6 +183,8 @@ class Uia:
                     return
                 left[0] -= 1
                 kid = self._node(kids.GetElement(i), node)
+                if chrome_ui(kid.p):
+                    continue
                 if not kid.p["rid"]:  # 번호를 주지 않는 프로그램이 있다. 부모 안의 순서로 가린다
                     kid.p["rid"] = (*node.rid, -1 - i)
                 node.kids.append(kid)
@@ -192,12 +199,15 @@ class Uia:
         self.mine = {h: a for h, a in self.mine.items() if win32.alive(h)}
         out = []
         for h in win32.windows():
-            up, app = h, self.mine.get(h)
-            while app is None and (up := win32.owner(up)):
-                app = self.mine.get(up)
-            if app:
-                out.append((h, app))
+            if top := self.belongs(h):
+                out.append((h, self.mine[top]))
         return out
+
+    def belongs(self, hwnd: int) -> int:
+        """비서가 연 창이면 그 번호, 거기서 뜬 메뉴와 대화상자면 주인 창의 번호, 남의 창이면 0."""
+        while hwnd and hwnd not in self.mine:
+            hwnd = win32.owner(hwnd)
+        return hwnd
 
     def place(self, hwnd: int) -> str | None:
         """탐색기 창이 보고 있는 폴더. 시험 폴더 밖이거나 알 수 없으면 None 이고, 그런 창은 읽지 않는다."""
@@ -265,7 +275,9 @@ class Uia:
 
     def listed(self, root: Node, app: str, kind: str, hidden: bool = False) -> Iterator[tuple[Node, dict[str, Any]]]:
         def visit(node: Node, inside: bool) -> Iterator[tuple[Node, dict[str, Any]]]:
-            if node.p["type"] in SKIP or self._hidden(node, app, kind) or (node.p["offscreen"] and not hidden):
+            shell = not node.box and node.kids  # 크기 없는 껍데기는 '숨김'이라도 안의 메뉴는 보일 수 있다
+            away = node.p["offscreen"] and not hidden and not shell
+            if node.p["type"] in SKIP or self._hidden(node, app, kind) or away:
                 return
             role = node.role
             if role == "text":
@@ -496,8 +508,8 @@ class Uia:
             info["text"] = self.text_of(node, PREVIEW)
         if node.role == "row":
             info["columns"] = self._cells(node)
-        if app == "files" and hwnd in self.mine:
-            info["folder"] = self.place(hwnd) or ""
+        if app == "files":  # 새로 만들기 같은 메뉴는 따로 뜨는 창이라 주인 창의 폴더를 본다
+            info["folder"] = self.place(self.belongs(hwnd)) or ""
         if app == "editor" and hwnd in self.mine:  # 저장하면 파일에 들어갈 글
             text = "\n".join(self.text_of(n) for n in root.walk() if n.role == "text" and n.p["type"] == 50030)
             info |= {"document_sha": hashlib.sha256(text.encode()).hexdigest(), "document_chars": len(text)}
@@ -514,17 +526,20 @@ class Uia:
 
     def on_top(self, hwnd: int) -> bool:
         """그 창을 앞에 둔다. 비서가 일하는 사이 다른 창이 앞을 차지했으면 멈춘다."""
-        front, ours = win32.foreground(), [h for h, _ in self.windows()]
-        if front not in ours and front != self.panel and self.led:
+        front = win32.foreground()  # 방금 닫힌 메뉴는 보이지 않아도 한동안 앞 창으로 남는다
+        if not self.belongs(front) and front != self.panel and self.led:
             self.hand.guard.pause("window")
             self.hand.guard.gate()
+        if front != hwnd and front == self.belongs(hwnd) and self.kind(hwnd, self.tree(hwnd)) == "menu":
+            self.led = True
+            return True  # 메뉴는 주인 창이 앞에 있어야 떠 있다. 앞으로 가져오면 닫힌다
         if front != hwnd:
             win32.bring_front(hwnd)
             for _ in range(20):
                 if win32.foreground() == hwnd:
                     break
                 time.sleep(0.05)
-        self.led = win32.foreground() in ours
+        self.led = bool(self.belongs(win32.foreground()))
         return win32.foreground() == hwnd
 
     def covered(self, node: Node, x: int, y: int) -> str | None:
@@ -554,12 +569,23 @@ class Uia:
         if root is None:
             return other
         kin = {n.rid for n in node.walk()} | {tuple(h) for h in holders}
+        inner = self._native(node)
+        sure = inner == win32.child_at(x, y)  # 요소가 든 안쪽 창이 클릭을 받으면, 다른 안쪽 창의 것은 그 밑에 있다
         for n in root.walk():
             b = n.box
+            if sure and self._native(n) != inner:
+                continue
             if n.role in PRESSED and n.rid not in kin and not n.p["offscreen"] and b:
                 if b[0] <= x < b[0] + b[2] and b[1] <= y < b[1] + b[3]:
                     return other
         return None
+
+    @staticmethod
+    def _native(node: Node | None) -> int:
+        """요소가 들어 있는 가장 안쪽 창."""
+        while node and not node.p["hwnd"]:
+            node = node.up
+        return int(node.p["hwnd"]) if node else 0
 
     @staticmethod
     def _who(el: Any) -> Any:

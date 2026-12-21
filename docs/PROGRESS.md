@@ -266,6 +266,11 @@ K-EXAONE의 429는 우리 호출 한도가 아니라 서버가 붐벼서(`servic
 | 한 차례에 여섯 번 넘게 누르면 모델이 보던 화면이 밀려나 다음 누르기를 거절함 | 화면마다가 아니라 모델의 차례마다 하나씩 기억함 | `test_many_presses_in_one_turn_keep_the_screen_the_model_saw` |
 | 모델이 3480을 누르려다 요소 번호 3, 4, 8을 골라 계산기를 최대화하고 닫음 | 글자로 매겨 봤지만 한두 칸씩 밀려 1280을 누름. 이름이 짧고 하나뿐인 단추는 이름을 그대로 번호로 씀(`s3-곱`, `s3-7`) | `test_buttons_are_called_by_their_names`, `test_names_that_cannot_be_numbers` |
 | 계산기에 `*` 키를 보내면 모르는 키라고 거절함 | 기호를 숫자판 키로 바꿈 | `test_calculator_symbols_are_keys_here` |
+| 서버가 붐벼 거절할 때마다 10초부터 50초까지 쉬어, 기다린 시간의 88%가 쉬는 시간이었음 | 3초마다 최대 40번 다시 부름. 거절은 0.1초 만에 오고 오래 쉬어도 덜 거절당하지 않음 | `test_busy_server_is_retried_often_but_not_forever` |
+| 탐색기의 새로 만들기 메뉴가 비어 보이고, 시험 폴더 밖이라며 막히고, 앞으로 가져오면 닫히고, 닫은 뒤에는 남의 창으로 보여 멈춤 | 메뉴를 주인 창에 딸린 것으로 다룸 | `test_menu_items_under_an_empty_shell_are_shown`, `test_a_menu_belongs_to_the_window_that_opened_it`, `test_a_menu_is_not_pulled_to_the_front` |
+| 새 폴더의 이름 칸을 목록의 줄이 덮은 것으로 봄 | 클릭을 받을 가장 안쪽 창까지 확인함 | `test_a_click_through_overlay_does_not_hide_the_window` |
+| Chrome이 띄우는 주소 추천 목록을 웹페이지로 보고 주소 칸의 Return을 막음 | Chrome이 자기 화면에 쓰는 문서는 뺌 | `test_parts_of_the_browser_itself_are_not_pages` |
+| 상태 표시창이 뜰 때 사용자가 쓰던 창의 초점을 가져감 | 만든 직후 쓰던 창으로 돌려놓음 | `test_the_status_window_does_not_take_the_focus` |
 | 시험 도구가 끝날 때 새로 생긴 탐색기와 Windows 앱 창을 모두 닫음. 그사이 사용자가 연 창도 닫힐 수 있었음 | 비서가 연 창의 번호를 기록에 남기고 그 창만 닫음 | 실제 시험 |
 
 ## 확인하지 못한 것

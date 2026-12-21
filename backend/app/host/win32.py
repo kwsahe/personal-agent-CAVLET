@@ -242,9 +242,14 @@ def foreground() -> int:
     return int(_foreground() or 0)
 
 
+def child_at(x: int, y: int) -> int:
+    """그 자리를 누르면 받는 가장 안쪽 창."""
+    return int(_from_point(POINT(x, y)) or 0)
+
+
 def at_point(x: int, y: int) -> int:
     """그 자리를 누르면 받는 최상위 창."""
-    return root(_from_point(POINT(x, y)))
+    return root(child_at(x, y))
 
 
 def show(hwnd: int, state: str) -> None:

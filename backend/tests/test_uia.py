@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -62,6 +63,16 @@ def test_buttons_are_called_by_their_names(ui):
     assert len({e["id"] for e in s["elements"]}) == len(s["elements"])
 
 
+def test_parts_of_the_browser_itself_are_not_pages():
+    """주소를 적으면 뜨는 추천 목록도 Chrome 안에서는 문서다. 웹페이지로 보면 주소 칸에서 Return 을 못 누른다."""
+
+    def page(url):
+        return uia.chrome_ui({"type": 50030, "content": url})
+
+    assert page("chrome://omnibox-popup.top-chrome/")
+    assert not page("https://www.lgresearch.ai/") and not page("chrome://settings/") and not page(None)
+
+
 def test_names_that_cannot_be_numbers():
     def row(name, role="button"):
         return None, {"name": name, "role": role}
@@ -69,6 +80,55 @@ def test_names_that_cannot_be_numbers():
     rows = [row("3"), row("저장"), row("저장"), row("창 닫기"), row("a"), row("w1"), row("홍길동", "row"), row("곱")]
     assert uia.codes(rows) == ["3", "b", "c", "d", "a", "e", "f", "곱"]  # 겹치거나 길거나 단추가 아니면 글자로 매긴다
     assert [uia.letters(i) for i in (1, 26, 27, 702, 703)] == ["a", "z", "aa", "zz", "aaa"]
+
+
+def test_menu_items_under_an_empty_shell_are_shown(ui):
+    """탐색기의 새로 만들기 메뉴는 크기도 없고 '숨김'인 껍데기 안에 보이는 항목이 들어 있다."""
+
+    def node(role, name="", offscreen=False, box=(0, 0, 9, 9), kids=()):
+        p = {"type": 0, "offscreen": offscreen}
+        return SimpleNamespace(role=role, name=name, p=p, box=box, kids=list(kids))
+
+    item, away = node("menu item", "폴더"), node("button", "가려진 단추", offscreen=True)
+    root = node("pane", kids=[node("window", "팝업", True, None, [node("menu", kids=[item, away])])])
+    ui.describe = lambda n: {"role": n.role, "name": n.name}
+    assert [d["name"] for _, d in ui.listed(root, "files", "menu")] == ["폴더"]
+
+
+def test_a_menu_belongs_to_the_window_that_opened_it(ui, monkeypatch):
+    """메뉴가 닫혀도 한동안 그 창이 '앞 창'으로 남는다. 남의 창으로 보고 멈추면 안 된다."""
+    main = next(iter(ui.mine))
+    monkeypatch.setattr(win32, "owner", lambda h: {901: 900, 900: main}.get(h, 0))
+    assert ui.belongs(main) == main and ui.belongs(901) == main  # 보이는지는 따지지 않는다
+    assert ui.belongs(555) == 0 and ui.belongs(0) == 0
+
+
+def test_a_menu_is_not_pulled_to_the_front(ui, monkeypatch):
+    """메뉴 창을 앞으로 가져오면 메뉴가 닫힌다. 주인 창이 앞에 있으면 그대로 누른다."""
+    main, pulled = next(iter(ui.mine)), []
+    monkeypatch.setattr(win32, "owner", lambda h: {900: main, 901: main}.get(h, 0))
+    monkeypatch.setattr(win32, "foreground", lambda: main)
+    monkeypatch.setattr(win32, "bring_front", pulled.append)
+    monkeypatch.setattr(ui, "tree", lambda h: None)
+    monkeypatch.setattr(ui, "kind", lambda h, _: {900: "menu", 901: "dialog"}[h])
+    assert ui.on_top(900) and not pulled
+    ui.on_top(901)
+    assert pulled == [901]
+
+
+def test_the_status_window_does_not_take_the_focus():
+    """Tk 는 프로그램의 첫 창을 저절로 활성화한다. 사용자가 쓰던 창이 그대로 앞에 있어야 한다."""
+    before = win32.foreground()
+    code = (
+        "from app.host import win32; from app.host.panel import Panel; b = win32.foreground()\n"
+        "p = Panel(lambda: 0, lambda: 0); p.show('waiting', model='시험')\n"
+        "p.root.after(400, lambda: (print(win32.foreground() == b, p.hwnd == win32.foreground()), p.root.destroy()))\n"
+        "p.root.mainloop()"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=30, cwd=Path(__file__).parents[1]
+    )
+    assert before and out.stdout.split() == ["True", "False"], out.stderr
 
 
 def test_secrets_never_leave_the_process(ui):
@@ -194,8 +254,7 @@ def test_a_click_through_overlay_does_not_hide_the_window(ui):
 
         assert covered("더하기") is None and covered("본문") is None
         assert "다른 것" in covered("깔린 단추")
-        # 투명한 창이 있으면 겹친 둘 가운데 어느 것이 위인지 알 수 없다. 그때는 둘 다 누르지 않는다.
-        assert (covered("위 단추") is None) == (turn == 3)
+        assert covered("위 단추") is None  # 탐색기의 이름 칸처럼 줄 위에 뜬 것. 클릭을 받을 안쪽 창으로 가린다
 
 
 # ── 제어 프로세스 ────────────────────────────────────────────

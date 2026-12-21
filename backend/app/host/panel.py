@@ -27,6 +27,7 @@ WAITING = "마우스와 키보드에서 손을 떼 주세요. 다시 쓰시면 �
 
 class Panel:
     def __init__(self, on_pause: Callable[[], None], on_stop: Callable[[], None]) -> None:
+        front = win32.foreground()
         self.root = r = tk.Tk()
         r.withdraw()
         r.overrideredirect(True)
@@ -55,6 +56,8 @@ class Panel:
         r.update_idletasks()
         self.hwnd = win32.root(r.winfo_id())
         win32.never_activate(self.hwnd)
+        if front and win32.foreground() != front:  # Tk 가 첫 창을 저절로 활성화한다. 쓰던 창으로 돌려놓는다
+            win32.bring_front(front)
         self._drain()
 
     def _px(self, n: float) -> int:
