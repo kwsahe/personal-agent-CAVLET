@@ -197,6 +197,11 @@ def test_practice_mode_never_touches_this_pc():
         pick(on_windows("g"))
 
 
+def test_instructions_show_the_shape_of_numbers_used_here():
+    assert "s3-ac 모양" in prompts.work("accessibility", "windows")
+    assert "s3-12 모양" in prompts.work("accessibility")  # 가상 데스크톱은 그대로다
+
+
 def test_instructions_name_the_folder_and_the_real_pc(env):
     text = prompts.work("accessibility", "windows")
     assert str(windows.folder()) in text and "/work" not in text and "가상 데스크톱" not in text

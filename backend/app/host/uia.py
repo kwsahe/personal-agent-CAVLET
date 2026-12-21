@@ -109,6 +109,15 @@ class Seen:
     items: dict[str, tuple[str, Any]]  # 번호 → ("element", Node) 또는 ("window", 창 번호)
 
 
+def letters(i: int) -> str:
+    """1 → a, 27 → aa. 요소 번호가 숫자면 모델이 계산기에서 3 을 누르려다 3번 요소를 고른다."""
+    out = ""
+    while i:
+        i, r = divmod(i - 1, 26)
+        out = chr(97 + r) + out
+    return out
+
+
 class Uia:
     """작업 스레드 하나에서만 쓴다."""
 
@@ -315,7 +324,7 @@ class Uia:
 
     def _remember(self, turn: int, sig: str, nodes: list[Node], found: list[tuple[int, str]]) -> int:
         self.count += 1
-        items: dict[str, tuple[str, Any]] = {f"{i}": ("element", n) for i, n in enumerate(nodes, 1)}
+        items: dict[str, tuple[str, Any]] = {letters(i): ("element", n) for i, n in enumerate(nodes, 1)}
         items |= {f"w{i}": ("window", h) for i, (h, _) in enumerate(found, 1)}
         if self.seen and self.seen[-1].turn == turn:  # 한 차례에 여러 번 눌러도 모델이 보고 있던 화면이 밀려나지 않게
             self.seen.pop()
@@ -361,7 +370,7 @@ class Uia:
                 w |= {"box": win32.box(h), "shown_as": win32.shown_as(h)}
             wins.append(w)
         els = [
-            {"id": f"s{n}-{i}", **d, **({"box": node.box} if detail else {})}
+            {"id": f"s{n}-{letters(i)}", **d, **({"box": node.box} if detail else {})}
             for i, (node, d) in enumerate(rows[:MAX_ELEMENTS], 1)
         ]
         out = {
@@ -385,7 +394,7 @@ class Uia:
         n = self._remember(turn, sig, [node for node, _ in hits[:20]], found)
         return {
             "snapshot_id": f"s{n}",
-            "matches": [{"id": f"s{n}-{i}", **d} for i, (_, d) in enumerate(hits[:20], 1)],
+            "matches": [{"id": f"s{n}-{letters(i)}", **d} for i, (_, d) in enumerate(hits[:20], 1)],
             "total": len(hits),
             "active_window": self._window(found[0][0], found[0][1], root) if found else None,
             "signature": sig,
@@ -409,7 +418,7 @@ class Uia:
 
     def _resolve(self, turn: int, element_id: str) -> tuple[str, Any]:
         given = [s for s in self.seen if s.turn < turn]  # 모델이 이미 받아 본 화면
-        m = re.fullmatch(r"s(\d+)-(w?\d+)", element_id)
+        m = re.fullmatch(r"s(\d+)-([a-z]+|w\d+)", element_id)
         if not given or not m or int(m[1]) != given[-1].n or m[2] not in given[-1].items:
             raise Fail("STALE_ELEMENT", "화면이 바뀌어 이전 번호는 쓸 수 없습니다. 지금 화면의 번호를 쓰세요.")
         return given[-1].items[m[2]]
@@ -418,7 +427,7 @@ class Uia:
         """번호가 가리키는 요소를 지금 상태로 다시 읽는다. 없어졌거나 달라졌으면 멈춘다."""
         kind, old = self._resolve(turn, element_id)
         if kind != "element":
-            raise Fail("UNSUPPORTED", "창이 아니라 요소의 번호(s3-12 모양)를 주세요.")
+            raise Fail("UNSUPPORTED", "창이 아니라 요소의 번호(s3-ac 모양)를 주세요.")
         root = self.tree(self._top(old))  # 숨긴 요소는 예전 참조로는 멀쩡해 보인다. 창을 다시 읽어 거기 있는지 본다
         now = next((n for n in root.walk() if n.rid == old.rid), None) if root else None
         if now is None:

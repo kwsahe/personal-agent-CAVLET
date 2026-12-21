@@ -51,6 +51,14 @@ def test_reads_a_window_as_text(ui):
     assert "box" not in plus and len(by_name(ui.state(1, detail=True), "더하기")["box"]) == 4
 
 
+def test_element_numbers_cannot_be_mistaken_for_digits_on_buttons(ui):
+    """계산기에서 3480 을 누르려던 모델이 s10-3, s10-4, s10-8 을 골랐다. 그 자리에는 창 닫기 단추가 있었다."""
+    s = ui.state(1)
+    ids = [e["id"].split("-")[1] for e in [*s["elements"], *ui.find(1, "", None)["matches"]]]
+    assert ids[:3] == ["a", "b", "c"] and all(i.isalpha() for i in ids)
+    assert [uia.letters(i) for i in (1, 26, 27, 52, 53, 702, 703)] == ["a", "z", "aa", "az", "ba", "zz", "aaa"]
+
+
 def test_secrets_never_leave_the_process(ui):
     s = ui.state(1)
     assert "hunter2" not in str(s) and "sk-visible" not in str(s)
@@ -217,7 +225,7 @@ def host(tmp_path):
 
 
 def test_the_control_process_reads_and_acts_only_when_started(host, probe):
-    assert host.ask("act", turn=2, verb="invoke", element_id="s1-1", args={})["error"] == "NOT_ARMED"
+    assert host.ask("act", turn=2, verb="invoke", element_id="s1-a", args={})["error"] == "NOT_ARMED"
     assert host.ask("start", folder=str(host.folder), windows={}).get("ok") == {}
     assert host.ask("arm", model="시험 모델", visible=False, capture=False)["ok"] == {}
     host.ask("tell", text="시험 창을 읽고 있습니다.")
@@ -231,7 +239,7 @@ def test_the_control_process_reads_and_acts_only_when_started(host, probe):
     stale = host.ask("act", turn=2, verb="invoke", element_id="s9-1", args={})
     assert stale["error"] == "STALE_ELEMENT" and stale["state"]["elements"]
     host.ask("disarm", text="")
-    assert host.ask("act", turn=3, verb="invoke", element_id="s2-1", args={})["error"] == "NOT_ARMED"
+    assert host.ask("act", turn=3, verb="invoke", element_id="s2-a", args={})["error"] == "NOT_ARMED"
 
 
 def test_the_control_process_ends_with_its_parent(host):
@@ -273,7 +281,7 @@ async def test_the_worker_side_talks_to_a_real_process(env, probe):
             await client.ready()
         await client.rest("승인을 기다립니다.")
         with pytest.raises(UiError) as e:
-            await client.act(3, "invoke", "s1-1")
+            await client.act(3, "invoke", "s1-a")
         assert e.value.code == "NOT_ARMED"
     except UiError as e:
         if e.code in ("USER_INPUT", "USER_BUSY"):
