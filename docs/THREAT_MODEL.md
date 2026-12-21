@@ -25,7 +25,7 @@
 | 승인한 것과 다른 내용이 실행됨 | 승인은 작업·도구·내용의 해시에 묶이고 한 번만 쓰이며 10분 뒤 만료된다. 승인을 쓰기 전에 페이지 내용을 다시 읽어 달라졌으면 새로 묻고, 누르기 직전에 한 번 더 확인한다. 승인 하나로는 요청 하나만 나간다 | `test_page_changed_while_waiting_needs_new_approval`, `test_form_changed_after_judgement_is_not_clicked`, `test_one_approval_sends_once`, `test_approval_shows_everything_that_is_sent`, `test_approval_is_single_use_and_bound_to_content` |
 | 실수로 주문·결제·로그인 | 버튼의 뜻을 보고 막는다. 무슨 버튼인지 모르면 누르지 않는다. 비밀번호 칸이 있는 양식은 보내지 않는다. 삭제·로그아웃처럼 보이는 주소는 열기 전에 묻는다 | `test_login_payment_and_unknown_buttons_blocked`, `test_addresses_that_change_things_need_approval` |
 | 외부에 글이 나감 | 실제 사이트로의 보내기는 기본으로 꺼져 있다. 켜도 건별 승인이 필요하다 | `test_form_post_needs_exact_approval` |
-| 프로그램 조작이 PC를 망가뜨림 | 이 PC의 화면은 조작하지 않는다. 컨테이너는 네트워크 없음, 읽기 전용, 권한 전부 제거, 일반 사용자, 메모리 1GB, CPU 2개, 호스트 폴더와 Docker 소켓 연결 없음 | `test_isolation` |
+| 가상 데스크톱의 프로그램이 PC를 망가뜨림 | 컨테이너는 네트워크 없음, 읽기 전용, 권한 전부 제거, 일반 사용자, 메모리 1GB, CPU 2개, 호스트 폴더와 Docker 소켓 연결 없음 | `test_isolation` |
 | 글로 다루는 가상 데스크톱에서 엉뚱한 것을 누름 | 모델은 요소 번호만 보낸다. 누르기 전에 그 번호가 무엇인지 컨테이너에 묻고 이름·창·종류로 판정한다. 명령 창, `/work` 밖 이동, 글이 아닌 파일 열기는 막고, 덮어쓰기와 삭제는 본문 지문에 묶어 승인받는다 | `test_press_policy`, `test_text_policy`, `test_key_policy`, `test_file_manager_reads_details_and_stays_inside` |
 | 그림으로 다루는 가상 데스크톱에서 엉뚱한 것을 누름 | 모델은 좌표와 키만 보낸다. 누르기 직전에 그 자리를 읽어 위와 같은 규칙으로 판정하고, 화면이 그대로일 때만 누른다. 바탕화면과 작업 표시줄처럼 읽을 수 없는 자리는 막는다. 작업 표시줄에는 실행 단추와 설정 프로그램이 없다 | `test_click_policy`, `test_mouse_cannot_go_around_approval`, `test_taskbar_cannot_start_programs`, `test_file_dialog_cannot_delete` |
 | 키보드로 승인을 피해 감 | 열린 메뉴에서 `s`를 누르면 저장이 되듯, 키는 무엇을 누르는지 이름으로 알 수 없다. 그래서 쓸 키만 적어 두고 나머지는 막는다. 메뉴가 열려 있으면 닫기와 이동만, 단추를 누르는 키는 한 번씩만 된다. 판정한 화면과 누를 때의 화면이 다르면 누르지 않는다 | `test_key_policy`, `test_keyboard_cannot_go_around_approval`, `test_file_manager_keys_reach_neither_commands_nor_hidden_files` |
@@ -40,6 +40,21 @@
 | 키가 새어 나감 | 키는 `.env`에만 있고 화면과 컨테이너에 넘기지 않는다. 로그·이벤트·모델로 나가는 글에서 키 모양을 지운다 | `test_api_keys_and_images_are_not_sent`, `test_secrets_are_refused_even_when_asked` |
 | 작업 화면에 남은 개인정보 | 7일 뒤 자동으로 지우고, 설정 화면에서 바로 지울 수 있다 | `test_old_screens_are_removed`, `test_delete_screens_keeps_running_task_and_results` |
 | 비밀번호가 기억에 저장됨 | 사용자가 시켜도 거절한다 | `test_secrets_are_refused_even_when_asked` |
+
+## 이 PC를 직접 다룰 때
+
+컨테이너의 벽이 없다. 잘못 누르면 실제 PC에서 일이 벌어지므로 할 수 있는 일을 가상 데스크톱보다 좁게 잡았다.
+
+| 위협 | 방어 | 확인한 시험 |
+|---|---|---|
+| 켠 줄 모르는 사이에 움직임 | `.env`와 설정 화면에서 모두 켜야 하고 다시 시작하면 꺼진다. 켜져 있으면 왼쪽 칸에 늘 보인다. 연습 모드와 Claude는 쓸 수 없다 | `test_windows_control_is_off_until_the_user_turns_it_on`, `test_restarting_turns_windows_control_off`, `test_only_exaone_may_control_this_pc`, `test_practice_mode_never_touches_this_pc` |
+| 멈출 수 없음 | `Ctrl+Alt+F10`은 모델의 답을 기다리는 동안에도 따로 도는 프로세스가 듣는다. 누른 키와 단추를 놓고 비상 정지를 건다. 등록하지 못하면 시작하지 않는다 | `test_the_hotkey_stops_the_whole_app`, `test_stop_during_a_click_still_lets_the_button_go`, `test_the_control_process_does_not_start_when_the_hotkey_is_taken` |
+| 사용자와 마우스를 다툼 | 비서의 입력에는 표식을 붙인다. 표식이 없는 입력이 오면 바로 멈추고, 사용자가 이어서 하기를 눌러야 다시 움직인다 | `test_our_input_carries_a_mark_and_everything_else_is_the_user`, `test_mouse_stops_midway_when_the_user_grabs_it`, `test_touching_the_mouse_pauses_and_resumes` |
+| 사용자의 창이나 파일을 읽고 고침 | 비서가 연 창만 다룬다. 이미 열려 있던 창은 허용한 프로그램이라도 목록에 나오지 않는다. 탐색기가 시험 폴더를 벗어나면 내용을 읽지 않는다 | `test_only_windows_the_assistant_opened_exist`, `test_programs_are_known_by_their_file_not_their_title` |
+| 다른 폴더에 저장하거나 덮어씀 | 저장과 열기는 `workspace\windows-test` 안의 전체 경로만 받는다. 밖으로 나가는 연결 폴더도 거절한다. 있는 이름이면 막고, 비서가 만든 파일을 고칠 때는 승인을 받는다 | `test_saving_only_makes_new_files_inside_the_folder`, `test_a_link_out_of_the_folder_is_not_inside`, `test_an_existing_name_is_never_overwritten`, `test_changing_our_own_file_asks_first` |
+| 가려진 단추 대신 위에 뜬 것을 누름 | 누르기 직전에 그 자리에서 클릭을 받을 창과 요소를 다시 확인한다 | `test_checks_the_element_again_right_before_acting`, `test_a_click_through_overlay_does_not_hide_the_window` |
+| 비밀번호와 키가 모델로 감 | 비밀번호 칸과 비밀로 보이는 칸의 값은 제어 프로세스 안에서 뺀다. 제어 프로세스에는 API 키를 넘기지 않는다. 화면 그림은 모델에 보내지 않는다 | `test_secrets_never_leave_the_process`, `test_the_control_process_never_sees_the_keys` |
+| 웹페이지가 시킨 일을 함 | 시험용 Chrome은 로그인하지 않은 프로필이고 접속 관문을 지난다. 허락하지 않은 사이트의 내용은 가린다 | `test_contents_of_an_unapproved_site_are_hidden` |
 
 ## K-EXAONE으로 나가는 글
 
@@ -59,6 +74,8 @@
 
 - **가상 데스크톱 화면의 글은 K-EXAONE으로 나간다.** 글로 다루는 방식에서는 지금 창의 글 앞부분이, 모델이 본문 읽기를 부탁하면 그 본문이 나간다. 위의 전송 검사를 똑같이 거친다. 로그인한 사이트를 읽은 작업의 파일은 가상 데스크톱에 넣지 않는다.
 - **가상 데스크톱의 위험 판정은 프로그램에 적힌 이름에 기댄다.** 영어 화면의 Save, Replace, Remove 같은 이름을 본다. 프로그램을 바꾸면 규칙을 다시 확인해야 한다.
+- **이 PC를 다룰 때는 격리가 없다.** 판정이 틀리면 실제 PC에서 일이 벌어진다. 판정은 한국어 Windows 11의 단추 이름에 기댄다. 프로그램이 바뀌어 이름이 달라지면 대개 막히지만, 규칙을 다시 확인해야 한다.
+- **비서가 연 창의 글은 K-EXAONE으로 나간다.** 메모장을 켜면 지난번에 저장하지 않은 글이 함께 뜰 수 있다. 그런 창은 비서의 창으로 치지 않아 읽지 않고, 빈 창을 하나 더 열어 그 창만 다룬다.
 - **호칭 없는 이름은 가리지 못한다.** "김철수 씨"는 알아보지만 "철수가 그러는데"는 놓친다. 정규식 어림이기 때문이다. 다른 사람 이야기가 많은 일은 Claude를 고르는 편이 낫다.
 - **사용자가 확인한 기억은 출처를 따지지 않는다.** 로그인한 사이트에서 읽은 내용을 기억으로 확인하면 다른 대화에서 K-EXAONE으로 갈 수 있다.
 - **지운 기억을 모델이 풀어서 다시 쓴 말은 찾아내지 못한다.** 멈춰 둔 작업에서는 기억 문장과 똑같은 곳만 바꾼다.

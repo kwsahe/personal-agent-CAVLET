@@ -40,7 +40,9 @@ from app.tools.ui_driver import UiError
 SKIPPED = "Not executed: an earlier computer action in this turn failed."  # 공식 문서가 정한 문구
 HISTORY = 12
 MAX_RETRY = 2
-MAX_BUSY_RETRY = 5  # 무료 서버가 붐비는 일은 잦다(2026-12-20 실측 3번에 1번). 10초씩 늘려 가며 기다린다
+# 무료 서버가 붐벼 거절하는 일은 잦다(2026-12-21 실측 4번에 3번까지). 거절은 0.1초 만에 오고, 오래 쉰다고 덜 거절당하지
+# 않았다. 그래서 짧게 쉬고 여러 번 부른다. 1분에 20번이라 호출 한도(60번) 안이고, 모두 2분쯤 뒤에는 멈춘다.
+MAX_BUSY_RETRY, BUSY_WAIT = 40, 3
 TRANSIENT = ("RATE_LIMIT", "BUSY", "CONNECTION", "TOKEN_COUNT_FAILED", "SERVER", "TIMEOUT")
 TERMINAL = ("COMPLETED", "FAILED", "CANCELLED")
 ACTIVE = ("PLANNING", "RUNNING", "VERIFYING")
@@ -481,7 +483,7 @@ class Runner:
         if e.code in TRANSIENT:
             if self._may_retry(e):
                 self.cp["retries"] += 1
-                wait = e.retry_after or 10 * self.cp["retries"]
+                wait = e.retry_after or (BUSY_WAIT if e.code == "BUSY" else 10 * self.cp["retries"])
                 return Stop("RETRY_WAIT", e.code, f"{e.message} 잠시 뒤 다시 해 봅니다.", now_iso(wait))
             self.cp["retries"] = 0
             return Stop("WAITING_USER", e.code, f"{e.message} 잠시 뒤 '이어서 하기'를 눌러 주세요.")
