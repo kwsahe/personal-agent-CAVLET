@@ -161,6 +161,7 @@ class HostClient:
     async def launch(self, app: str, extra: list[str] | None = None) -> dict[str, Any]:
         out = await self._ask("launch", app=app, extra=extra or [])
         self._windows = out.pop("windows")
+        log.info("비서가 연 창: %s", " ".join(f"{h}={app}" for h, app in self._windows.items()))
         return out
 
     async def state(self, turn: int, *, menus: bool = False, detail: bool = False) -> dict[str, Any]:

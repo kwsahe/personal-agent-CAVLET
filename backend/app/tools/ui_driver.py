@@ -1,8 +1,7 @@
 """화면을 글(요소 목록)로 읽고 조작하는 장치의 경계.
 
-지금은 격리된 가상 데스크톱의 AT-SPI 하나뿐이다. 나중에 Windows 프로그램을 다루게 되면 같은 함수들을
-Microsoft UI Automation 으로 구현한다(대응표: docs/EXAONE_COMPUTER_USE.md). 위험 판정·승인·기록·한도는
-모두 이 경계 바깥(desktop.py, harness.py)에 있어 장치가 바뀌어도 그대로 쓴다.
+격리된 가상 데스크톱은 AT-SPI 로(desktop.py), 이 PC 의 프로그램은 Microsoft UI Automation 으로(windows.py,
+app/host) 같은 함수들을 구현한다. 위험 판정·승인·기록·한도는 모두 이 경계 바깥에 있어 장치가 바뀌어도 그대로 쓴다.
 """
 
 import json

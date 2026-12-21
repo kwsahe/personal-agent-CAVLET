@@ -232,4 +232,5 @@ def main() -> None:
     service.panel.root.mainloop()
 
 
-main()
+if __name__ == "__main__":
+    main()

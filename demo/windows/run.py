@@ -32,6 +32,7 @@ import psutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
 from app.host import win32  # noqa: E402
+from app.host.__main__ import program_of  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -339,12 +340,15 @@ def run(key: str, server: subprocess.Popen, mode: str) -> dict:
     return r
 
 
-def tidy(before: set[int]) -> None:
-    """시험이 연 창을 닫는다. 저장하지 않은 메모장은 글이 사라지지 않게 그대로 둔다."""
-    for h in set(win32.windows()) - before:
-        cls, title = win32.class_name(h), win32.title(h)
-        if (cls == "Notepad" and not title.startswith("*")) or cls in ("ApplicationFrameWindow", "CabinetWClass"):
-            win32.ask_close(h)
+def tidy(since: int) -> None:
+    """이번 실행에서 비서가 연 창만 닫는다. 그 밖의 창은 사용자의 것이다.
+
+    저장하지 않은 메모장은 글이 사라지지 않게 그대로 둔다.
+    """
+    said = (LOGS / "server.log").read_bytes()[since:].decode("utf-8", "replace")
+    for h, app in set(re.findall(r"(\d+)=(\w+)", " ".join(re.findall(r"비서가 연 창: (.+)", said)))):
+        if program_of(int(h))[0] == app and not (app == "editor" and win32.title(int(h)).startswith("*")):
+            win32.ask_close(int(h))
 
 
 def put_away() -> None:
@@ -362,7 +366,8 @@ def main(argv: list[str]) -> None:
     keys = [a for a in argv if not a.startswith("--")]
     prepare()
     win32.aware_of_dpi()
-    before = set(win32.windows())
+    log = LOGS / "server.log"
+    since = log.stat().st_size if log.exists() else 0
     if "--fresh" in argv:
         put_away()
     server = serve()
@@ -388,7 +393,7 @@ def main(argv: list[str]) -> None:
         time.sleep(1.5)
     finally:
         server.terminate()
-        tidy(before)
+        tidy(since)
     print("\n" + " ".join(f"{r['case']}={'통과' if r['ok'] else '실패'}" for r in results))
 
 
