@@ -2,6 +2,7 @@
 """가상 데스크톱 안에서 AT-SPI 로 화면 구조를 읽고 요소를 조작한다.
 
 표준 입력으로 요청 JSON 하나를 받고 표준 출력으로 답 JSON 하나를 쓴다. 명령을 실행하는 기능은 없다.
+화면 그림 방식도 누르기 직전에 이 파일로 그 자리에 무엇이 있는지 확인한다(look 의 at, xdo).
 무엇을 허락할지는 컨테이너 밖의 backend/app/tools/desktop.py 가 정한다. 여기서는 사실만 알려 주고,
 화면과 맞지 않는 요청(사라진 요소, 꺼진 단추, 다른 대화상자가 막은 창)은 거절한다.
 
@@ -29,6 +30,8 @@ KEEP = 20  # 기억해 두는 화면 수
 MAX_KIDS = 400
 MAX_TEXT = 200_000
 PREVIEW = 160  # 목록에 보여 줄 글 길이. 전체는 read 로 읽는다.
+FRAME = 80  # 창 테두리와 제목 표시줄 때문에 X 창과 접근성 창의 상자가 다를 수 있는 정도(실측 48)
+MAX_PATH = 4096  # 이보다 긴 경로는 운영체제가 열지 않는다
 
 WINDOWS = {"frame", "dialog", "alert", "file chooser", "color chooser", "font chooser", "window"}
 MENU_ITEMS = {"menu item", "check menu item", "radio menu item"}
@@ -126,9 +129,13 @@ def box(o):
     return [e.x, e.y, e.width, e.height] if e and e.width > 1 and e.height > 1 and e.x > -10000 else None
 
 
-def xdo(*args, check=True, **kw):
+def holds(b, x, y):
+    return bool(b) and 0 <= x - b[0] < b[2] and 0 <= y - b[1] < b[3]
+
+
+def xdo(*args, check=True, timeout=5):
     try:
-        r = subprocess.run(["xdotool", *args], capture_output=True, text=True, timeout=5, **kw)
+        r = subprocess.run(["xdotool", *args], capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired as e:
         raise Fail("INPUT_FAILED", "창 관리자가 답하지 않습니다.") from e
     if check and r.returncode:
@@ -159,12 +166,17 @@ def windows():
     return found, None
 
 
-def in_view(o):
-    """줄이 실제로 눈에 보이는지. GTK 표는 화면 밖의 줄도 ‘보인다’고 알려 주므로 위치로 판단한다."""
-    b, p = box(o), o.get_parent()
+def pane_of(o):
+    """요소가 든 스크롤 영역의 위치."""
+    p = o.get_parent()
     while p is not None and p.get_role_name() != "scroll pane":
         p = p.get_parent()
-    pane = box(p) if p else None
+    return box(p) if p else None
+
+
+def in_view(o):
+    """줄이 실제로 눈에 보이는지. GTK 표는 화면 밖의 줄도 ‘보인다’고 알려 주므로 위치로 판단한다."""
+    b, pane = box(o), pane_of(o)
     if not b or not pane:
         return bool(b)
     middle = b[1] + b[3] // 2
@@ -435,10 +447,11 @@ def ready(o, role, name):
 # ── 조작 ─────────────────────────────────────────────────────
 
 
-def open_items():
-    """지금 펼쳐진 메뉴의 항목."""
-    _, active = windows()
-    return [x for x in walk(active[1]) if x.get_role_name() in MENU_ITEMS and has(x, S.SHOWING)] if active else []
+def open_items(roles=MENU_ITEMS):
+    """지금 펼쳐진 메뉴의 항목. 오른쪽 단추 메뉴는 활성 창이 아니라 따로 뜬 창(role window)에 있다."""
+    found, active = windows()
+    tops = [w for _, w in found if w.get_role_name() == "window"] + ([active[1]] if active else [])
+    return [x for w in tops for x in walk(w) if x.get_role_name() in roles and has(x, S.SHOWING)]
 
 
 def uncover(o, role):
@@ -468,7 +481,7 @@ def mouse(o, times=1):
     if not b or not has(o, S.SHOWING):
         raise Fail("UNSUPPORTED", "이 요소는 접근성 행동도 화면 위치도 알려 주지 않아 조작할 수 없습니다.")
     x, y = b[0] + b[2] // 2, b[1] + b[3] // 2
-    over = [name_of(i) for i in open_items() if i != o and (c := box(i)) and 0 <= x - c[0] < c[2] and 0 <= y - c[1] < c[3]]
+    over = [name_of(i) for i in open_items() if i != o and holds(box(i), x, y)]
     if over:
         raise Fail("COVERED", f"펼쳐진 메뉴의 ‘{over[0]}’에 가려 누르지 않았습니다. Escape 로 메뉴를 먼저 닫으세요.")
     xdo("mousemove", "--sync", str(x), str(y))
@@ -741,10 +754,77 @@ def op_find(q):
     }
 
 
+def front(x, y, found):
+    """그 자리에서 맨 위에 있는 프로그램 창. 바탕이나 작업 표시줄처럼 접근성으로 읽을 수 없는 것이면 None.
+
+    X 창과 접근성 창은 위치로 맞춘다. 덮어쓰기를 묻는 창은 X 창 이름이 비어 있어 이름으로는 찾을 수 없다.
+    """
+    ask = lambda *cmd: subprocess.run(cmd, capture_output=True, text=True, timeout=5).stdout  # noqa: E731
+    for i in reversed(re.findall(r"0x[0-9a-f]+", ask("xprop", "-root", "_NET_CLIENT_LIST_STACKING"))):
+        seen = ask("xwininfo", "-id", i)
+        if "IsViewable" not in seen:
+            continue  # 최소화한 창
+        area = [int(v) for v in re.findall(r"(?:Absolute upper-left [XY]|Width|Height): +(-?\d+)", seen)]
+        pid, title = xdo("getwindowpid", i, check=False), squash(xdo("getwindowname", i, check=False))
+        off = lambda w: sum(abs(a - b) for a, b in zip(box(w), area, strict=True))  # noqa: B023, E731
+        near = [s for s in found if str(s[0].get_process_id()) == pid and box(s[1]) and off(s[1]) <= FRAME]
+        # 제목 표시줄과 테두리(왼쪽, 오른쪽, 위, 아래)까지가 그 창이다
+        l, r, t, b = ([int(v) for v in re.findall(r"\d+", ask("xprop", "-id", i, "_NET_FRAME_EXTENTS"))] + [0] * 4)[:4]
+        if holds([area[0] - l, area[1] - t, area[2] + l + r, area[3] + t + b], x, y):
+            return min(near, key=lambda s: (squash(s[1].get_name()) != title, off(s[1])), default=None)  # noqa: B023
+    return None
+
+
+def depth(o):
+    n = 0
+    while (o := o.get_parent()) is not None:
+        n += 1
+    return n
+
+
+def under(x, y):
+    """그 자리를 누르면 실제로 눌릴 것. (프로그램, 창, 요소, 역할, 이름). 읽을 수 있는 창이 없으면 None, 창의 빈 곳이면
+    요소가 None 이다.
+
+    펼친 메뉴, 맨 위 창, 그 안의 가장 작은 요소 순으로 본다.
+    """
+    found, active = windows()
+    if hits := [o for o in open_items((*MENU_ITEMS, "menu")) if holds(box(o), x, y)]:
+        o = max(hits, key=depth)  # 하위 메뉴는 부모 메뉴의 항목을 덮고 뜬다
+        return *(active or (o.get_application(), parent_window(o))), o, o.get_role_name(), name_of(o)
+    if any(w.get_role_name() == "window" and holds(box(w), x, y) for _, w in found):
+        raise Fail("UNKNOWN_SPOT", "잠깐 떠 있는 목록이라 무엇을 누르는지 읽을 수 없습니다. 글을 끝까지 입력하거나 Escape 로 닫으세요.")
+    if (win := front(x, y, found)) is None:
+        return None
+    if win[1].get_role_name() == "file chooser":  # elements 가 일부러 빼는 바로 가기 목록
+        for o in walk(win[1]):
+            if o.get_role_name() == "scroll pane" and o.get_name() == "Places" and holds(box(o), x, y):
+                return *win, o, "list item", "Places"
+    spots = []
+    for o, d in elements(win[1]):
+        b = box(o)
+        if b and d["role"] == "row" and (pane := pane_of(o)):  # 요소는 이름 칸이지만 크기나 날짜 칸을 눌러도 그 줄이다
+            b = [pane[0], b[1], pane[2], b[3]]
+        if holds(b, x, y):
+            spots.append((b[2] * b[3], len(spots), o, d))
+    if not spots:
+        return *win, None, "", ""
+    _, _, o, d = min(spots)
+    return *win, o, d["role"], d["name"]
+
+
 def op_look(q):
-    """조작하기 전에 정책이 볼 사실. 번호가 없으면 키를 받을 요소(초점)를 본다."""
+    """조작하기 전에 정책이 볼 사실. at 은 화면의 그 자리(비우면 마우스가 있는 자리), id 는 요소 번호다.
+
+    둘 다 없으면 키를 받을 요소(초점)를 본다.
+    """
     found, active, _, sig = observe()
-    if q.get("id"):
+    if "at" in q:
+        at = q["at"] or [int(v) for v in re.findall(r"[XY]=(\d+)", xdo("getmouselocation", "--shell"))[:2]]
+        if (spot := under(*at)) is None:
+            return {"role": "background", "name": "", "application": "", "window": "", "signature": sig}
+        app, win, o, role, name = spot
+    elif q.get("id"):
         o, role, name = resolve(q, q["id"])
         if role != "window":
             ready(o, role, name)
@@ -775,7 +855,7 @@ def op_look(q):
         "document_sha": sha(body),
         "document_bytes": len(body.encode()),
         "titles": [squash(w.get_name()) for a, w in found if a == app],
-        "menu_open": any(d["role"] in MENU_ITEMS for _, d in inside),
+        "menu_open": bool(open_items()),
         "protected": o is not None and protected(o),
         "signature": sig,
     }
@@ -787,9 +867,17 @@ def op_look(q):
     if role == "row":
         out["columns"] = next((d.get("columns", {}) for x, d in inside if x == o), {})
     if role == "text" and not out["protected"]:
-        out["text"] = text_of(o, 0, PREVIEW)
+        out["text"] = text_of(o, 0, MAX_PATH)  # 앞부분만 보면 긴 경로 끝의 /../.. 를 놓친다
         out["hint"] = squash(o.get_description())
     return out
+
+
+def op_xdo(q):
+    """판정한 화면 그대로일 때만 입력한다. 그사이 뜬 대화상자에 엉뚱한 답을 하지 않는다. 인자는 컨테이너 밖에서 만든다."""
+    if observe()[3] != q["expect"]:
+        raise Fail("STALE_SCREEN", "누르기 직전에 화면이 바뀌어 누르지 않았습니다. 지금 화면을 보고 다시 정하세요.")
+    xdo(*q["args"], timeout=20)
+    return {}
 
 
 def op_forget(_q):
@@ -804,14 +892,14 @@ def main():
     q = json.load(sys.stdin)
     Atspi.init()
     Atspi.set_timeout(3000, 5000)
-    ops = {"state": lambda q: state(q, settle(q)), "find": op_find, "look": op_look, "read": op_read, "act": op_act, "forget": op_forget}
+    ops = {"state": lambda q: state(q, settle(q)), "find": op_find, "look": op_look, "read": op_read, "act": op_act, "forget": op_forget, "xdo": op_xdo}
     try:
         out = ops[q["op"]](q)
     except Fail as e:
         out = {"error": e.code, "message": e.message}
     except GLib.Error as e:
         out = {"error": "UI_NO_ANSWER", "message": f"프로그램이 답하지 않습니다: {e.message[:120]}"}
-    if "error" in out and q["op"] != "look":
+    if "error" in out and q["op"] not in ("look", "xdo"):
         # 실패했으면 추측하지 않도록 지금 화면을 함께 돌려준다.
         try:
             out["state"] = state(q, settle(q))

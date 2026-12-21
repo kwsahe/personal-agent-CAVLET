@@ -10,6 +10,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --uid 1000 --create-home agent \
  && mkdir /work && chown agent:agent /work
+# 작업 표시줄의 설정 창은 누를 때 실행할 명령을 적을 수 있어 지운다.
+RUN rm -f /usr/bin/tint2conf
 COPY --chmod=755 start.sh open-app.sh ui.py /usr/local/bin/
 COPY welcome.html /opt/welcome.html
 # 파일 관리자에서 글 파일을 열면 편집기가 열리게 한다. 다른 종류는 연결하지 않는다.

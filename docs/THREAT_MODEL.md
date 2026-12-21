@@ -27,6 +27,7 @@
 | 외부에 글이 나감 | 실제 사이트로의 보내기는 기본으로 꺼져 있다. 켜도 건별 승인이 필요하다 | `test_form_post_needs_exact_approval` |
 | 프로그램 조작이 PC를 망가뜨림 | 이 PC의 화면은 조작하지 않는다. 컨테이너는 네트워크 없음, 읽기 전용, 권한 전부 제거, 일반 사용자, 메모리 1GB, CPU 2개, 호스트 폴더와 Docker 소켓 연결 없음 | `test_isolation` |
 | 글로 다루는 가상 데스크톱에서 엉뚱한 것을 누름 | 모델은 요소 번호만 보낸다. 누르기 전에 그 번호가 무엇인지 컨테이너에 묻고 이름·창·종류로 판정한다. 명령 창, `/work` 밖 이동, 글이 아닌 파일 열기는 막고, 덮어쓰기와 삭제는 본문 지문에 묶어 승인받는다 | `test_press_policy`, `test_text_policy`, `test_key_policy`, `test_file_manager_reads_details_and_stays_inside` |
+| 그림으로 다루는 가상 데스크톱에서 엉뚱한 것을 누름 | 모델은 좌표와 키만 보낸다. 누르기 직전에 그 자리를 읽어 위와 같은 규칙으로 판정하고, 화면이 그대로일 때만 누른다. 바탕화면과 작업 표시줄처럼 읽을 수 없는 자리는 막는다. 작업 표시줄에는 실행 단추와 설정 프로그램이 없다 | `test_click_policy`, `test_mouse_cannot_go_around_approval`, `test_taskbar_cannot_start_programs`, `test_file_dialog_cannot_delete` |
 | 키보드로 승인을 피해 감 | 열린 메뉴에서 `s`를 누르면 저장이 되듯, 키는 무엇을 누르는지 이름으로 알 수 없다. 그래서 쓸 키만 적어 두고 나머지는 막는다. 메뉴가 열려 있으면 닫기와 이동만, 단추를 누르는 키는 한 번씩만 된다. 판정한 화면과 누를 때의 화면이 다르면 누르지 않는다 | `test_key_policy`, `test_keyboard_cannot_go_around_approval`, `test_file_manager_keys_reach_neither_commands_nor_hidden_files` |
 | 판정한 것과 다른 것이 눌림 | 열린 메뉴나 다른 창에 가린 요소를 마우스로 누르면 위에 있는 항목이 눌린다. 메뉴를 닫고 그 창을 앞으로 가져온 뒤 누르며, 그래도 메뉴 항목에 가려 있으면 누르지 않는다 | `test_click_lands_on_the_judged_element_not_on_what_covers_it` |
 | 가상 브라우저로 컨테이너의 다른 파일을 봄 | 브라우저 정책(`policies.json`)이 `/work` 밖의 주소를 모두 막는다. 링크와 `%2e%2e` 같은 우회 주소에도 통한다 | `test_browser_opens_only_files_in_the_work_folder` |
