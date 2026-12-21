@@ -1,6 +1,8 @@
 """UI Automation 으로 실제 창을 읽고 다루는 시험. 시험용 창만 쓰고 마우스와 키보드 입력은 보내지 않는다."""
 
+import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -149,3 +151,110 @@ def test_visible_mouse_goes_to_the_real_place(ui, probe):
     at = [e for e in sent if e[0] == "move"][-1][1:]
     assert x < at[0] < x + w and y < at[1] < y + h
     assert sent[-2:] == [("button", "left", True), ("button", "left", False)] and out["method"] == "mouse"
+
+
+# ── 제어 프로세스 ────────────────────────────────────────────
+
+
+class Host:
+    """진짜 제어 프로세스를 띄워 표준 입출력으로 말한다. APP_ENV=test 라 실제 입력은 보내지 못한다."""
+
+    def __init__(self, folder):
+        here = Path(__file__).resolve().parents[1]
+        self.p = subprocess.Popen(
+            [sys.executable, "-m", "app.host"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, cwd=here
+        )
+        self.n, self.events, self.folder = 0, [], folder
+
+    def ask(self, op, **q):
+        self.n += 1
+        self.p.stdin.write(json.dumps({"id": self.n, "op": op, **q}) + "\n")
+        self.p.stdin.flush()
+        while True:
+            out = json.loads(self.p.stdout.readline())
+            if out.get("id") == self.n:
+                if out.get("error") in ("USER_INPUT", "USER_BUSY"):
+                    pytest.skip("시험하는 동안 사용자가 PC 를 쓰고 있다")
+                return out
+            self.events.append(out)
+
+    def close(self):
+        self.p.stdin.close()
+        return self.p.wait(10)
+
+
+@pytest.fixture
+def host(tmp_path):
+    h = Host(tmp_path)
+    yield h
+    if h.p.poll() is None:
+        h.close()
+
+
+def test_the_control_process_reads_and_acts_only_when_started(host, probe):
+    assert host.ask("act", turn=2, verb="invoke", element_id="s1-1", args={})["error"] == "NOT_ARMED"
+    assert host.ask("start", folder=str(host.folder), windows={}).get("ok") == {}
+    assert host.ask("arm", model="시험 모델", visible=False, capture=False)["ok"] == {}
+    host.ask("tell", text="시험 창을 읽고 있습니다.")
+    host.ask("adopt", hwnd=probe, app="editor")
+    s = host.ask("state", turn=1, menus=False, detail=False)["ok"]
+    assert host.ask("capture")["ok"] == {}  # 허락하지 않으면 찍지 않는다
+    out = host.ask("act", turn=2, verb="invoke", element_id=by_name(s, "더하기")["id"], args={})
+    assert (
+        out["ok"]["changed"] and win32.class_name(win32.foreground()) != "TkTopLevel"
+    )  # 상태 표시창은 초점을 안 받는다
+    stale = host.ask("act", turn=2, verb="invoke", element_id="s9-1", args={})
+    assert stale["error"] == "STALE_ELEMENT" and stale["state"]["elements"]
+    host.ask("disarm", text="")
+    assert host.ask("act", turn=3, verb="invoke", element_id="s2-1", args={})["error"] == "NOT_ARMED"
+
+
+def test_the_control_process_ends_with_its_parent(host):
+    host.ask("start", folder=str(host.folder), windows={})
+    assert not win32.hotkey_free()
+    assert host.close() == 0 and win32.hotkey_free()
+
+
+def test_the_control_process_does_not_start_when_the_hotkey_is_taken(host):
+    other = win32.Watch(lambda *_: None, lambda: None)
+    other.start()
+    try:
+        assert host.ask("start", folder=str(host.folder), windows={})["error"] == "HOTKEY_FAILED"
+    finally:
+        other.close()
+
+
+async def test_the_worker_side_talks_to_a_real_process(env, probe):
+    """일꾼 쪽 HostClient 가 진짜 프로세스를 띄워 읽고, 쉬게 하고, 끝낸다."""
+    from app.db import session
+    from app.host.client import HostClient
+    from app.tools.ui_driver import UiError
+
+    with session.write() as s:
+        session.put_setting(s, "windows_control", {"at": "now"})
+    client = HostClient()
+    client.model = "시험 모델"
+    client.begin(visible=False)
+    try:
+        await client.ready()
+        await client._ask("adopt", hwnd=probe, app="editor")
+        s = await client.state(1)
+        assert by_name(s, "더하기") and s["active_window"]["application"] == "메모장"
+        with pytest.raises(UiError) as e:
+            await client.act(2, "invoke", "s9-1")
+        assert e.value.code == "STALE_ELEMENT" and e.value.state["elements"]
+        client._event("paused", "마우스를 움직이셔서 멈췄습니다.")
+        with pytest.raises(UiError, match="마우스"):
+            await client.ready()
+        await client.rest("승인을 기다립니다.")
+        with pytest.raises(UiError) as e:
+            await client.act(3, "invoke", "s1-1")
+        assert e.value.code == "NOT_ARMED"
+    except UiError as e:
+        if e.code in ("USER_INPUT", "USER_BUSY"):
+            pytest.skip("시험하는 동안 사용자가 PC 를 쓰고 있다")
+        raise
+    finally:
+        p = client._p
+        await client.close()
+    assert p.returncode == 0 and win32.hotkey_free()

@@ -11,7 +11,10 @@ import time
 from collections import deque
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 import comtypes
 import comtypes.client
@@ -121,6 +124,8 @@ class Uia:
         self.count = 0
         self.led = False  # 이번에 비서 창이 앞에 있었는지
         self.panel = 0  # 상태 표시창
+        self.folder: Path | None = None  # 탐색기로 볼 수 있는 폴더
+        self._shell: Any = None
         self.dodge: Callable[[int, int], None] = lambda _x, _y: None
 
     def _request(self) -> Any:
@@ -174,6 +179,33 @@ class Uia:
             if app:
                 out.append((h, app))
         return out
+
+    def place(self, hwnd: int) -> str | None:
+        """탐색기 창이 보고 있는 폴더. 시험 폴더 밖이거나 알 수 없으면 None 이고, 그런 창은 읽지 않는다."""
+        self._shell = self._shell or comtypes.client.CreateObject("Shell.Application", dynamic=True)
+        seen = []
+        try:
+            all_windows = self._shell.Windows()
+            for i in range(all_windows.Count):
+                w = all_windows.Item(i)
+                if w is not None and w.HWND == hwnd:  # 탭마다 하나씩 나온다
+                    seen.append(url2pathname(urlsplit(w.LocationURL or "").path))
+        except (COMError, OSError, AttributeError):
+            return None
+        root = str(self.folder).rstrip("\\").lower()
+        inside = [p for p in seen if p.lower() == root or p.lower().startswith(root + "\\")]
+        return seen[0] if self.folder and seen and len(inside) == len(seen) else None
+
+    def blank(self, hwnd: int) -> bool:
+        """메모장 창이 빈 새 문서 하나뿐인지. 지난 메모가 복원된 창은 비서가 쓰지 않는다."""
+        for _ in range(4):
+            root = self.tree(hwnd)
+            nodes = list(root.walk()) if root else []
+            texts = [n for n in nodes if n.role == "text" and not n.p["offscreen"]]
+            if not texts or any(self.text_of(n, 1) for n in texts) or sum(n.role == "tab" for n in nodes) > 1:
+                return False
+            time.sleep(0.25)
+        return True
 
     def kind(self, hwnd: int, node: Node | None) -> str:
         if hwnd in self.mine:
@@ -275,6 +307,8 @@ class Uia:
         """지금 화면: 창 목록, 앞 창의 나무, 보여 줄 요소, 지문."""
         found = self.windows()
         root = self.tree(found[0][0]) if found else None
+        if root and found[0][1] == "files" and found[0][0] in self.mine and not self.place(found[0][0]):
+            root = None  # 시험 폴더 밖을 보고 있다. 사용자의 파일 이름을 읽지 않는다
         rows = list(self.listed(root, found[0][1], self.kind(found[0][0], root))) if root else []
         body = repr([[win32.title(h) for h, _ in found], [d for _, d in rows]])
         return found, root, rows, hashlib.sha256(body.encode("utf-8", "replace")).hexdigest()[:24]
@@ -286,13 +320,25 @@ class Uia:
         self.seen.append(Seen(self.count, turn, sig, items))
         return self.count
 
-    @staticmethod
-    def _window(hwnd: int, app: str, root: Node | None = None) -> dict[str, Any]:
+    def _window(self, hwnd: int, app: str, root: Node | None = None) -> dict[str, Any]:
         d = {"application": APPS[app].name, "title": squash(win32.title(hwnd))}
-        shown = root and next((n for n in root.walk() if n.p["aid"] == "CalculatorResults"), None)
-        if shown:  # 계산기의 결과 글은 "표시는 4,736" 모양이다
-            d["display"] = re.sub(r"^(표시는|Display is)\s*", "", shown.name)
+        if app == "files" and hwnd in self.mine:
+            place = self.place(hwnd)
+            d |= {"folder": place} if place else {"title": "시험 폴더 밖", "note": "시험 폴더 밖이라 읽지 않습니다."}
+        if app == "calculator" and root:
+            named = {n.p["aid"]: n.name for n in root.walk() if n.p["aid"]}
+            shown = re.sub(r"^(표시는|Display is)\s*", "", named.get("CalculatorResults", ""))
+            done = named.get("CalculatorExpression", "").rstrip().endswith("=")  # = 를 누르기 전의 숫자는 결과가 아니다
+            d |= {"display" if done else "entering": shown} if shown else {}
+        if app == "browser" and root and (page := self._page(root)):
+            d["url"] = page
         return d
+
+    @staticmethod
+    def _page(root: Node) -> str:
+        """지금 열린 웹페이지의 실제 주소. 주소 칸은 고치는 중일 수 있어 쓰지 않는다."""
+        pages = [n for n in root.walk() if n.p["type"] == 50030 and n.p["value"] and not n.p["offscreen"]]
+        return str(pages[0].p["content"] or "") if pages else ""
 
     def state(self, turn: int, *, menus: bool = False, detail: bool = False, seen: Any = None) -> dict[str, Any]:
         found, root, rows, sig = seen or self.observe()
@@ -339,6 +385,7 @@ class Uia:
             "snapshot_id": f"s{n}",
             "matches": [{"id": f"s{n}-{i}", **d} for i, (_, d) in enumerate(hits[:20], 1)],
             "total": len(hits),
+            "active_window": self._window(found[0][0], found[0][1], root) if found else None,
             "signature": sig,
         }
 
@@ -349,7 +396,12 @@ class Uia:
         text = self.text_of(node) or node.name
         part = text[offset : offset + size]
         more = {"next_offset": offset + len(part)} if offset + len(part) < len(text) else {}
-        return {"text": part, "text_length": len(text), **more}
+        up = node
+        while up.up:
+            up = up.up
+        hwnd = self._top(node)
+        window = self._window(hwnd, next(a for h, a in self.windows() if h == hwnd), up)
+        return {"text": part, "text_length": len(text), **more, "active_window": window}
 
     # ── 번호로 찾기 ──────────────────────────────────────────
 
@@ -390,9 +442,11 @@ class Uia:
         found, root, rows, sig = self.observe()
         if not found or not root:
             raise Fail("NO_WINDOW", "비서가 연 창이 없습니다. 먼저 프로그램을 여세요.")
+        if not any(s.turn < turn for s in self.seen):
+            raise Fail("LOOK_FIRST", "아직 지금 화면을 보지 않았습니다. 화면을 먼저 보고 정하세요.")
         kind, target = self._resolve(turn, element_id) if element_id else ("focus", None)
         node = self._element(turn, element_id) if element_id and kind == "element" else None
-        hwnd = self._top(node) if node else target or found[0][0]
+        hwnd = self._top(node) if node else int(target or found[0][0])
         app = next((a for h, a in found if h == hwnd), None)
         if app is None:
             raise Fail("WINDOW_GONE", "그 창이 없어졌습니다. 지금 화면을 보고 다시 정하세요.")
@@ -410,6 +464,7 @@ class Uia:
             "titles": [squash(win32.title(h)) for h, _ in found],
             "buttons": [n.name for n in root.walk() if n.role == "button" and n.name and not n.p["offscreen"]],
             "labels": " ".join(d["name"] for _, d in rows if d["role"] == "label")[:PREVIEW],
+            "selected": [n.name for n in root.walk() if n.role == "row" and n.p["selected"]],
             "protected": node.protected,
             "signature": sig,
         }
@@ -417,6 +472,16 @@ class Uia:
             info["text"] = self.text_of(node, PREVIEW)
         if node.role == "row":
             info["columns"] = self._cells(node)
+        if app == "files" and hwnd in self.mine:
+            info["folder"] = self.place(hwnd) or ""
+        if app == "editor" and hwnd in self.mine:  # 저장하면 파일에 들어갈 글
+            text = "\n".join(self.text_of(n) for n in root.walk() if n.role == "text" and n.p["type"] == 50030)
+            info |= {"document_sha": hashlib.sha256(text.encode()).hexdigest(), "document_chars": len(text)}
+        if app == "browser":
+            up: Node | None = node
+            while up and up.p["type"] != 50030:
+                up = up.up
+            info |= {"in_page": bool(up), "page": self._page(root), "url": str(node.p["content"] or "")}
         if file_box := self._file_box(root):
             info["file_name"] = self.text_of(file_box, 1000)
         return info

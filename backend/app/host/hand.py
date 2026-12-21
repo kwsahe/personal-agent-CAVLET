@@ -17,6 +17,7 @@ SPEED = 3200.0  # 커서의 평균 빠르기(픽셀/초)
 MOVE_MIN, MOVE_MAX = 0.25, 1.2  # 한 번 옮기는 데 걸리는 시간(초)
 SETTLE = 0.12  # 누르기 전에 멈칫하는 시간(초). 무엇을 누르려는지 사용자가 볼 수 있다
 KEY_GAP = 0.012  # 글자 사이(초)
+TYPE_MAX = 60.0  # 긴 글도 이 시간(초) 안에 쓰도록 간격을 줄인다
 STRAY = 40  # 놓아둔 자리에서 이만큼 벗어나 있으면 사용자가 옮긴 것이다(픽셀)
 
 MODIFIERS = {"ctrl": 0x11, "shift": 0x10, "alt": 0x12}
@@ -136,12 +137,14 @@ class Hand:
             self.sleep(0.05)
 
     def type(self, text: str) -> None:
-        for kind, code in strokes(text):
+        keys = strokes(text)
+        gap = min(KEY_GAP, TYPE_MAX / max(1, len(keys)))
+        for kind, code in keys:
             try:
                 self._down(kind, code)
             finally:
                 self.release()
-            self.sleep(KEY_GAP)
+            self.sleep(gap)
 
     def press(self, key: str) -> None:
         try:

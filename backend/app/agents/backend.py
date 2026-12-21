@@ -12,6 +12,7 @@ from app.core.config import get_config
 from app.core.util import now_iso
 from app.db.models import Artifact, LedgerEntry, Task
 from app.db.session import get_setting, put_setting, read, write
+from app.host.client import HostClient
 from app.tools.browser import BrowserSession
 from app.tools.gui import Desktop
 
@@ -21,6 +22,8 @@ class Runtime:
     """작업 하나가 쓰는 브라우저와 가상 데스크톱. 처음 필요할 때 켠다."""
 
     task_id: str
+    host: HostClient | None = None  # 이 PC 를 다루는 작업에만 있다. 작업이 끝나도 창은 남겨 둔다
+    before: dict[str, str] = field(default_factory=dict)  # 작업을 시작할 때 시험 폴더에 있던 것
     _browser: BrowserSession | None = None
     _desktop: Desktop | None = None
     idle_since: str = field(default_factory=now_iso)
@@ -47,10 +50,13 @@ class Runtime:
         if self._desktop:
             await self._desktop.stop()
             self._desktop = None
+        if self.host:
+            await self.host.rest()
 
 
 class ExecutionBackend(Protocol):
     name: str
+    host: HostClient
 
     def capabilities(self) -> dict[str, bool]: ...
 
@@ -68,12 +74,17 @@ class ExecutionBackend(Protocol):
 class LocalGram:
     name = "local_gram"
 
+    def __init__(self) -> None:
+        self.host = HostClient()  # 프로세스는 처음 필요할 때 띄운다
+
     def capabilities(self) -> dict[str, bool]:
         cfg = get_config()
         return {"web": cfg.enable_browser, "gui": cfg.enable_computer_use}
 
     def open(self, task_id: str) -> Runtime:
-        return Runtime(task_id)
+        with read() as s:
+            here = s.get_one(Task, task_id).environment == "windows"
+        return Runtime(task_id, self.host if here else None)
 
     def cancel(self, task_id: str) -> None:
         with write() as s:

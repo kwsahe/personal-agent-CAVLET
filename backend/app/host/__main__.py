@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import comtypes
-import psutil
+import psutil  # type: ignore[import-untyped]
 
 from app.host import win32
 from app.host.apps import APPS, app_of
@@ -28,7 +28,7 @@ from app.host.panel import Panel
 from app.host.uia import Fail, Uia
 
 LAUNCH_SECONDS = 15
-HELD = ("KEY", "TOKEN", "SECRET", "PASSWORD")  # 이런 이름의 환경 변수는 여는 프로그램에 물려주지 않는다
+LINGER = 6  # 비상 정지를 알린 뒤 스스로 끝낼 때까지(초)
 
 
 def program_of(hwnd: int) -> tuple[str | None, int]:
@@ -69,19 +69,10 @@ class Service:
             self.say(event=state, why=why)
         if state == "stopped":
             why = "비상 정지했습니다. 비서 화면에서 해제하고 다시 켜야 이어서 할 수 있습니다."
-            threading.Thread(target=self._pull_the_brake).start()
+            threading.Timer(LINGER, self.requests.put, [None]).start()  # 알리고 나서 끝낸다. 다시 켜면 새로 뜬다
         elif state == "paused":
             why += " 비서 화면에서 ‘이어서 하기’를 눌러 주세요."
         self.panel.show(state, why)
-
-    @staticmethod
-    def _pull_the_brake() -> None:
-        """일꾼이 바쁘거나 멈춰 있어도 앱 전체가 멈추도록 직접 적는다."""
-        from app.db.session import put_setting, write
-
-        with write() as s:
-            put_setting(s, "emergency_stop", True)
-            put_setting(s, "windows_control", None)
 
     # ── 요청 ────────────────────────────────────────────────
 
@@ -91,6 +82,8 @@ class Service:
             q = json.loads(line)
             if q["op"] == "disarm":
                 self.guard.disarm()
+                if q["text"] and self.guard.state == "idle":
+                    self.panel.show("idle", text=q["text"])
                 self.say(id=q["id"], ok={})
             else:
                 self.requests.put(q)
@@ -98,7 +91,7 @@ class Service:
         self.requests.put(None)
 
     def work(self) -> None:
-        comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
+        comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)  # type: ignore[no-untyped-call]
         self.ui = Uia(self.hand)
         self.ui.panel, self.ui.dodge = self.panel.hwnd, self._dodge
         while q := self.requests.get():
@@ -120,19 +113,27 @@ class Service:
         self.panel.dodge(x, y)
         time.sleep(0.2)
 
-    def op_start(self, folder: str, visible: bool, capture: bool) -> dict[str, Any]:
-        """단축키와 감시를 건다. 하나라도 걸지 못하면 오류이고, 그러면 아무것도 움직이지 않는다."""
-        self.folder, self.ui.visible, self.may_capture = Path(folder), visible, capture
+    def op_start(self, folder: str, windows: dict[str, str]) -> dict[str, Any]:
+        """단축키와 감시를 건다. 하나라도 걸지 못하면 오류이고, 그러면 아무것도 움직이지 않는다.
+
+        windows 는 앞서 있던 제어 프로세스가 연 창이다. 아직 그 프로그램의 창일 때만 이어받는다.
+        """
+        self.folder = self.ui.folder = Path(folder)
         self.watch.start()
+        for hwnd, app in ((int(h), a) for h, a in windows.items()):
+            if win32.alive(hwnd) and program_of(hwnd)[0] == app:
+                self.ui.mine[hwnd] = app
         return {}
 
-    def op_arm(self, model: str) -> dict[str, Any]:
-        if self.guard.state == "armed":
-            return {"touched": False}
-        self.panel.show("waiting", model=model)
-        self.ui.led = False
-        self.guard.arm()
-        return {"touched": self.guard.take_touched()}
+    def op_arm(self, model: str, visible: bool, capture: bool) -> dict[str, Any]:
+        self.ui.visible, self.may_capture = visible, capture
+        if self.guard.state != "armed":
+            self.panel.show("waiting", model=model)
+            self.ui.led = False
+            self.guard.arm()
+            if self.guard.take_touched():  # 사용자가 화면을 만졌다. 모델이 가진 번호를 모두 무효로 한다
+                self.ui.seen.clear()
+        return {}
 
     def op_tell(self, text: str) -> dict[str, Any]:
         self.panel.show(self.guard.state, self.guard.why, text=text)
@@ -143,23 +144,34 @@ class Service:
         for hwnd, name in self.ui.windows():
             if name == app and hwnd in self.ui.mine:
                 self.ui.on_top(hwnd)
-                return {"already_open": True}
+                return {"already_open": True, "windows": self.ui.mine}
+        # 메모장을 켜면 사용자의 지난 메모가 함께 뜬다. 그 창은 읽지 않고 내려 두고 빈 창을 하나 더 연다.
+        for _ in range(2 if app == "editor" else 1):
+            opened = self._open(app, extra)
+            if opened and (app != "editor" or self.ui.blank(opened)):
+                self.ui.mine[opened] = app
+                self.ui.on_top(opened)
+                self.ui.settle("")
+                return {"already_open": False, "windows": self.ui.mine}
+            if opened:
+                win32.show(opened, "minimize")
+        raise Fail("NO_NEW_WINDOW", f"{APPS[app].name}의 새 창이 뜨지 않았습니다. 이미 열려 있던 창은 쓰지 않습니다.")
+
+    def _open(self, app: str, extra: list[str]) -> int:
+        """프로그램을 실행하고 그 뒤에 새로 생긴 창을 찾는다. 없으면 0."""
         before = set(win32.windows())
-        env = {k: v for k, v in os.environ.items() if not any(h in k.upper() for h in HELD)}
         quiet = subprocess.DEVNULL
         command = [*APPS[app].command(self.folder), *extra]
-        subprocess.Popen(command, cwd=self.folder, env=env, stdin=quiet, stdout=quiet, stderr=quiet)
+        subprocess.Popen(command, cwd=self.folder, stdin=quiet, stdout=quiet, stderr=quiet)
         end = time.monotonic() + LAUNCH_SECONDS
         while time.monotonic() < end:
             time.sleep(0.2)
             self.guard.gate()
             for hwnd in win32.windows():
                 if hwnd not in before and self._ours(hwnd, app, extra):
-                    self.ui.mine[hwnd] = app
-                    self.ui.on_top(hwnd)
-                    self.ui.settle("")
-                    return {"already_open": False}
-        raise Fail("NO_NEW_WINDOW", f"{APPS[app].name}의 새 창이 뜨지 않았습니다. 이미 열려 있던 창은 쓰지 않습니다.")
+                    time.sleep(0.5)
+                    return hwnd
+        return 0
 
     @staticmethod
     def _ours(hwnd: int, app: str, extra: list[str]) -> bool:

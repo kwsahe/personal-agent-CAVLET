@@ -56,6 +56,8 @@ _show = _f(user32, "ShowWindow", BOOL, HWND, INT)
 _from_point = _f(user32, "WindowFromPoint", HWND, POINT)
 _ancestor = _f(user32, "GetAncestor", HWND, HWND, UINT)
 _owner = _f(user32, "GetWindow", HWND, HWND, UINT)
+_style = _f(user32, "GetWindowLongPtrW", ctypes.c_ssize_t, HWND, INT)
+_set_style = _f(user32, "SetWindowLongPtrW", ctypes.c_ssize_t, HWND, INT, ctypes.c_ssize_t)
 _post = _f(user32, "PostMessageW", BOOL, HWND, UINT, wintypes.WPARAM, wintypes.LPARAM)
 _hotkey = _f(user32, "RegisterHotKey", BOOL, HWND, INT, UINT, UINT)
 _unhotkey = _f(user32, "UnregisterHotKey", BOOL, HWND, INT)
@@ -266,6 +268,11 @@ def bring_front(hwnd: int) -> None:
     finally:
         if joined:
             _attach(me, other, False)
+
+
+def never_activate(hwnd: int) -> None:
+    """눌러도 초점을 가져가지 않고 작업 표시줄에도 나오지 않는 창으로 만든다."""
+    _set_style(hwnd, -20, _style(hwnd, -20) | 0x08000000 | 0x00000080)
 
 
 def ask_close(hwnd: int) -> None:

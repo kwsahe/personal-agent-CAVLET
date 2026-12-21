@@ -125,13 +125,15 @@ class ModelRouter:
         return Route(self._provider(MODELS[model].provider), model, reason)
 
     def can_switch(self, task: Task) -> bool:
-        return task.model_choice == "auto" and claude_blocker() is None
+        return task.environment != "windows" and task.model_choice == "auto" and claude_blocker() is None
 
     def pick(
         self, task: Task, messages: list[dict[str, Any]], avoid: list[str], desktop_mode: str | None = None
     ) -> Route:
         """desktop_mode 는 이 작업이 이미 쓰고 있는 가상 데스크톱 방식이다. 시작할 때는 비어 있다."""
         screen = "gui" in task.capabilities
+        if task.environment == "windows":
+            return self._this_pc(task)
         if task.model_choice != "auto":
             return self._manual(task.model_choice, screen, desktop_mode)
 
@@ -174,6 +176,16 @@ class ModelRouter:
         if ex is None and "exaone" not in avoid:
             raise Unavailable("EXAONE_UNVERIFIED", "설정에서 K-EXAONE ‘연결 확인’을 먼저 실행해 주세요.")
         raise Unavailable((ex or cl).code, (ex or cl).message)
+
+    def _this_pc(self, task: Task) -> Route:
+        """이 PC 는 지금 K-EXAONE 만 다룬다. 막혀도 비용이 드는 모델이나 연습 모드로 넘기지 않는다(docs/adr/0007)."""
+        if task.model_choice not in ("auto", EXAONE):
+            raise Unavailable("MODEL_UNSUITABLE", "이 PC를 다루는 일은 지금 K-EXAONE만 맡을 수 있습니다.")
+        if b := exaone_policy.blocker():
+            raise Unavailable(b.code, f"이 PC를 다루는 일은 K-EXAONE만 맡을 수 있습니다. {b.message}")
+        if not exaone_policy.verified():
+            raise Unavailable("EXAONE_UNVERIFIED", "설정에서 K-EXAONE ‘연결 확인’을 먼저 실행해 주세요.")
+        return self._route(EXAONE, "이 PC의 화면을 글(요소 목록)로 읽어 무료인 K-EXAONE에게 맡겼습니다.")
 
     def _manual(self, choice: str, screen: bool, desktop_mode: str | None) -> Route:
         """사용자가 고른 모델만 쓴다. 다른 모델로 몰래 바꾸지 않는다."""

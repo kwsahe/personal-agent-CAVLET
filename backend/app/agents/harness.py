@@ -30,9 +30,9 @@ from app.memory import store
 from app.providers import outbound
 from app.providers.base import ModelRequest, ProviderError
 from app.providers.exaone_policy import SHORT_WAIT
-from app.providers.models import label
+from app.providers.models import EXAONE, EXAONE_RELEASE, label
 from app.providers.router import Route, Router, Unavailable
-from app.tools import desktop, files, gui, registry
+from app.tools import desktop, files, gui, registry, windows
 from app.tools.base import Tool, ToolContext, ToolResult, fail
 from app.tools.browser import VIEW
 from app.tools.ui_driver import UiError
@@ -70,6 +70,7 @@ ACTION_LABEL = {
     "desktop_focus_window": "창 바꾸기",
     "desktop_close_window": "창 닫기",
     "desktop_refresh_state": "화면 다시 읽기",
+    "desktop_arrange_window": "창 크기 바꾸기",
     "files_write": "파일 저장",
     "files_read": "파일 읽기",
     "memory_remember": "기억하기",
@@ -167,10 +168,14 @@ class Runner:
         cfg = get_config()
         self.task, self.router, self.backend, self.runtime = task, router, backend, runtime
         self.gui = "gui" in task.capabilities
+        self.host = runtime.host  # 이 PC 를 다루는 작업에만 있다
         self.cp: dict[str, Any] = task.checkpoint or {}
-        self.tools = registry.for_task(task.kind, task.capabilities, self.cp.get("desktop_mode"))
+        runtime.before = self.cp.get("before", {})
+        self.tools = registry.for_task(task.kind, task.capabilities, self.cp.get("desktop_mode"), task.environment)
         self.max_actions = cfg.max_gui_actions if self.gui else cfg.max_tool_actions
         self.max_seconds = cfg.max_gui_task_seconds if self.gui else cfg.max_task_seconds
+        if self.host:
+            self.max_actions, self.max_seconds = cfg.max_windows_actions, cfg.max_windows_task_seconds
         self.cap_usd = cfg.budget_gui_task_usd if self.gui else cfg.budget_task_usd
         self._t0 = awake_seconds()
 
@@ -236,6 +241,9 @@ class Runner:
             "last_provider": None,
             "private": self._private_conversation(),  # 로그인한 사이트의 내용이 섞였는지
         }
+        if self.host:
+            self.cp |= {"desktop_mode": "accessibility", "before": windows.snapshot()}
+            self.runtime.before = self.cp["before"]
         if memories:
             emit(t.id, "memory_used", items=self.cp["memories"])
         self._save()
@@ -319,6 +327,8 @@ class Runner:
             with write() as s:
                 s.get_one(Task, self.task.id).control = ""
             raise Stop("WAITING_USER", "USER_PAUSED", "잠시 멈췄습니다. '이어서 하기'를 누르면 계속합니다.")
+        if self.host and self.host.paused:  # 모델이 생각하는 동안 사용자가 마우스나 키보드를 썼다
+            raise Stop("WAITING_USER", "USER_INPUT", self.host.paused)
         if self._elapsed() > self.max_seconds * 1000:
             raise Stop("FAILED", "LIMIT_TIME", f"제한 시간 {self.max_seconds // 60}분을 넘겨 멈췄습니다.")
 
@@ -345,7 +355,9 @@ class Runner:
         route = self._pick()
         request = ModelRequest(
             model=route.model,
-            system=prompts.CHAT if self.task.kind == "chat" else prompts.work(self.cp.get("desktop_mode")),
+            system=prompts.CHAT
+            if self.task.kind == "chat"
+            else prompts.work(self.cp.get("desktop_mode"), self.task.environment),
             messages=self._hydrate(self.cp["messages"]),
             tools=registry.definitions(self.tools),
             max_tokens=cfg.exaone_max_output_tokens if route.provider.restricted else cfg.max_output_tokens,
@@ -356,6 +368,9 @@ class Runner:
         self.cp["last_provider"] = route.provider.name
         self._save()
         name = label(route.model)
+        if self.host:
+            self.host.model = EXAONE_RELEASE if route.model == EXAONE else name
+            await self.host.tell("다음에 할 일을 생각하고 있습니다.")
         with write() as s:
             s.get_one(Task, self.task.id).model = name
             emit_in(
@@ -612,6 +627,8 @@ class Runner:
                 s, self.task.id, "action", tool=tool.name, text=text, count=self.cp["actions"], limit=self.max_actions,
             )  # fmt: skip
         self._save()
+        if self.host:
+            await self.host.tell(text)
         try:
             return await tool.execute(parsed, ctx)
         except Exception as e:  # 도구 하나의 오류가 작업 전체를 죽이지 않게 한다
@@ -752,6 +769,8 @@ class Runner:
                 self._store_screen(await b.screenshot(), "jpg", VIEW)
             elif tool.capability == "gui" and d and d.started:
                 self._store_screen(await d.screenshot(), "png", gui.SCREEN)
+            elif tool.capability == "gui" and self.host and (shot := await self.host.capture()):
+                self._store_screen(shot[0], "png", shot[1])
 
     def _store_screen(self, data: bytes, ext: str, size: tuple[int, ...]) -> dict[str, Any]:
         digest = hashlib.sha256(data).hexdigest()
@@ -796,7 +815,13 @@ class Runner:
     # ── 마무리 ──────────────────────────────────────────────
 
     async def _collect(self) -> None:
-        """가상 데스크톱에 저장된 파일을 꺼낸다."""
+        """가상 데스크톱에 저장된 파일을 꺼낸다. 이 PC 에서는 시험 폴더에서 새로 생긴 파일의 사본을 남긴다."""
+        if self.host:
+            evidence, skipped = await windows.collect(self.task.id, self.runtime.before, self.host)
+            self.cp["evidence"] += evidence
+            for text in skipped:
+                emit(self.task.id, "action_failed", tool="export", code="EXPORT_SKIPPED", text=text)
+            return
         if not (self.gui and self.cp["desktop"]):
             return
         d = await self.runtime.desktop()

@@ -21,6 +21,7 @@ from app.core.util import now_iso, redact
 from app.db.migrate import OWNER_ID
 from app.db.models import Approval, Artifact, Conversation, Memory, Message, ModelCall, Task, TaskEvent
 from app.db.session import get_setting, read, write
+from app.host.client import switched_on
 from app.providers.models import MODELS, label
 from app.tools import gui
 from app.tools.browser import normalize_domain
@@ -48,6 +49,10 @@ class TaskIn(BaseModel):
     domains: list[str] = Field([], max_length=20, description="승인 없이 열어도 되는 사이트")
     conversation_id: str | None = None
     model: str | None = None
+    environment: Literal["docker", "windows"] = Field("docker", description="docker=가상 데스크톱, windows=이 PC")
+    input_mode: Literal["visible", "accessibility"] = Field(
+        "visible", description="이 PC 에서만. visible=커서를 옮겨 누르기, accessibility=요소의 기능을 바로 부르기"
+    )
 
 
 class ResumeIn(BaseModel):
@@ -119,7 +124,12 @@ def chat(body: ChatIn, key: Key = None) -> dict[str, Any]:
 @router.post("/tasks", status_code=202, summary="일 맡기기")
 def create_task(body: TaskIn, key: Key = None) -> dict[str, Any]:
     can = get_backend().capabilities()
-    if off := [c for c in body.capabilities if not can[c]]:
+    if body.environment == "windows":
+        if body.capabilities != ["gui"]:
+            raise problem(422, "BAD_ENVIRONMENT", "이 PC를 다루는 작업에는 다른 도구를 함께 쓸 수 없습니다.")
+        if not (get_config().enable_host_control and switched_on()):
+            raise problem(409, "WINDOWS_OFF", "Windows 제어가 꺼져 있습니다. 설정에서 먼저 켜 주세요.")
+    elif off := [c for c in body.capabilities if not can[c]]:
         raise problem(409, "CAPABILITY_OFF", f"설정 파일에서 꺼져 있는 기능입니다: {', '.join(off)}")
     try:
         domains = list(dict.fromkeys(normalize_domain(d) for d in body.domains))
@@ -134,7 +144,7 @@ def create_task(body: TaskIn, key: Key = None) -> dict[str, Any]:
         t = Task(
             user_id=OWNER_ID, conversation_id=c.id, kind="work", title=title, goal=body.goal,
             capabilities=list(dict.fromkeys(body.capabilities)), domains=domains, idempotency_key=key,
-            model_choice=_model(s, body.model),
+            model_choice=_model(s, body.model), environment=body.environment, input_mode=body.input_mode,
         )  # fmt: skip
         s.add(t)
         s.flush()
@@ -155,6 +165,8 @@ def _brief(t: Task) -> dict[str, Any]:
         "goal": t.goal,
         "capabilities": t.capabilities,
         "domains": t.domains,
+        "environment": t.environment,
+        "input_mode": t.input_mode,
         "status": t.status,
         "status_detail": t.status_detail,
         "error_code": t.error_code,
@@ -240,6 +252,8 @@ def get_task(task_id: str) -> dict[str, Any]:
     files = backend.artifact_manifest(t.id)
     cap = cfg.budget_gui_task_usd if "gui" in t.capabilities else cfg.budget_task_usd
     cp = t.checkpoint or {}
+    acts = cfg.max_gui_actions if "gui" in t.capabilities else cfg.max_tool_actions
+    seen = [e for e in cp.get("evidence", []) if e.get("kind") == "ui"]
     return {
         **_brief(t),
         "result": t.result,
@@ -248,7 +262,8 @@ def get_task(task_id: str) -> dict[str, Any]:
             "model_calls": cp.get("model_calls", 0),
             "model_limit": cfg.max_agent_model_calls,
             "actions": cp.get("actions", 0),
-            "action_limit": cfg.max_gui_actions if "gui" in t.capabilities else cfg.max_tool_actions,
+            "action_limit": cfg.max_windows_actions if t.environment == "windows" else acts,
+            "program": seen[-1].get("application") if seen else None,
             "events": steps,
         },
         "approval": pending

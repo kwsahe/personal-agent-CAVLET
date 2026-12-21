@@ -28,6 +28,8 @@ class ModelInfo:
 
 
 EXAONE = "k-exaone"
+# 이 이름으로 부르면 답하는 모델. 공식 문서(docs.exaone.ai)는 2026-12-07 부터 K-EXAONE 2.5 를 K-EXAONE 으로 적는다.
+EXAONE_RELEASE = "K-EXAONE 2.5"
 PRACTICE = "practice-rules"
 
 MODELS = {

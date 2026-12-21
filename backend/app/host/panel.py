@@ -16,7 +16,7 @@ from app.host import win32
 PAPER, INK, QUIET, ALERT = "#1f2937", "#ffffff", "#cbd5e1", "#b91c1c"
 FONT = "맑은 고딕"
 TITLE = {
-    "idle": "CAVLET · 잠시 쉬는 중",
+    "idle": "CAVLET · 기다리는 중",
     "waiting": "CAVLET · 곧 시작합니다",
     "armed": "CAVLET · Windows 제어 중",
     "paused": "CAVLET · 멈춤",
@@ -50,7 +50,7 @@ class Panel:
             w.pack(fill="x", padx=self._px(14), pady=(self._px(10 if w is self.title else 0), self._px(below)))
         row.pack_configure(pady=(0, self._px(12)))
         self.corner = "se"
-        self.said, self.state = "", "idle"
+        self.said = ""
         self.jobs: queue.Queue[Callable[[], None]] = queue.Queue()
         r.update_idletasks()
         self.hwnd = win32.root(r.winfo_id())
@@ -75,7 +75,9 @@ class Panel:
 
     def show(self, state: str, why: str = "", model: str | None = None, text: str | None = None) -> None:
         def job() -> None:
-            self.state = state
+            if state == "idle" and not text:  # 움직이지 않을 때는 보일 것이 없다
+                self.root.withdraw()
+                return
             if model is not None:
                 self.model.configure(text=model)
             if text is not None:

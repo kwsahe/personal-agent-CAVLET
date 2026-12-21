@@ -1,0 +1,529 @@
+"""이 PC 의 프로그램을 다루는 도구. 이름과 쓰는 법은 가상 데스크톱(desktop.py)과 같고, 위험 판정이 다르다.
+
+실제 PC 라서 막을 것이 아니라 해도 되는 것을 적는다. 여기 적히지 않은 단추와 키는 모두 막는다.
+- 파일은 시험 폴더(workspace/windows-test) 안에서만 다룬다. 이미 있는 파일은 덮어쓰지 않고,
+  비서가 만든 파일을 고칠 때만 사용자에게 묻고 저장한다.
+- 브라우저는 로그인하지 않은 시험용이고, 허용한 사이트를 읽기만 한다.
+"""
+
+import hashlib
+import json
+import os
+import re
+from dataclasses import replace
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal
+
+import psutil  # type: ignore[import-untyped]
+from sqlalchemy import select
+
+from app.core.config import get_config
+from app.core.policy import ALLOW, Decision
+from app.core.util import now_iso
+from app.db.models import Artifact
+from app.db.session import read as db_read
+from app.host.apps import APPS
+from app.memory.store import SensitiveContent, check_sensitive
+from app.tools import browser, desktop, files
+from app.tools.base import Args, Tool, ToolContext, ToolResult
+from app.tools.gui import SandboxError, keyspec
+from app.tools.net import EgressProxy
+from app.tools.ui_driver import UiError
+
+if TYPE_CHECKING:
+    from app.host.client import HostClient
+
+MAX_EXPORT = 20
+SAVE_FIRST = "이미 있는 파일은 덮어쓰지 않습니다. 아직 없는 새 이름으로 저장하세요."
+
+
+def folder() -> Path:
+    d = get_config().workspace_dir / "windows-test"
+    d.mkdir(parents=True, exist_ok=True)
+    return d.resolve()
+
+
+def snapshot() -> dict[str, str]:
+    """시험 폴더에 있는 것. 파일은 지문, 폴더는 빈 글."""
+    root = folder()
+    out = {}
+    for p in sorted(root.rglob("*")):
+        try:
+            out[p.relative_to(root).as_posix()] = "" if p.is_dir() else hashlib.sha256(p.read_bytes()).hexdigest()
+        except OSError:  # 다른 프로그램이 잡고 있는 파일
+            out[p.relative_to(root).as_posix()] = "?"
+    return out
+
+
+def inside(text: str) -> Path | None:
+    """시험 폴더 안을 가리키는 전체 경로. 이름만 적거나 밖을 가리키면 None."""
+    text = text.strip().strip('"')
+    if re.search(r'[<>|?*%"/\x00-\x1f]', text) or text.count(":") != 1 or not Path(text).is_absolute():
+        return None
+    full, root = Path(os.path.realpath(text)), folder()  # 링크를 따라간 실제 자리로 본다
+    return full if full == root or root in full.parents else None
+
+
+def ours(path: Path, c: ToolContext) -> bool:
+    """비서가 만든 것인지. 이번 작업에서 새로 생겼거나 전에 결과로 기록해 둔 파일이다."""
+    name = path.relative_to(folder()).as_posix()
+    if name not in c.backend.before:
+        return True
+    with db_read() as s:
+        return s.scalar(select(Artifact.id).where(Artifact.meta["windows"].as_string() == name).limit(1)) is not None
+
+
+# ── 위험 판정 ────────────────────────────────────────────────
+
+_DECLINE = re.compile(r"^(취소|아니요|닫기|cancel|no|close)$", re.I)
+_SAVE = re.compile(r"^(저장|save)$", re.I)  # ‘모두 저장’은 보이지 않는 탭까지 바꾸므로 쓰지 않는다
+_EDITOR = re.compile(
+    r"^(파일|편집|보기|새 탭|새 탭 추가|새 창|열기|다른 이름으로 저장|탭 닫기|창 닫기|저장 안 함|저장하지 않음|확인"
+    r"|실행 취소|다시 실행|모두 선택|찾기|다음 찾기|이전 찾기|바꾸기|모두 바꾸기|이동|시간/날짜|확대/축소|확대|축소"
+    r"|기본 크기로 복원|상태 표시줄|자동 줄 바꿈|찾기 닫기"
+    r"|file|edit|view|new tab|add new tab|new window|open|save as|close tab|close window|don'?t save|ok"
+    r"|undo|redo|select all|find|find next|find previous|replace|replace all|go to|time/date|zoom|zoom in|zoom out"
+    r"|status bar|word wrap)$",
+    re.I,
+)
+_FILES = re.compile(
+    r"^(새로 만들기|폴더|새 폴더|새로 고침|뒤로|앞으로|닫기"
+    r"|new|folder|new folder|refresh|back|forward|close)(\s*\(.*\))?$",
+    re.I,
+)
+_UP = re.compile(r"^(위로|위쪽|상위|up)\b", re.I)
+_RENAME = re.compile(r"^(이름 바꾸기|rename)$", re.I)
+_CALC_OUT = re.compile(r"설정|피드백|사용권|개인정보|서비스 계약|settings|feedback|license|privacy|agreement", re.I)
+_TOOLBAR = re.compile(
+    r"^(뒤로|앞으로|새로고침|새로 고침|중지|탭 닫기|닫기|back|forward|reload|refresh|stop|close)$", re.I
+)
+_OVERWRITE = re.compile(r"이미 있|바꾸시겠|덮어쓰|already exists|replace it|overwrite", re.I)
+
+_MOVE = {"up", "down", "left", "right", "home", "end", "page_up", "page_down", "tab"}
+_ERASE = {"backspace", "delete", "ctrl+backspace", "ctrl+delete"}
+_KEYS = {
+    "calculator": {"backspace", "delete", *"0123456789"},
+    "editor": {f"ctrl+{k}" for k in ("n", "o", "shift+s", "f", "h", "g", "w")},
+    "files": {"ctrl+shift+n", "f5", "alt+left", "alt+right", "ctrl+l"},
+    "browser": {"f5", "alt+left", "alt+right", "ctrl+l"},
+}
+
+
+def _block(reason: str, code: str) -> Decision:
+    return Decision("block", "BLOCKED", reason, code=code)
+
+
+def _unlisted(name: str) -> Decision:
+    return _block(f"‘{name[:60]}’은(는) 이 PC 에서 쓰도록 허락된 기능이 아닙니다. 다른 방법을 쓰세요.", "NOT_ALLOWED")
+
+
+def _outside() -> Decision:
+    return _block(
+        f"시험 폴더 안의 전체 경로만 쓸 수 있습니다. 예: {folder()}\\이름.txt",
+        "OUTSIDE_WORK_FOLDER",
+    )
+
+
+def _leaf(name: str) -> str:
+    """단추 이름에서 (S) 같은 단축 글자와 말줄임표를 뗀다."""
+    return re.sub(r"\s*\(&?\w\)|\.{3}$|…$|:$", "", name).strip()
+
+
+def _judge_path(info: dict[str, Any], text: str) -> Decision:
+    """저장·열기 창에 적은 경로."""
+    path = inside(text)
+    if path is None or path == folder():
+        return _outside()
+    if path.suffix.lower() not in files.TEXT_EXT:
+        return _block(f"글 파일만 다룹니다: {', '.join(sorted(files.TEXT_EXT))}", "FILE_TYPE")
+    if any(_SAVE.match(_leaf(b)) for b in info["buttons"]):
+        if path.exists():
+            return _block(f"{path.name}은(는) 이미 있습니다. {SAVE_FIRST}", "FILE_EXISTS")
+        if not path.parent.is_dir():
+            return _block("그 폴더가 없습니다. 먼저 파일 탐색기에서 만드세요.", "NO_FOLDER")
+    elif not path.is_file():
+        return _block(f"{path.name}은(는) 시험 폴더에 없는 파일입니다.", "NOT_FOUND")
+    return ALLOW
+
+
+def _judge_save(info: dict[str, Any], c: ToolContext) -> Decision:
+    """메모장의 저장. 이름이 있는 문서면 그 파일이 바뀌고, 새 문서면 이름을 묻는 창이 뜬다."""
+    title = re.sub(r"\s+-\s+[^-]+$", "", info["window"]).lstrip("*").strip()
+    if info["window_kind"] != "frame":
+        title = next((re.sub(r"\s+-\s+[^-]+$", "", t).lstrip("*").strip() for t in info["titles"][1:]), "")
+    same = [p for p in folder().rglob("*") if p.is_file() and title.lower() in (p.name.lower(), p.stem.lower())]
+    if not same:
+        return ALLOW
+    if theirs := [p.name for p in same if not ours(p, c)]:
+        return _block(f"{theirs[0]}은(는) 비서가 만든 파일이 아니라 고치지 않습니다. {SAVE_FIRST}", "NOT_OURS")
+    names = [p.relative_to(folder()).as_posix() for p in same]
+    return Decision(
+        "ask",
+        "MEDIUM",
+        "이 PC 에 비서가 만든 파일을 새 내용으로 바꿉니다.",
+        params={"files": names, "new": info.get("document_sha", "")},
+        summary={
+            "title": "파일을 고쳐 저장할까요?",
+            "target": ", ".join(names),
+            "details": {"폴더": str(folder()), "새 길이": f"{info.get('document_chars', 0):,}자"},
+        },
+    )
+
+
+def _judge_site(url: str, c: ToolContext, title: str) -> Decision:
+    if bad := browser._url_problem(url):
+        return bad
+    if not browser.domain_allowed(url, browser.approved_domains(c)):
+        return browser._ask_domain(url, "아직 허용하지 않은 사이트입니다.")
+    return browser._ask_risky(url, title) if browser._risky(url) else ALLOW
+
+
+def _judge_files(info: dict[str, Any], name: str, c: ToolContext) -> Decision:
+    here = inside(info.get("folder", ""))
+    if here is None:
+        return _block("탐색기 창이 시험 폴더 밖을 보고 있어 만지지 않습니다. 창을 닫으세요.", "OUTSIDE_WORK_FOLDER")
+    if info["role"] == "row":
+        if (here / name).is_dir():
+            return ALLOW
+        return _block("탐색기에서는 폴더만 엽니다. 글 파일은 메모장의 열기로 여세요.", "FILE_TYPE")
+    if _UP.match(name):
+        return ALLOW if here != folder() else _outside()
+    if _RENAME.match(name):
+        picked = [here / n for n in info.get("selected", [])]
+        if picked and all(ours(p, c) for p in picked):
+            return ALLOW
+        return _block("비서가 이번에 만든 것의 이름만 바꿉니다.", "NOT_OURS")
+    return ALLOW if _FILES.match(name) else _unlisted(name)
+
+
+def _judge_press(info: dict[str, Any], c: ToolContext, item: str = "") -> Decision:
+    """단추, 메뉴, 줄을 누르거나 고르는 일."""
+    name, app, kind = _leaf(item or info["name"]), info["app"], info["window_kind"]
+    if app == "browser" and kind != "frame":  # 내려받기와 알림 창은 닫기만 한다
+        return ALLOW if _DECLINE.match(name) else _unlisted(name)
+    if kind == "file chooser":
+        if _SAVE.match(name) or re.match(r"^(열기|open)$", name, re.I):
+            return _judge_path(info, info.get("file_name", ""))
+        allowed = _DECLINE.match(name) or info["role"] in ("combo box", "row")  # 파일 형식과 인코딩 고르기
+        return ALLOW if allowed else _unlisted(name)
+    if kind == "dialog" and not _DECLINE.match(name):
+        if _OVERWRITE.search(f"{info['labels']} {info['window']}"):
+            return _block(SAVE_FIRST, "FILE_EXISTS")
+        only = [b for b in info["buttons"] if not _DECLINE.match(_leaf(b))]
+        if app != "editor" and not (len(only) == 1 and re.match(r"^(확인|ok)$", name, re.I)):
+            return _unlisted(name)
+    if _DECLINE.match(name) and app not in ("files", "browser"):
+        return ALLOW
+    if app == "calculator":
+        return _unlisted(name) if info["role"] == "link" or _CALC_OUT.search(name) else ALLOW
+    if app == "editor":
+        if _SAVE.match(name):
+            return _judge_save(info, c)
+        return ALLOW if info["role"] == "tab" or _EDITOR.match(name) else _unlisted(name)
+    if app == "files":
+        return ALLOW if kind != "frame" and _DECLINE.match(name) else _judge_files(info, name, c)
+    if info["role"] == "link" and info["in_page"]:
+        if browser._PAY.search(name):
+            return _block("결제나 주문으로 이어지는 일은 하지 않습니다.", "PAYMENT")
+        return _judge_site(info["url"], c, "이 링크를 열어도 될까요?")
+    if not info["in_page"] and (info["role"] == "tab" or _TOOLBAR.match(name)):
+        return ALLOW
+    return _block("이 브라우저에서는 링크를 따라가고 읽기만 합니다. 입력과 단추는 쓰지 않습니다.", "READ_ONLY")
+
+
+def _judge_text(info: dict[str, Any], text: str, c: ToolContext) -> Decision:
+    try:
+        check_sensitive(text, inferred=False)
+    except SensitiveContent:
+        return _block("비밀번호나 카드 번호로 보이는 내용은 입력하지 않습니다.", "SECRET_TEXT")
+    app, where = info["app"], f"{info['name']} {info['automation_id']}"
+    if info["window_kind"] == "file chooser":
+        if app == "browser" or info["automation_id"] not in ("1001", "1148"):
+            return _unlisted(info["name"])
+        return _judge_path(info, text)
+    if app == "editor":
+        return ALLOW
+    if app == "browser":
+        if info["in_page"]:
+            return _block("웹페이지의 칸에는 입력하지 않습니다.", "READ_ONLY")
+        return _judge_site(text.strip(), c, "이 주소를 열어도 될까요?")
+    if app == "files":
+        here = inside(info.get("folder", ""))
+        if here is None or re.search(r"검색|search", where, re.I):
+            return _unlisted(info["name"] or "검색")
+        if re.search(r"주소|address", where, re.I):
+            target = inside(text)
+            return ALLOW if target and target.is_dir() else _outside()
+        picked = [here / n for n in info.get("selected", [])]
+        if not picked or not all(ours(p, c) for p in picked):
+            return _block("비서가 이번에 만든 것의 이름만 정할 수 있습니다.", "NOT_OURS")
+        try:
+            files.check_name(text.strip())
+        except files.UnsafePath as e:
+            return _block(str(e), "BAD_NAME")
+        return _block(f"‘{text}’은(는) 이미 있습니다.", "FILE_EXISTS") if (here / text.strip()).exists() else ALLOW
+    return _unlisted(info["name"])
+
+
+def _judge_enter(info: dict[str, Any], c: ToolContext) -> Decision:
+    """Return 과 space 는 초점이 있는 것을 누르거나 적은 것을 확정하는 일이다."""
+    app, frame = info["app"], info["window_kind"] == "frame"
+    if info["role"] == "text":
+        if info["window_kind"] == "file chooser" or app == "browser":
+            return _judge_text(info, info.get("file_name", info.get("text", "")), c)
+        if app == "files" and re.search(r"주소|address|검색|search", f"{info['name']} {info['automation_id']}", re.I):
+            return _judge_text(info, info.get("text", ""), c)
+        return ALLOW  # 새 폴더의 이름은 쓸 때 이미 확인했다
+    if info["role"] in ("button", "row", "menu item", "link", "tab"):
+        return _judge_press(info, c)
+    if app == "files" and frame:  # 목록에 초점이 있으면 골라 둔 것이 열린다
+        opened = [_judge_files({**info, "role": "row"}, n, c) for n in info.get("selected", [])]
+        return next((d for d in opened if d.action != "allow"), ALLOW)
+    if app in ("calculator", "editor") and frame:
+        return ALLOW
+    # 어느 단추가 눌릴지 모르면 그 창에서 가장 위험한 단추로 본다.
+    risky = next((b for b in info["buttons"] if not _DECLINE.match(_leaf(b))), "") or info["name"] or "Return"
+    return _judge_press({**info, "role": "button", "name": risky, "in_page": True}, c)
+
+
+def _judge_key(info: dict[str, Any], key: str, repeat: int, c: ToolContext) -> Decision:
+    *held, last = keyspec(key).lower().split("+")
+    combo = "+".join([*sorted(held), last])
+    if (last in _MOVE and set(held) <= {"shift", "ctrl"}) or combo == "escape":
+        return ALLOW
+    if info["protected"]:
+        return _block("비밀번호나 인증 값을 적는 칸에는 사용자가 직접 입력해야 합니다.", "PROTECTED")
+    writing, app, frame = info["role"] == "text", info["app"], info["window_kind"] == "frame"
+    if writing and combo in (*_ERASE, "ctrl+a", "ctrl+z", "ctrl+y"):
+        return ALLOW
+    if repeat > 1:
+        return _block("이 키는 한 번씩만 누르고 바뀐 화면을 확인하세요.", "ONE_AT_A_TIME")
+    if combo in ("return", "space"):
+        return ALLOW if writing and combo == "space" else _judge_enter(info, c)
+    if frame and app == "files" and combo in ("alt+up", "f2"):
+        return _judge_press({**info, "role": "button", "name": "위로" if combo == "alt+up" else "이름 바꾸기"}, c)
+    if frame and app == "editor" and combo == "ctrl+s":
+        return _judge_save(info, c)
+    if frame and combo in _KEYS[app]:
+        if app == "files" and inside(info.get("folder", "")) is None:
+            return _outside()
+        return ALLOW
+    return _block(
+        "쓰지 않는 키이거나 지금 창에서는 통하지 않는 키입니다. 단추와 메뉴는 desktop_invoke_element 로 누르고 "
+        "글은 desktop_set_text 로 쓰세요. 대화상자가 떠 있으면 먼저 답하세요.",
+        "KEY_NOT_ALLOWED",
+    )
+
+
+# ── 판정 연결 ────────────────────────────────────────────────
+
+
+async def _assess_invoke(a: desktop.InvokeArgs, c: ToolContext) -> Decision:
+    info = await desktop._look(c, a.element_id)
+    return desktop._named(_judge_press(info, c), info) if info else ALLOW
+
+
+async def _assess_select(a: desktop.SelectArgs, c: ToolContext) -> Decision:
+    info = await desktop._look(c, a.element_id)
+    if not info:
+        return ALLOW
+    only_picks = info["role"] == "row" and info["window_kind"] == "frame"  # 고르기만 하고 열지 않는다
+    d = ALLOW if only_picks else _judge_press(info, c, (a.item or "") if info["role"] == "list" else "")
+    return desktop._named(d, info, a.item or "")
+
+
+async def _assess_text(a: desktop.SetTextArgs, c: ToolContext) -> Decision:
+    info = await desktop._look(c, a.element_id)
+    return desktop._named(_judge_text(info, a.text, c), info, a.text[:60]) if info else ALLOW
+
+
+async def _assess_key(a: desktop.KeyArgs, c: ToolContext) -> Decision:
+    try:
+        keyspec(a.key)
+    except SandboxError as e:
+        return _block(e.message, e.code)
+    info = await desktop._look(c, None)
+    return desktop._named(_judge_key(info, a.key, a.repeat, c), info, a.key) if info else ALLOW
+
+
+async def _assess_window(a: desktop.WindowArgs, c: ToolContext) -> Decision:
+    info = await desktop._look(c, a.window_id)
+    return desktop._named(ALLOW, info, info["window"]) if info else ALLOW
+
+
+# ── 드라이버 ─────────────────────────────────────────────────
+
+
+def _profile() -> Path:
+    return get_config().data_dir / "windows-browser"
+
+
+def _browser_flags(proxy: str) -> list[str]:
+    """시험용 Chrome. 사용자의 Chrome 과 프로필을 나누고 모든 통신을 관문(net.py)으로 보낸다."""
+    profile = _profile()
+    prefs = profile / "Default" / "Preferences"
+    if not prefs.exists():
+        prefs.parent.mkdir(parents=True, exist_ok=True)
+        ask = {"download": {"prompt_for_download": True}, "credentials_enable_service": False}
+        prefs.write_text(json.dumps(ask), "utf-8")
+    return [
+        f"--user-data-dir={profile}",
+        f"--proxy-server={proxy}",
+        "--proxy-bypass-list=<-loopback>",
+        *("--no-first-run", "--no-default-browser-check", "--disable-sync", "--disable-extensions"),
+        *("--disable-background-networking", "--disable-quic", "--force-renderer-accessibility"),
+        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        *("--new-window", "about:blank"),
+    ]
+
+
+def _browser_running() -> bool:
+    flag = f"--user-data-dir={_profile()}"
+    for p in psutil.process_iter(["name", "cmdline"]):
+        if p.info["name"] == "chrome.exe" and flag in (p.info["cmdline"] or []):
+            return True
+    return False
+
+
+class Driver:
+    """제어 프로세스를 감싸 시험용 브라우저를 준비하고, 허락하지 않은 사이트의 내용을 가린다."""
+
+    def __init__(self, host: "HostClient", c: ToolContext) -> None:
+        self.host, self.c = host, c
+
+    def _screen(self, seen: dict[str, Any]) -> dict[str, Any]:
+        """다른 사이트로 넘어갔으면 그 내용을 보여 주지 않는다."""
+        url = (seen.get("active_window") or {}).get("url", "")
+        if not url.startswith("http") or browser.domain_allowed(url, browser.approved_domains(self.c)):
+            return seen
+        note = f"허용하지 않은 사이트({browser.host_of(url)})로 넘어가 내용을 가렸습니다. 뒤로 가거나 주소를 바꾸세요."
+        return {**seen, **{k: [] for k in ("elements", "matches") if k in seen}, "text": "", "note": note}
+
+    async def launch(self, app: str) -> None:
+        extra: list[str] = []
+        if app == "browser":
+            if self.host.proxy is None:
+                if _browser_running():  # 앞서 쓰던 창은 이미 없는 관문을 보고 있다
+                    raise UiError("BROWSER_LEFT", "지난번에 쓰던 시험용 Chrome이 아직 열려 있습니다. 닫아 주세요.")
+                self.host.proxy = EgressProxy(get_config().test_hosts)
+                await self.host.proxy.start()
+            extra = _browser_flags(self.host.proxy.url)
+        await self.host.launch(app, extra)
+
+    async def state(self, turn: int, *, menus: bool = False, detail: bool = False) -> dict[str, Any]:
+        return self._screen(await self.host.state(turn, menus=menus, detail=detail))
+
+    async def find(self, turn: int, text: str, role: str | None) -> dict[str, Any]:
+        return self._screen(await self.host.find(turn, text, role))
+
+    async def read(self, turn: int, element_id: str, offset: int, size: int) -> dict[str, Any]:
+        out = self._screen(await self.host.read(turn, element_id, offset, size))
+        out.pop("active_window", None)
+        return out
+
+    async def look(self, turn: int, element_id: str | None) -> dict[str, Any]:
+        return await self.host.look(turn, element_id)
+
+    async def act(self, turn: int, verb: str, element_id: str | None, **args: Any) -> dict[str, Any]:
+        before = snapshot()
+        args.pop("action", None)  # 가상 데스크톱에만 있는 고르기
+        out = await self.host.act(turn, verb, element_id, **args)
+        out["state"] = self._screen(out["state"])
+        now = snapshot()
+        made = [n if now[n] else f"{n} (폴더)" for n in now if n not in before]
+        changed = [n for n in now if n in before and now[n] != before[n]]
+        facts = {"made": made, "changed": changed, "gone": [n for n in before if n not in now]}
+        if any(facts.values()):
+            out["test_folder"] = {k: v for k, v in facts.items() if v}
+        return out
+
+
+# ── 도구 ────────────────────────────────────────────────────
+
+
+class ArrangeArgs(Args):
+    window_id: str
+    how: Literal["maximize", "minimize", "restore"]
+
+
+async def _list_apps(_a: Any, c: ToolContext, d: Any) -> ToolResult:
+    s = await d.state(c.turn)
+    opened = {w["application"] for w in s["windows"]}
+    apps = [{"application": k, "about": a.about, "open": a.name in opened} for k, a in APPS.items()]
+    data = {"applications": apps, "windows": s["windows"], "test_folder": str(folder())}
+    return ToolResult(True, data, signature=f"apps:{s['signature']}")
+
+
+async def _arrange(a: ArrangeArgs, c: ToolContext, d: Any) -> ToolResult:
+    return desktop._result(await d.act(c.turn, "arrange", a.window_id, how=a.how), c, "arrange", a.how)
+
+
+_CHANGED: dict[str, dict[str, Any]] = {
+    "desktop_list_applications": {"execute": desktop._tool(_list_apps)},
+    "desktop_launch_application": {
+        "description": "이 PC 의 허용된 프로그램 하나를 새 창으로 연다. "
+        + " ".join(f"{k}={a.about}" for k, a in APPS.items())
+    },
+    "desktop_invoke_element": {"assess": _assess_invoke},
+    "desktop_set_text": {"assess": _assess_text},
+    "desktop_select_item": {"assess": _assess_select},
+    "desktop_press_key": {"assess": _assess_key},
+    "desktop_focus_window": {"assess": _assess_window},
+    "desktop_close_window": {"assess": _assess_window},
+}
+TOOLS = [
+    *(replace(t, **_CHANGED.get(t.name, {})) for t in desktop.TOOLS),
+    Tool(
+        "desktop_arrange_window",
+        "비서가 연 창을 최대화, 최소화하거나 원래 크기로 되돌린다.",
+        ArrangeArgs,
+        desktop._tool(_arrange),
+        "gui",
+        "MEDIUM",
+        assess=_assess_window,
+    ),
+]
+
+
+# ── 마무리 ──────────────────────────────────────────────────
+
+
+async def collect(task_id: str, before: dict[str, str], host: "HostClient") -> tuple[list[dict[str, Any]], list[str]]:
+    """이번에 만들거나 고친 글 파일의 사본을 작업 결과로 남기고, 마지막 화면과 폴더를 기록한다."""
+    evidence, skipped, now, root = [], [], snapshot(), folder()
+    fresh = [n for n, sha in now.items() if sha and before.get(n) != sha]
+    for name in fresh[:MAX_EXPORT]:
+        path = root / name
+        if inside(str(path)) is None:  # 밖을 가리키는 링크
+            continue
+        try:
+            meta = {"made_in": "desktop", "windows": name}
+            art = files.save(task_id, path.name, path.read_bytes(), meta=meta, overwrite=True)
+        except (files.UnsafePath, OSError) as e:
+            skipped.append(f"{name}: {e}")
+            continue
+        evidence.append(
+            {"kind": "file", "name": art.name, "size": art.size, "sha256": art.sha256, "made_in": "desktop"}
+        )
+    skipped += [f"{n}: 한 번에 {MAX_EXPORT}개까지만 남깁니다." for n in fresh[MAX_EXPORT:]]
+    titles, written = None, 0
+    if host.alive:
+        try:
+            s = await host.state(1_000_000)
+            titles = [w["title"] for w in s["windows"]]
+            written = max((x.get("text_length", len(x.get("text", ""))) for x in s["elements"]), default=0)
+        except UiError:  # 읽지 못했으면 모른다고 남긴다
+            titles = None
+    evidence.append({"kind": "given", "names": [n.rpartition("/")[2] for n, sha in before.items() if sha]})
+    evidence.append(
+        {
+            "kind": "ui_final",
+            "environment": "windows",
+            "titles": titles,
+            "written": written,
+            "left": [n.rpartition("/")[2] for n, sha in now.items() if sha],
+            "folders": [n.rpartition("/")[2] for n, sha in now.items() if not sha and n not in before],
+            "at": now_iso(),
+        }
+    )
+    return evidence, skipped
