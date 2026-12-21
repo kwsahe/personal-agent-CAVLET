@@ -29,11 +29,11 @@ AI 모델 키가 없으면 **연습 모드**로 움직입니다. 연습 모드�
 저장소를 받아 그 폴더로 들어갑니다. 비공개 저장소라 권한이 있는 GitHub 계정으로 로그인되어 있어야 합니다.
 
 ```powershell
-git clone https://github.com/kwsahe/personal-agent.git
+git clone https://github.com/kwsahe/personal-agent-CAVLET.git
 ```
 
 ```powershell
-cd personal-agent
+cd personal-agent-CAVLET
 ```
 
 설치는 한 번만 하면 됩니다. 관리자 권한은 필요 없습니다.
