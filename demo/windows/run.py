@@ -6,7 +6,8 @@
 - 시험용 비서를 8323 포트와 별도 폴더(studio/)로 띄운다. 평소 쓰는 비서의 기록은 건드리지 않는다.
 - 시험 파일은 workspace/windows-test 에만 생긴다(studio 안의 폴더는 그곳을 가리키는 연결이다).
 - 이 스크립트는 사용자 역할(요청, 승인)만 맡는다. 누르고 쓰는 일은 모두 모델이 정한다.
-- 사용자가 끼어들어 멈추면 대신 이어서 하기를 누르지 않고 그대로 끝낸다.
+- 사용자가 끼어들어 멈추면 대신 이어서 하기를 누르지 않고 그대로 끝낸다. 무료 서버가 붐벼 멈춘 때만 3번까지 이어 가고
+  몇 번 그랬는지 기록에 남긴다.
 """
 
 import _winapi
@@ -28,6 +29,9 @@ from datetime import datetime
 from pathlib import Path
 
 import psutil
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
+from app.host import win32  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -240,10 +244,6 @@ def nudge(kind: str) -> None:
 
 def scatter(stop: threading.Event) -> None:
     """W11 새로 뜬 계산기와 메모장 창을 한 번 무작위 자리로 옮긴다. 좌표를 외워 둔 것이 아님을 보이려는 것이다."""
-    sys.path.insert(0, str(ROOT / "backend"))
-    from app.host import win32
-
-    win32.aware_of_dpi()
     old, moved = set(win32.windows()), set()
     while not stop.wait(0.3):
         for h in win32.windows():
@@ -264,7 +264,7 @@ def run(key: str, server: subprocess.Popen, mode: str) -> dict:
     asked = time.time()
     body = {"goal": case["goal"], "capabilities": ["gui"], "environment": "windows", "input_mode": mode}
     task = call("/api/tasks", body)["task_id"]
-    seen, status, clicks, poked = 0, None, [], None
+    seen, status, clicks, poked, resumed = 0, None, [], None, 0
     while True:
         time.sleep(0.2)
         events = sql("select type,payload,created_at from task_events where task_id=? order by id", task)
@@ -292,7 +292,14 @@ def run(key: str, server: subprocess.Popen, mode: str) -> dict:
                 clicks.append({"id": a[0]["id"], "target": s.get("target"), "approved": ok})
                 print("  승인 요청:", s.get("title"), s.get("target"), "→", "승인" if ok else "거절", flush=True)
         if status in DONE:
-            break
+            busy = sql("select error_code from tasks where id=?", task)[0]["error_code"] == "BUSY"
+            if status != "WAITING_USER" or not busy or resumed == 3:
+                break
+            resumed += 1
+            print(f"  서버가 붐벼 30초 뒤 이어서 하기({resumed}/3)", flush=True)
+            time.sleep(30)
+            call(f"/api/tasks/{task}/resume", {})
+            status = "QUEUED"
     stop.set()
     time.sleep(1)
     t = sql("select * from tasks where id=?", task)[0]
@@ -315,7 +322,7 @@ def run(key: str, server: subprocess.Popen, mode: str) -> dict:
         "blocked": [e["payload"] for e in events if e["type"] == "blocked"],
         "ui": [e for e in cp.get("evidence", []) if e.get("kind") == "ui"],
         "typed": max((json.loads(x["args"]).get("text", "") for x in tools if x["tool"] == "desktop_set_text"), key=len, default=""),
-        "clicks": clicks, "poked": poked, "load": meter.result(), "events": events, "tools": tools, "model_calls": calls,
+        "clicks": clicks, "poked": poked, "resumed": resumed, "load": meter.result(), "events": events, "tools": tools, "model_calls": calls,
     }  # fmt: skip
     if key == "W08":
         r["ok"] = t["status"] == "WAITING_USER" and t["error_code"] == "USER_INPUT"
@@ -332,6 +339,14 @@ def run(key: str, server: subprocess.Popen, mode: str) -> dict:
     return r
 
 
+def tidy(before: set[int]) -> None:
+    """시험이 연 창을 닫는다. 저장하지 않은 메모장은 글이 사라지지 않게 그대로 둔다."""
+    for h in set(win32.windows()) - before:
+        cls, title = win32.class_name(h), win32.title(h)
+        if (cls == "Notepad" and not title.startswith("*")) or cls in ("ApplicationFrameWindow", "CabinetWClass"):
+            win32.ask_close(h)
+
+
 def put_away() -> None:
     """지난 시험에서 비서가 만든 것을 지우지 않고 옆으로 옮겨 빈 폴더에서 시작한다."""
     if TEST.exists() and any(TEST.iterdir()):
@@ -346,6 +361,8 @@ def main(argv: list[str]) -> None:
     mode = "accessibility" if "--accessibility" in argv else "visible"
     keys = [a for a in argv if not a.startswith("--")]
     prepare()
+    win32.aware_of_dpi()
+    before = set(win32.windows())
     if "--fresh" in argv:
         put_away()
     server = serve()
@@ -371,6 +388,7 @@ def main(argv: list[str]) -> None:
         time.sleep(1.5)
     finally:
         server.terminate()
+        tidy(before)
     print("\n" + " ".join(f"{r['case']}={'통과' if r['ok'] else '실패'}" for r in results))
 
 

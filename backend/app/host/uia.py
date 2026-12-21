@@ -40,7 +40,7 @@ SECRET = re.compile(
     r"|보안\s*코드|카드\s*번호|cvc|cvv",
     re.I,
 )
-KEEP = 6  # 기억해 둘 지난 화면 수
+KEEP = 6  # 기억해 둘 지난 화면 수. 모델의 한 차례에 하나씩이다
 MAX_NODES = 4000
 MAX_ELEMENTS = 160
 PREVIEW = 600
@@ -317,6 +317,8 @@ class Uia:
         self.count += 1
         items: dict[str, tuple[str, Any]] = {f"{i}": ("element", n) for i, n in enumerate(nodes, 1)}
         items |= {f"w{i}": ("window", h) for i, (h, _) in enumerate(found, 1)}
+        if self.seen and self.seen[-1].turn == turn:  # 한 차례에 여러 번 눌러도 모델이 보고 있던 화면이 밀려나지 않게
+            self.seen.pop()
         self.seen.append(Seen(self.count, turn, sig, items))
         return self.count
 
@@ -507,19 +509,35 @@ class Uia:
         """그 자리를 누르면 다른 것이 눌리는지. 요소 자신, 그 안쪽, 그것을 담은 것이 눌리면 괜찮다."""
         if win32.at_point(x, y) == self.panel:
             self.dodge(x, y)
-        if win32.at_point(x, y) not in [h for h, _ in self.windows()]:
+        hit = win32.at_point(x, y)  # 누르면 실제로 받는 창
+        if hit not in [h for h, _ in self.windows()]:
             return "다른 창이 그 자리를 덮고 있습니다."
-        walker = self.auto.ControlViewWalker
+        other = "그 자리에 다른 것이 떠 있습니다."
+        walker, inside = self.auto.ControlViewWalker, False
         chain: list[Any] = []
         up = self.auto.ElementFromPointBuildCache(UIA.tagPOINT(x, y), self.one)
         while up and len(chain) < 20:
             chain.append(self._who(up))
+            inside |= win32.root(up.GetCachedPropertyValue(P["hwnd"])) == hit
             up = walker.GetParentElementBuildCache(up, self.one)
         holders, one = [], node.up
         while one:
             holders.append(self._who(one.el))
             one = one.up
-        return None if self._who(node.el) in chain or chain[0] in holders else "그 자리에 다른 것이 떠 있습니다."
+        if inside:
+            return None if self._who(node.el) in chain or chain[0] in holders else other
+        # 눌러도 지나가는 투명한 창이 위에 있으면(LG 그램의 LGDisplayService) UI Automation 은 그 창으로 답한다.
+        # 그때는 누르면 받을 창을 다시 읽어, 상관없는 누를 것이 그 자리에 겹쳐 있는지 본다.
+        root = self.tree(hit) if hit == self._top(node) else None
+        if root is None:
+            return other
+        kin = {n.rid for n in node.walk()} | {tuple(h) for h in holders}
+        for n in root.walk():
+            b = n.box
+            if n.role in PRESSED and n.rid not in kin and not n.p["offscreen"] and b:
+                if b[0] <= x < b[0] + b[2] and b[1] <= y < b[1] + b[3]:
+                    return other
+        return None
 
     @staticmethod
     def _who(el: Any) -> Any:
@@ -722,7 +740,8 @@ class Uia:
                 done = self.do_scroll(self._element(turn, element_id) if element_id else None, q)
             elif element_id and verb in ("invoke", "select", "set_text"):
                 do = {"invoke": self.do_invoke, "select": self.do_select, "set_text": self.do_set_text}[verb]
-                done = do(self._ready(self._element(turn, element_id)), q)
+                node = self._ready(self._element(turn, element_id))
+                done = {"target": node.name, **do(node, q)}
             else:
                 raise Fail("UNSUPPORTED", "요소에는 할 수 없는 일입니다.")
         except COMError as e:

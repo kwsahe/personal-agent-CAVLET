@@ -11,6 +11,7 @@ from app.core.config import get_config
 from app.db import session
 from app.db.models import Task
 from app.host.client import HostClient
+from app.host.hand import chord
 from app.providers.fake import use
 from app.providers.models import EXAONE
 from app.providers.router import Unavailable
@@ -333,6 +334,8 @@ def test_text_rules(ctx, app, facts, text, want):
     [
         ("calculator", {}, "7", "allow"),
         ("calculator", {}, "Return", "allow"),
+        ("calculator", {}, "multiply", "allow"),
+        ("editor", {"role": "text"}, "multiply", "block"),
         ("editor", {"role": "text"}, "ctrl+a", "allow"),
         ("editor", {"role": "text"}, "ctrl+v", "block"),
         ("editor", {"role": "text"}, "ctrl+p", "block"),
@@ -356,6 +359,14 @@ def test_text_rules(ctx, app, facts, text, want):
 )  # fmt: skip
 def test_key_rules(ctx, app, facts, key, want):
     assert windows._judge_key(info(app, **facts), key, 1, ctx).action == want
+
+
+def test_calculator_symbols_are_keys_here():
+    """모델은 곱하기를 * 로 적는다. 계산기에서는 숫자판의 키로 누른다."""
+    tool = registry.for_task("work", ["gui"], "accessibility", "windows")["desktop_press_key"]
+    names = {s: tool.args.model_validate({"key": s}).key for s in "*+-/=."}
+    assert names == {"*": "multiply", "+": "add", "-": "subtract", "/": "divide", "=": "equals", ".": "decimal"}
+    assert all(chord(n) for n in names.values())
 
 
 async def test_contents_of_an_unapproved_site_are_hidden(ctx, pc):

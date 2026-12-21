@@ -16,8 +16,16 @@ public class Probe : Form {
     var list = new ListBox { AccessibleName = "목록", Location = new Point(20, 230), Size = new Size(180, 80) }; list.Items.AddRange(new object[] { "사과", "배", "감" }); Controls.Add(list);
     var pop = new Button { Text = "묻기", Location = new Point(220, 230) }; pop.Click += (s, e) => { BeginInvoke((Action)(() => MessageBox.Show(this, "정말 지울까요?", "확인", MessageBoxButtons.YesNo))); }; Controls.Add(pop);
     var slow = new Button { Text = "사라질 단추", Location = new Point(300, 230) }; slow.Click += (s, e) => slow.Visible = false; Controls.Add(slow);
+    var area = new Rectangle(220, 270, 80, 25); Controls.Add(new Button { Text = "위 단추", Bounds = area }); Controls.Add(new Button { Text = "깔린 단추", Bounds = area });
+    var veil = new Veil(); var cover = new Button { Text = "투명 창", Location = new Point(310, 270) }; cover.Click += (s, e) => { TopMost = true; veil.Visible = !veil.Visible; }; Controls.Add(cover);
     Shown += (s, e) => { Console.WriteLine(Handle.ToInt64()); Console.Out.Flush(); };
     new Thread(() => { Console.In.ReadToEnd(); Environment.Exit(0); }) { IsBackground = true }.Start();
+  }
+  // LG 그램의 LGDisplayService 처럼 늘 화면을 덮고 있지만 비어 있는 픽셀이라 누르면 그대로 지나가는 창
+  class Veil : Form {
+    public Veil() { FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; Bounds = new Rectangle(0, 0, 520, 480); BackColor = Color.Magenta; TransparencyKey = Color.Magenta; TopMost = true; }
+    protected override bool ShowWithoutActivation { get { return true; } }
+    protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x80; return p; } }
   }
   [STAThread] public static void Go() { Application.EnableVisualStyles(); Application.Run(new Probe()); }
 }

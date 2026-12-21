@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import psutil  # type: ignore[import-untyped]
+from pydantic import field_validator
 from sqlalchemy import select
 
 from app.core.config import get_config
@@ -99,10 +100,11 @@ _TOOLBAR = re.compile(
 )
 _OVERWRITE = re.compile(r"이미 있|바꾸시겠|덮어쓰|already exists|replace it|overwrite", re.I)
 
+SYMBOLS = {"*": "multiply", "+": "add", "-": "subtract", "/": "divide", ".": "decimal", "=": "equals"}
 _MOVE = {"up", "down", "left", "right", "home", "end", "page_up", "page_down", "tab"}
 _ERASE = {"backspace", "delete", "ctrl+backspace", "ctrl+delete"}
 _KEYS = {
-    "calculator": {"backspace", "delete", *"0123456789"},
+    "calculator": {"backspace", "delete", *"0123456789", *SYMBOLS.values()},
     "editor": {f"ctrl+{k}" for k in ("n", "o", "shift+s", "f", "h", "g", "w")},
     "files": {"ctrl+shift+n", "f5", "alt+left", "alt+right", "ctrl+l"},
     "browser": {"f5", "alt+left", "alt+right", "ctrl+l"},
@@ -446,6 +448,14 @@ class ArrangeArgs(Args):
     how: Literal["maximize", "minimize", "restore"]
 
 
+class KeyArgs(desktop.KeyArgs):
+    @field_validator("key")
+    @classmethod
+    def _symbol(cls, v: str) -> str:
+        """계산기의 기호는 키 이름이 따로 있다."""
+        return SYMBOLS.get(v.strip(), v)
+
+
 async def _list_apps(_a: Any, c: ToolContext, d: Any) -> ToolResult:
     s = await d.state(c.turn)
     opened = {w["application"] for w in s["windows"]}
@@ -467,7 +477,7 @@ _CHANGED: dict[str, dict[str, Any]] = {
     "desktop_invoke_element": {"assess": _assess_invoke},
     "desktop_set_text": {"assess": _assess_text},
     "desktop_select_item": {"assess": _assess_select},
-    "desktop_press_key": {"assess": _assess_key},
+    "desktop_press_key": {"assess": _assess_key, "args": KeyArgs},
     "desktop_focus_window": {"assess": _assess_window},
     "desktop_close_window": {"assess": _assess_window},
 }

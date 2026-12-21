@@ -153,6 +153,31 @@ def test_visible_mouse_goes_to_the_real_place(ui, probe):
     assert sent[-2:] == [("button", "left", True), ("button", "left", False)] and out["method"] == "mouse"
 
 
+def test_many_presses_in_one_turn_keep_the_screen_the_model_saw(ui):
+    """계산기는 한 차례에 단추를 여러 번 누른다. 누를 때마다 화면을 새로 읽어도 모델이 본 번호는 살아 있어야 한다."""
+    s = ui.state(1)
+    for _ in range(uia.KEEP + 2):
+        assert ui.look(2, by_name(s, "더하기")["id"])["name"] == "더하기"
+        out = ui.act(2, "invoke", by_name(s, "더하기")["id"])
+    assert out["target"] == "더하기"  # 번호를 잘못 골랐으면 모델이 알아챌 수 있게, 누른 것의 이름을 알려 준다
+
+
+def test_a_click_through_overlay_does_not_hide_the_window(ui):
+    """LG 그램은 화면 전체에 투명한 창을 늘 덮어 둔다. 누르면 지나가는 창이므로 덮인 것이 아니다."""
+    for turn in (1, 3):  # 처음 누르면 투명한 창이 덮이고, 다시 누르면 사라진다
+        ui.act(turn + 1, "invoke", by_name(ui.state(turn), "투명 창")["id"])
+        s = ui.state(turn + 1)
+
+        def covered(name, s=s, turn=turn):
+            node = ui._element(turn + 2, by_name(s, name)["id"])
+            return ui.covered(node, *ui._spot(node))
+
+        assert covered("더하기") is None and covered("본문") is None
+        assert "다른 것" in covered("깔린 단추")
+        # 투명한 창이 있으면 겹친 둘 가운데 어느 것이 위인지 알 수 없다. 그때는 둘 다 누르지 않는다.
+        assert (covered("위 단추") is None) == (turn == 3)
+
+
 # ── 제어 프로세스 ────────────────────────────────────────────
 
 
