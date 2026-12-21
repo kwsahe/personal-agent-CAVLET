@@ -104,6 +104,8 @@ class Stop(Exception):
 def describe(name: str, args: dict[str, Any], target: str = "") -> str:
     label = ACTION_LABEL.get(name, "누르기" if "click" in name else name)
     keys = ("application", "url", "name", "title", "app", "text")
+    if name == "desktop_press_key":  # 승인을 받은 키의 target 은 저장할 파일 이름이다
+        target = args.get("key", "")
     what = target or next((args[k] for k in keys if args.get(k)), "")
     if not what and args.get("coordinate"):
         what = f"({args['coordinate'][0]}, {args['coordinate'][1]})"

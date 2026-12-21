@@ -63,6 +63,12 @@ def test_buttons_are_called_by_their_names(ui):
     assert len({e["id"] for e in s["elements"]}) == len(s["elements"])
 
 
+def test_zero_is_called_like_the_other_digits():
+    """한국어 계산기의 0 단추는 이름이 '공'이다. 모델은 다른 숫자처럼 0 이라고 부른다."""
+    rows = [(None, {"role": "button", "name": n}) for n in ("1", "공", "더하기")]
+    assert uia.codes(rows) == ["1", "0", "더하기"]
+
+
 def test_parts_of_the_browser_itself_are_not_pages():
     """주소를 적으면 뜨는 추천 목록도 Chrome 안에서는 문서다. 웹페이지로 보면 주소 칸에서 Return 을 못 누른다."""
 

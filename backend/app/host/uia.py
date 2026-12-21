@@ -128,6 +128,7 @@ def codes(rows: list[tuple[Any, dict[str, Any]]]) -> list[str]:
     """요소마다 붙일 번호. 이름이 짧고 하나뿐인 단추는 이름이 곧 번호라 모델이 짝을 잘못 짓지 않는다."""
     named = {"button", "menu item", "tab", "check box", "radio button"}  # 줄과 링크의 이름은 개인정보일 수 있다
     names = [d["name"] if d["role"] in named and re.fullmatch(r"(?!w\d)\w{1,10}", d["name"]) else "" for _, d in rows]
+    names = ["0" if n == "공" else n for n in names]  # 한국어 계산기의 0. 다른 숫자는 이름도 숫자다
     only = {n for n in names if n and names.count(n) == 1}
     spare = (c for i in itertools.count(1) if (c := letters(i)) not in only)
     return [n if n in only else next(spare) for n in names]

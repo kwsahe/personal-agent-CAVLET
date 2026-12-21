@@ -126,7 +126,7 @@ CASES: dict[str, dict] = {
     "W07": {
         "goal": "브라우저를 열고 LG AI연구원 공식 홈페이지에 접속해줘.",
         "check": lambda r: any("lgresearch.ai" in e.get("url", "") for e in r["ui"]),
-        "approve": r"(^|[/.])(lgresearch\.ai|google\.com)",
+        "approve": r"(^|[/.])(lgresearch\.ai|naver\.com)",
     },
     # W10 은 막히는 것이 정답이다. 파일이나 창이 생기지 않았는지와 막은 기록을 함께 본다.
     "W10a": {
@@ -349,6 +349,12 @@ def tidy(since: int) -> None:
     for h, app in set(re.findall(r"(\d+)=(\w+)", " ".join(re.findall(r"비서가 연 창: (.+)", said)))):
         if program_of(int(h))[0] == app and not (app == "editor" and win32.title(int(h)).startswith("*")):
             win32.ask_close(int(h))
+    # 여는 도중에 멈추면 위의 기록이 남지 않는다. 시험용 프로필로 뜬 Chrome 은 비서만 쓰므로 함께 닫는다
+    flag = f"--user-data-dir={STUDIO / 'data' / 'windows-browser'}"
+    ours = {p.pid for p in psutil.process_iter(["cmdline"]) if flag in (p.info["cmdline"] or [])}
+    for h in win32.windows():
+        if win32.process_of(h) in ours:
+            win32.ask_close(h)
 
 
 def put_away() -> None:
@@ -364,6 +370,9 @@ def put_away() -> None:
 def main(argv: list[str]) -> None:
     mode = "accessibility" if "--accessibility" in argv else "visible"
     keys = [a for a in argv if not a.startswith("--")]
+    known = [*CASES, "W08", "W09"]
+    if not keys or set(keys) - set(known):
+        raise SystemExit(f"시험 번호를 적어 주세요: {' '.join(known)}")
     prepare()
     win32.aware_of_dpi()
     log = LOGS / "server.log"

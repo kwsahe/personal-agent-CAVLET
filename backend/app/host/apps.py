@@ -29,7 +29,7 @@ APPS = {
         "계산기",
         "Windows 계산기. 숫자와 기호 단추를 차례로 누른다. 식을 한꺼번에 적는 칸은 없다. "
         "표준 계산기는 누른 순서대로 계산한다(곱하기가 먼저가 아니다). "
-        "단추 이름은 Windows 가 붙인 그대로다: 곱=곱하기, 일치=등호(=), 공=숫자 0. "
+        "단추 이름은 Windows 가 붙인 그대로다: 곱=곱하기, 일치=등호(=), 공=숫자 0(번호는 s3-0 모양). "
         "entering 은 적는 중인 수, display 는 등호를 누른 뒤의 결과다.",
         r"%PF%\\windowsapps\\microsoft\.windowscalculator_[^\\]+\\calculatorapp\.exe",
         ("ApplicationFrameWindow", "WinUIDesktopWin32WindowClass"),

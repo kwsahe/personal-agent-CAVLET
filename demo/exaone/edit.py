@@ -36,6 +36,10 @@ LOOKS = {
 THINK = "K-EXAONE이 화면을 글로 읽고\n다음 행동을 정하는 중"
 LAST = "작업이 끝나 데스크톱이 꺼짐, 마지막 화면"
 BUSY = "K-EXAONE 서버가 붐벼 기다리는 중"
+MODEL, BADGES = "K-EXAONE", ("Computer Use", "Accessibility Mode")
+EMPTY = "가상 데스크톱은 첫 행동 때 켜집니다"
+HEAD = "K-EXAONE이 가상 PC의\n프로그램을 스스로 다룹니다"
+SUB = "화면 그림 대신 접근성 정보를 글로 읽습니다.\n조작 순서는 미리 정해 주지 않았습니다."
 
 
 def ts(s: str) -> float:
@@ -305,7 +309,7 @@ def wide_scene(job: tuple[str, int]) -> Path:
             d = ImageDraw.Draw(im)
             d.text((24, 42), "CAVLET", font=font(38, 800), fill=PAPER, anchor="lm")
             x = 24 + font(38, 800).getlength("CAVLET") + 36
-            for s in ("K-EXAONE", "Computer Use", "Accessibility Mode"):
+            for s in (MODEL, *BADGES):
                 d.text((x, 43), s, font=font(26, 500), fill=SOFT, anchor="lm")
                 x += font(26, 500).getlength(s) + 32
             if speed:
@@ -392,10 +396,8 @@ def intro(size: tuple[int, int]) -> Image.Image:
     x = 160 if size == WIDE else 72
     y = 300 if size == WIDE else 560
     d.text((x, y), "CAVLET", font=font(64, 800), fill=SOFT)
-    head = "K-EXAONE이 가상 PC의\n프로그램을 스스로 다룹니다"
-    d.multiline_text((x, y + 110), head, font=font(88 if size == WIDE else 72, 800), fill=PAPER, spacing=24)
-    sub = "화면 그림 대신 접근성 정보를 글로 읽습니다.\n조작 순서는 미리 정해 주지 않았습니다."
-    lines = wrap(sub, font(38), size[0] - 2 * x)
+    d.multiline_text((x, y + 110), HEAD, font=font(88 if size == WIDE else 72, 800), fill=PAPER, spacing=24)
+    lines = wrap(SUB, font(38), size[0] - 2 * x)
     for i, s in enumerate(lines):
         d.text((x, y + 400 + i * 60), s, font=font(38), fill=SOFT)
     return im
@@ -463,7 +465,7 @@ def tall_scene(job: tuple[str, int, list[tuple[float, float, int]]]) -> Path:
     key, buf = None, b""
     empty = Image.new("RGB", (1080, 810), DESK)
     ImageDraw.Draw(empty).text(
-        (540, 405), "가상 데스크톱은 첫 행동 때 켜집니다", font=font(40, 500), fill=INK, anchor="mm"
+        (540, 405), EMPTY, font=font(40, 500), fill=INK, anchor="mm"
     )
     end = cuts[-1][1]
     for t0, t1, speed in [*cuts, (end, end + 2.2, 0)]:  # 마지막은 결과를 보여 주는 정지 장면
@@ -479,7 +481,7 @@ def tall_scene(job: tuple[str, int, list[tuple[float, float, int]]]) -> Path:
                 d = ImageDraw.Draw(im)
                 d.text((48, 132), "CAVLET", font=font(52, 800), fill=PAPER, anchor="lm")
                 d.text(
-                    (48, 196), "K-EXAONE  Computer Use  Accessibility Mode", font=font(30, 500), fill=SOFT, anchor="lm"
+                    (48, 196), "  ".join((MODEL, *BADGES)), font=font(30, 500), fill=SOFT, anchor="lm"
                 )
                 if speed:
                     pill(

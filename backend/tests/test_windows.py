@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from app.agents import prompts, verifier
+from app.agents import harness, prompts, verifier
 from app.agents.backend import Runtime
 from app.core import policy
 from app.core.config import get_config
@@ -364,6 +364,12 @@ def test_text_rules(ctx, app, facts, text, want):
 )  # fmt: skip
 def test_key_rules(ctx, app, facts, key, want):
     assert windows._judge_key(info(app, **facts), key, 1, ctx).action == want
+
+
+def test_an_approved_key_is_still_called_by_its_key():
+    """덮어쓰기를 승인받은 ctrl+s 가 '키 누르기: 소개.txt' 로 적히면 무엇을 눌렀는지 알 수 없다."""
+    assert harness.describe("desktop_press_key", {"key": "ctrl+s"}, "소개.txt") == "키 누르기: ctrl+s"
+    assert harness.describe("desktop_invoke_element", {"element_id": "s3-ac"}, "저장") == "누르기: 저장"
 
 
 def test_calculator_symbols_are_keys_here():
