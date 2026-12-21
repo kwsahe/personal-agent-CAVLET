@@ -264,7 +264,7 @@ K-EXAONE의 429는 우리 호출 한도가 아니라 서버가 붐벼서(`servic
 |---|---|---|
 | 실제 계산기의 단추를 하나도 누르지 못함. LG 그램의 `LGDisplayService`가 화면 전체에 덮어 둔 투명 창을 "가린 창"으로 봄 | 클릭을 받을 창은 Windows에 묻고, 겹친 요소는 그 창의 목록으로 따짐 | `test_a_click_through_overlay_does_not_hide_the_window`, 실제 계산기 단추 36개 |
 | 한 차례에 여섯 번 넘게 누르면 모델이 보던 화면이 밀려나 다음 누르기를 거절함 | 화면마다가 아니라 모델의 차례마다 하나씩 기억함 | `test_many_presses_in_one_turn_keep_the_screen_the_model_saw` |
-| 모델이 3480을 누르려다 요소 번호 3, 4, 8을 골라 계산기를 최대화하고 닫음 | 이 PC에서는 요소 번호를 숫자가 아니라 글자로 매김 | `test_element_numbers_cannot_be_mistaken_for_digits_on_buttons` |
+| 모델이 3480을 누르려다 요소 번호 3, 4, 8을 골라 계산기를 최대화하고 닫음 | 글자로 매겨 봤지만 한두 칸씩 밀려 1280을 누름. 이름이 짧고 하나뿐인 단추는 이름을 그대로 번호로 씀(`s3-곱`, `s3-7`) | `test_buttons_are_called_by_their_names`, `test_names_that_cannot_be_numbers` |
 | 계산기에 `*` 키를 보내면 모르는 키라고 거절함 | 기호를 숫자판 키로 바꿈 | `test_calculator_symbols_are_keys_here` |
 | 시험 도구가 끝날 때 새로 생긴 탐색기와 Windows 앱 창을 모두 닫음. 그사이 사용자가 연 창도 닫힐 수 있었음 | 비서가 연 창의 번호를 기록에 남기고 그 창만 닫음 | 실제 시험 |
 

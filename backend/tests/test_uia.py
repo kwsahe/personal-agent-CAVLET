@@ -51,12 +51,24 @@ def test_reads_a_window_as_text(ui):
     assert "box" not in plus and len(by_name(ui.state(1, detail=True), "더하기")["box"]) == 4
 
 
-def test_element_numbers_cannot_be_mistaken_for_digits_on_buttons(ui):
-    """계산기에서 3480 을 누르려던 모델이 s10-3, s10-4, s10-8 을 골랐다. 그 자리에는 창 닫기 단추가 있었다."""
+def test_buttons_are_called_by_their_names(ui):
+    """모델은 이름과 번호를 짝지을 때 자주 틀린다. 계산기에서 3 을 누르려다 3번 요소인 창 닫기를 눌렀다."""
     s = ui.state(1)
-    ids = [e["id"].split("-")[1] for e in [*s["elements"], *ui.find(1, "", None)["matches"]]]
-    assert ids[:3] == ["a", "b", "c"] and all(i.isalpha() for i in ids)
-    assert [uia.letters(i) for i in (1, 26, 27, 52, 53, 702, 703)] == ["a", "z", "aa", "az", "ba", "zz", "aaa"]
+    n = s["snapshot_id"]
+    assert by_name(s, "더하기")["id"] == f"{n}-더하기" and ui.look(2, f"{n}-더하기")["name"] == "더하기"
+    assert not [
+        e for e in s["elements"] if e["id"].split("-", 1)[1].isdigit() and e["name"] != e["id"].split("-", 1)[1]
+    ]
+    assert len({e["id"] for e in s["elements"]}) == len(s["elements"])
+
+
+def test_names_that_cannot_be_numbers():
+    def row(name, role="button"):
+        return None, {"name": name, "role": role}
+
+    rows = [row("3"), row("저장"), row("저장"), row("창 닫기"), row("a"), row("w1"), row("홍길동", "row"), row("곱")]
+    assert uia.codes(rows) == ["3", "b", "c", "d", "a", "e", "f", "곱"]  # 겹치거나 길거나 단추가 아니면 글자로 매긴다
+    assert [uia.letters(i) for i in (1, 26, 27, 702, 703)] == ["a", "z", "aa", "zz", "aaa"]
 
 
 def test_secrets_never_leave_the_process(ui):

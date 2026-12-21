@@ -198,7 +198,7 @@ def test_practice_mode_never_touches_this_pc():
 
 
 def test_instructions_show_the_shape_of_numbers_used_here():
-    assert "s3-ac 모양" in prompts.work("accessibility", "windows")
+    assert "s3-저장 모양" in prompts.work("accessibility", "windows")
     assert "s3-12 모양" in prompts.work("accessibility")  # 가상 데스크톱은 그대로다
 
 

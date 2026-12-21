@@ -6,6 +6,7 @@
 """
 
 import hashlib
+import itertools
 import re
 import time
 from collections import deque
@@ -110,12 +111,21 @@ class Seen:
 
 
 def letters(i: int) -> str:
-    """1 → a, 27 → aa. 요소 번호가 숫자면 모델이 계산기에서 3 을 누르려다 3번 요소를 고른다."""
+    """1 → a, 27 → aa. 숫자로 매기면 모델이 계산기에서 3 을 누르려다 3번 요소를 고른다."""
     out = ""
     while i:
         i, r = divmod(i - 1, 26)
         out = chr(97 + r) + out
     return out
+
+
+def codes(rows: list[tuple[Any, dict[str, Any]]]) -> list[str]:
+    """요소마다 붙일 번호. 이름이 짧고 하나뿐인 단추는 이름이 곧 번호라 모델이 짝을 잘못 짓지 않는다."""
+    named = {"button", "menu item", "tab", "check box", "radio button"}  # 줄과 링크의 이름은 개인정보일 수 있다
+    names = [d["name"] if d["role"] in named and re.fullmatch(r"(?!w\d)\w{1,10}", d["name"]) else "" for _, d in rows]
+    only = {n for n in names if n and names.count(n) == 1}
+    spare = (c for i in itertools.count(1) if (c := letters(i)) not in only)
+    return [n if n in only else next(spare) for n in names]
 
 
 class Uia:
@@ -322,14 +332,17 @@ class Uia:
         body = repr([[win32.title(h) for h, _ in found], [d for _, d in rows]])
         return found, root, rows, hashlib.sha256(body.encode("utf-8", "replace")).hexdigest()[:24]
 
-    def _remember(self, turn: int, sig: str, nodes: list[Node], found: list[tuple[int, str]]) -> int:
+    def _remember(
+        self, turn: int, sig: str, rows: list[tuple[Node, dict[str, Any]]], found: list[tuple[int, str]]
+    ) -> tuple[int, list[str]]:
         self.count += 1
-        items: dict[str, tuple[str, Any]] = {letters(i): ("element", n) for i, n in enumerate(nodes, 1)}
+        ids = codes(rows)
+        items: dict[str, tuple[str, Any]] = {i: ("element", node) for i, (node, _) in zip(ids, rows, strict=True)}
         items |= {f"w{i}": ("window", h) for i, (h, _) in enumerate(found, 1)}
         if self.seen and self.seen[-1].turn == turn:  # 한 차례에 여러 번 눌러도 모델이 보고 있던 화면이 밀려나지 않게
             self.seen.pop()
         self.seen.append(Seen(self.count, turn, sig, items))
-        return self.count
+        return self.count, ids
 
     def _window(self, hwnd: int, app: str, root: Node | None = None) -> dict[str, Any]:
         d = {"application": APPS[app].name, "title": squash(win32.title(hwnd))}
@@ -355,7 +368,7 @@ class Uia:
         found, root, rows, sig = seen or self.observe()
         if menus and root:
             rows = list(self.listed(root, found[0][1], self.kind(found[0][0], root), hidden=True))
-        n = self._remember(turn, sig, [node for node, _ in rows[:MAX_ELEMENTS]], found)
+        n, ids = self._remember(turn, sig, rows[:MAX_ELEMENTS], found)
         blocking = self._blocking(found)
         wins = []
         for i, (h, app) in enumerate(found, 1):
@@ -370,8 +383,8 @@ class Uia:
                 w |= {"box": win32.box(h), "shown_as": win32.shown_as(h)}
             wins.append(w)
         els = [
-            {"id": f"s{n}-{letters(i)}", **d, **({"box": node.box} if detail else {})}
-            for i, (node, d) in enumerate(rows[:MAX_ELEMENTS], 1)
+            {"id": f"s{n}-{i}", **d, **({"box": node.box} if detail else {})}
+            for i, (node, d) in zip(ids, rows, strict=False)
         ]
         out = {
             "snapshot_id": f"s{n}",
@@ -391,10 +404,10 @@ class Uia:
             for node, d in rows
             if role in (None, d["role"]) and want in f"{d['name']} {d.get('text', '')} {d.get('columns', '')}".lower()
         ]
-        n = self._remember(turn, sig, [node for node, _ in hits[:20]], found)
+        n, ids = self._remember(turn, sig, hits[:20], found)
         return {
             "snapshot_id": f"s{n}",
-            "matches": [{"id": f"s{n}-{letters(i)}", **d} for i, (_, d) in enumerate(hits[:20], 1)],
+            "matches": [{"id": f"s{n}-{i}", **d} for i, (_, d) in zip(ids, hits, strict=False)],
             "total": len(hits),
             "active_window": self._window(found[0][0], found[0][1], root) if found else None,
             "signature": sig,
@@ -418,7 +431,7 @@ class Uia:
 
     def _resolve(self, turn: int, element_id: str) -> tuple[str, Any]:
         given = [s for s in self.seen if s.turn < turn]  # 모델이 이미 받아 본 화면
-        m = re.fullmatch(r"s(\d+)-([a-z]+|w\d+)", element_id)
+        m = re.fullmatch(r"s(\d+)-(\w+)", element_id)
         if not given or not m or int(m[1]) != given[-1].n or m[2] not in given[-1].items:
             raise Fail("STALE_ELEMENT", "화면이 바뀌어 이전 번호는 쓸 수 없습니다. 지금 화면의 번호를 쓰세요.")
         return given[-1].items[m[2]]
@@ -427,7 +440,7 @@ class Uia:
         """번호가 가리키는 요소를 지금 상태로 다시 읽는다. 없어졌거나 달라졌으면 멈춘다."""
         kind, old = self._resolve(turn, element_id)
         if kind != "element":
-            raise Fail("UNSUPPORTED", "창이 아니라 요소의 번호(s3-ac 모양)를 주세요.")
+            raise Fail("UNSUPPORTED", "창이 아니라 요소의 번호(s3-ac, s3-저장 모양)를 주세요.")
         root = self.tree(self._top(old))  # 숨긴 요소는 예전 참조로는 멀쩡해 보인다. 창을 다시 읽어 거기 있는지 본다
         now = next((n for n in root.walk() if n.rid == old.rid), None) if root else None
         if now is None:
