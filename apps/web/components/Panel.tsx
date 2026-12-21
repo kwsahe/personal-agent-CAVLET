@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { messageOf, type TaskBrief } from "@/lib/api";
 import { sentence, useTask } from "@/lib/task";
-import { span, statusWord, usd, when } from "@/lib/words";
+import { INPUT, span, statusWord, usd, when } from "@/lib/words";
 import { costWord, Elapsed } from "./TaskCard";
 
 const KEYS = [
@@ -14,7 +14,7 @@ const KEYS = [
   ["ctrl+s", "저장"],
 ] as const;
 
-/** 일하는 화면과 기록. 이 PC 의 실제 화면이 아니라 비서가 쓰는 격리된 화면만 보여 준다. */
+/** 일하는 화면과 기록. 격리된 화면을 보여 주고, 이 PC 에서는 사용자가 허락했을 때만 비서가 연 창의 그림을 보여 준다. */
 export function Panel({ brief, close }: { brief: TaskBrief; close: () => void }) {
   const { task, events, error } = useTask(brief.id, true);
   const [mine, setMine] = useState<{ src: string } | null>(null);
@@ -55,6 +55,7 @@ export function Panel({ brief, close }: { brief: TaskBrief; close: () => void })
   }
 
   const control = !!mine && !!task?.can_control;
+  const here = task?.environment === "windows";
   const log = events.map((e) => ({ ...e, text: sentence(e) })).filter((e) => e.text);
   return (
     <aside
@@ -95,11 +96,13 @@ export function Panel({ brief, close }: { brief: TaskBrief; close: () => void })
                 />
               )}
               <figcaption>
-                {control ? "직접 조작하는 중입니다. 화면을 눌러 보세요." : `비서가 쓰는 격리된 화면, ${when(task.screen.at)}`}
+                {control ? "직접 조작하는 중입니다. 화면을 눌러 보세요." : `${here ? "비서가 연 창" : "비서가 쓰는 격리된 화면"}, ${when(task.screen.at)}`}
               </figcaption>
             </figure>
           ) : (
-            <p className="empty">아직 연 화면이 없습니다.</p>
+            <p className="empty">
+              {here ? "이 PC의 창은 그림으로 남기지 않습니다. 설정에서 켜면 비서가 연 창만 보여 줍니다." : "아직 연 화면이 없습니다."}
+            </p>
           )}
 
           {task.can_control && !control && (
@@ -144,6 +147,22 @@ export function Panel({ brief, close }: { brief: TaskBrief; close: () => void })
               <dt>상태</dt>
               <dd>{statusWord(task.status)}</dd>
             </div>
+            <div>
+              <dt>일하는 곳</dt>
+              <dd>{here ? `이 PC, ${INPUT[task.input_mode].label}` : "격리된 화면"}</dd>
+            </div>
+            {here && (
+              <div>
+                <dt>다루는 프로그램</dt>
+                <dd>{task.progress.program ?? "아직 없음"}</dd>
+              </div>
+            )}
+            {task.calls.length > 0 && (
+              <div>
+                <dt>모델</dt>
+                <dd>{task.calls.at(-1)!.model}</dd>
+              </div>
+            )}
             <div>
               <dt>걸린 시간</dt>
               <dd>

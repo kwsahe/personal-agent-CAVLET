@@ -60,6 +60,9 @@ class Config(BaseSettings):
     max_gui_actions: int = 25
     max_task_seconds: int = 300
     max_gui_task_seconds: int = 480
+    # 이 PC 에서는 커서를 눈에 보이게 옮기고, 계산기는 단추를 하나씩 눌러야 해서 더 걸린다.
+    max_windows_actions: int = 40
+    max_windows_task_seconds: int = 600
 
     enable_browser: bool = False
     enable_computer_use: bool = False

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type Task, type TaskBrief } from "@/lib/api";
 import { sentence, useTask } from "@/lib/task";
-import { DONE, PAUSED, RUNNING, size, span, statusWord, usd, when } from "@/lib/words";
+import { DONE, INPUT, PAUSED, RUNNING, size, span, statusWord, usd, when } from "@/lib/words";
 import { Approval } from "./Approval";
 import { Act } from "./bits";
 
@@ -86,6 +86,12 @@ export function TaskCard({
         <h3>{task.title}</h3>
         <span className="card-state">{statusWord(task.status)}</span>
       </header>
+      {task.environment === "windows" && (
+        <p className="hint">
+          이 PC에서, {INPUT[task.input_mode].label}
+          {task.progress.program && `, ${task.progress.program}`}
+        </p>
+      )}
       {task.status_detail && !task.approval && task.status !== "COMPLETED" && (
         <p className="card-detail">{task.status_detail}</p>
       )}
@@ -139,7 +145,7 @@ export function TaskCard({
 
       <footer>
         <span>
-          <Elapsed task={task} />, 행동 {task.progress.actions}번, {costWord(task)}
+          <Elapsed task={task} />, 행동 {task.progress.actions}번, 모델 호출 {task.progress.model_calls}번, {costWord(task)}
         </span>
         <span className="row">
           {RUNNING.includes(task.status) && (

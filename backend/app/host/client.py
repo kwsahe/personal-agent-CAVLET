@@ -1,0 +1,191 @@
+"""일꾼이 제어 프로세스(python -m app.host)를 띄우고 말을 주고받는 곳. 이 파일은 Windows 함수를 부르지 않는다.
+
+프로세스는 일꾼 하나에 하나다. 작업이 바뀌어도 비서가 연 창을 이어서 쓴다(“방금 쓴 문서를 저장해 줘”).
+사용자가 끼어들거나 비상 정지를 누르면 저쪽이 먼저 멈추고, 여기서는 그 사실을 받아 적는다.
+"""
+
+import asyncio
+import base64
+import contextlib
+import json
+import logging
+import os
+import sys
+from typing import Any
+
+from app.core.config import ROOT
+from app.db.session import get_setting, put_setting, read, write
+from app.tools.net import EgressProxy
+from app.tools.ui_driver import UiError
+
+log = logging.getLogger("worker")
+HELD = ("KEY", "TOKEN", "SECRET", "PASSWORD")  # 이런 이름의 환경 변수는 물려주지 않는다
+ANSWER_SECONDS = 150
+LINE = 16 * 1024 * 1024
+NO_WINDOW = 0x08000000
+
+
+def switched_on() -> bool:
+    with read() as s:
+        return bool(get_setting(s, "windows_control"))
+
+
+class HostClient:
+    def __init__(self) -> None:
+        self.model, self.visible = "", True
+        self.paused = ""  # 사용자가 끼어들어 멈춘 이유. 이어서 할 때 지운다
+        self.proxy: EgressProxy | None = None  # 시험용 Chrome 이 지나는 관문
+        self._p: asyncio.subprocess.Process | None = None
+        self._listener: asyncio.Task[None] | None = None
+        self._waiting: dict[int, asyncio.Future[dict[str, Any]]] = {}
+        self._n = 0
+        self._armed = False
+        self._windows: dict[str, str] = {}
+
+    # ── 켜고 끄기 ────────────────────────────────────────────
+
+    def begin(self, *, visible: bool) -> None:
+        """작업을 시작하거나 이어서 한다."""
+        self.visible, self.paused, self._armed = visible, "", False
+
+    @property
+    def alive(self) -> bool:
+        return self._p is not None and self._p.returncode is None
+
+    async def ready(self) -> "HostClient":
+        """움직일 준비. 켜져 있는지 확인하고, 사용자가 손을 떼기를 기다린다."""
+        if not switched_on():
+            raise UiError("WINDOWS_OFF", "Windows 제어가 꺼져 있습니다. 설정에서 켠 뒤 이어서 해 주세요.")
+        if self.paused:
+            raise UiError("USER_INPUT", self.paused)
+        if not self.alive:
+            await self._start()
+        if not self._armed:
+            with read() as s:
+                capture = bool(get_setting(s, "windows_capture", False))
+            await self._ask("arm", model=self.model, visible=self.visible, capture=capture)
+            self._armed = True
+        return self
+
+    async def _start(self) -> None:
+        env = {k: v for k, v in os.environ.items() if not any(h in k.upper() for h in HELD)}
+        self._p = await asyncio.create_subprocess_exec(
+            sys.executable, "-m", "app.host",
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, limit=LINE,
+            cwd=str(ROOT / "backend"), env=env, creationflags=NO_WINDOW,
+        )  # fmt: skip
+        self._listener = asyncio.create_task(self._listen(self._p))
+        from app.tools.windows import folder
+
+        try:
+            await self._ask("start", folder=str(folder()), windows=self._windows)
+        except UiError:
+            await self.close()
+            raise
+
+    async def rest(self, text: str = "") -> None:
+        """조작을 마치거나 사용자의 답을 기다린다. text 가 있으면 상태 표시창에 남겨 둔다."""
+        self._armed = False
+        if self.alive:
+            with contextlib.suppress(UiError):
+                await self._ask("disarm", text=text)
+
+    async def close(self) -> None:
+        if self.proxy:
+            await self.proxy.stop()
+            self.proxy = None
+        p, self._p, self._armed = self._p, None, False
+        if p is None or p.returncode is not None:
+            return
+        assert p.stdin
+        p.stdin.close()  # 표준 입력이 닫히면 눌러 둔 것을 떼고 스스로 끝낸다
+        try:
+            await asyncio.wait_for(p.wait(), 10)
+        except TimeoutError:
+            p.kill()
+
+    # ── 말하기 ───────────────────────────────────────────────
+
+    async def _listen(self, p: asyncio.subprocess.Process) -> None:
+        assert p.stdout
+        while line := await p.stdout.readline():
+            out = json.loads(line)
+            if "event" in out:
+                self._event(out["event"], out["why"])
+            elif (f := self._waiting.get(out["id"])) and not f.done():
+                f.set_result(out)
+        await p.wait()
+        gone = {"error": "HOST_GONE", "message": "Windows 제어 프로그램이 끝났습니다. 다시 시도하면 새로 켭니다."}
+        for f in list(self._waiting.values()):
+            if not f.done():
+                f.set_result(gone)
+
+    def _event(self, event: str, why: str) -> None:
+        self._armed = False
+        log.info("Windows 제어 %s: %s", event, why)
+        if event == "paused":
+            self.paused = why
+        else:  # 비상 정지. 모델의 답을 기다리는 중이라도 0.3초 안에 일꾼이 보고 멈춘다
+            with write() as s:
+                put_setting(s, "emergency_stop", True)
+                put_setting(s, "windows_control", None)
+
+    def _send(self, **q: Any) -> None:
+        if self.alive:
+            assert self._p and self._p.stdin
+            self._p.stdin.write(json.dumps(q).encode() + b"\n")
+
+    async def _ask(self, op: str, **q: Any) -> dict[str, Any]:
+        if not self.alive:
+            raise UiError("HOST_GONE", "Windows 제어 프로그램이 꺼져 있습니다.")
+        self._n += 1
+        n, f = self._n, asyncio.get_running_loop().create_future()
+        self._waiting[n] = f
+        try:
+            self._send(id=n, op=op, **q)
+            out = await asyncio.wait_for(f, ANSWER_SECONDS)
+        except (TimeoutError, asyncio.CancelledError) as e:  # 취소하면 하던 마우스와 키보드를 바로 멈춘다
+            self._send(id=0, op="disarm", text="")
+            self._armed = False
+            if isinstance(e, TimeoutError):
+                raise UiError("UI_NO_ANSWER", "프로그램이 답하지 않습니다.") from e
+            raise
+        finally:
+            del self._waiting[n]
+        if "error" in out:
+            raise UiError(out["error"], out["message"], out.get("state"))
+        return dict(out["ok"])
+
+    # ── 화면 (ui_driver.UiDriver 와 같은 모양) ─────────────────
+
+    async def launch(self, app: str, extra: list[str] | None = None) -> dict[str, Any]:
+        out = await self._ask("launch", app=app, extra=extra or [])
+        self._windows = out.pop("windows")
+        log.info("비서가 연 창: %s", " ".join(f"{h}={app}" for h, app in self._windows.items()))
+        return out
+
+    async def state(self, turn: int, *, menus: bool = False, detail: bool = False) -> dict[str, Any]:
+        return await self._ask("state", turn=turn, menus=menus, detail=detail)
+
+    async def find(self, turn: int, text: str, role: str | None) -> dict[str, Any]:
+        return await self._ask("find", turn=turn, text=text, role=role)
+
+    async def read(self, turn: int, element_id: str, offset: int, size: int) -> dict[str, Any]:
+        return await self._ask("read", turn=turn, element_id=element_id, offset=offset, size=size)
+
+    async def look(self, turn: int, element_id: str | None) -> dict[str, Any]:
+        return await self._ask("look", turn=turn, element_id=element_id)
+
+    async def act(self, turn: int, verb: str, element_id: str | None, **args: Any) -> dict[str, Any]:
+        return await self._ask("act", turn=turn, verb=verb, element_id=element_id, args=args)
+
+    async def tell(self, text: str) -> None:
+        """상태 표시창에 지금 하는 일을 적는다."""
+        if self.alive:
+            with contextlib.suppress(UiError):
+                await self._ask("tell", text=text)
+
+    async def capture(self) -> tuple[bytes, tuple[int, int]] | None:
+        """앞에 있는 비서 창 하나의 그림. 사용자가 허락하지 않았으면 None. 모델에는 보내지 않는다."""
+        out = await self._ask("capture")
+        return (base64.b64decode(out["png"]), (out["size"][0], out["size"][1])) if out else None

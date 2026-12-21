@@ -9,6 +9,7 @@ import httpx2
 import pytest
 from sqlalchemy import select
 
+from app.agents import harness
 from app.budget import gateway
 from app.core.config import get_config
 from app.core.util import now_iso
@@ -197,14 +198,16 @@ async def test_long_limit_switches_at_once(both):
     assert len(e.requests) == 1 and len(c.requests) == 1
 
 
-async def test_busy_server_is_retried_longer_but_not_forever(exaone):
+async def test_busy_server_is_retried_often_but_not_forever(exaone):
+    """붐벼서 거절당한 것은 0.1초 만에 돌아온다. 오래 쉬지 않고 짧게 여러 번 부르되 끝은 있다."""
     tid = chat()
-    e, _, w = team([ProviderError("BUSY", "붐빔", billing="none")] * 6)
+    e, _, w = team([ProviderError("BUSY", "붐빔", billing="none")] * (harness.MAX_BUSY_RETRY + 1))
     await drain(w)
-    for _ in range(5):
-        assert get(tid).status == "RETRY_WAIT"
+    for _ in range(harness.MAX_BUSY_RETRY):
+        assert get(tid).status == "RETRY_WAIT" and get(tid).not_before <= now_iso(harness.BUSY_WAIT)
         await _wake(w, tid)
-    assert get(tid).status == "WAITING_USER" and len(e.requests) == 6
+    assert get(tid).status == "WAITING_USER" and len(e.requests) == harness.MAX_BUSY_RETRY + 1
+    assert 60 / harness.BUSY_WAIT <= 30  # 1분에 60번인 호출 한도의 절반을 넘지 않는다
 
 
 async def test_no_endless_retry_without_claude(exaone):

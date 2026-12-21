@@ -30,7 +30,7 @@ from app.memory.store import SensitiveContent, check_sensitive
 from app.tools import files, gui
 from app.tools.base import Args, Tool, ToolContext, ToolResult, fail
 from app.tools.gui import Desktop, SandboxError, keyspec
-from app.tools.ui_driver import AtspiDriver, UiError
+from app.tools.ui_driver import AtspiDriver, UiDriver, UiError
 
 APPS = {
     "editor": (
@@ -46,6 +46,8 @@ GIVEN = "/tmp/given.json"  # noqa: S108 컨테이너 안 경로
 MAX_EARLIER = 50
 EARLIER_LIMIT = 1024 * 1024
 READ_SIZE = 4000
+# 이 PC 를 다룰 때 사용자가 풀어 주어야 이어 갈 수 있는 일
+NEEDS_USER = ("USER_INPUT", "USER_BUSY", "WINDOWS_OFF", "HOTKEY_FAILED", "INPUT_BLOCKED", "BROWSER_LEFT")
 
 
 # ── 위험 판정 ────────────────────────────────────────────────
@@ -347,7 +349,12 @@ async def _ready(c: ToolContext) -> Desktop:
     return d
 
 
-async def _driver(c: ToolContext) -> AtspiDriver:
+async def _driver(c: ToolContext) -> UiDriver:
+    """작업이 고른 환경의 장치. 이 PC 를 다루는 작업에만 host 가 있다."""
+    if host := getattr(c.backend, "host", None):
+        from app.tools.windows import Driver  # 그 파일이 이 파일의 도구를 가져다 쓰므로 여기서 가져온다
+
+        return Driver(await host.ready(), c)
     return AtspiDriver(await _ready(c))
 
 
@@ -433,7 +440,7 @@ def _result(out: dict[str, Any], c: ToolContext, *key: Any) -> ToolResult:
     )
 
 
-Run = Callable[[Any, ToolContext, AtspiDriver], Awaitable[ToolResult]]
+Run = Callable[[Any, ToolContext, UiDriver], Awaitable[ToolResult]]
 
 
 def _tool(run: Run) -> Callable[[Any, ToolContext], Awaitable[ToolResult]]:
@@ -444,6 +451,10 @@ def _tool(run: Run) -> Callable[[Any, ToolContext], Awaitable[ToolResult]]:
             return await run(a, c, await _driver(c))
         except UiError as e:
             r = fail(e.code, e.message)
+            if e.code in NEEDS_USER:
+                r.needs_user = e.message
+                r.data["message"] += " 이어서 할 때는 지금 화면부터 다시 확인하세요."
+                return r
             state = e.state
             if state is None and e.code != "UI_NO_ANSWER":  # 판정하다 멈춘 것이면 지금 화면을 따로 읽어 준다
                 with contextlib.suppress(UiError, SandboxError):
@@ -525,14 +536,14 @@ class WindowArgs(Args):
 # ── 도구 ────────────────────────────────────────────────────
 
 
-async def _list_apps(_a: Empty, c: ToolContext, d: AtspiDriver) -> ToolResult:
+async def _list_apps(_a: Empty, c: ToolContext, d: UiDriver) -> ToolResult:
     s = await d.state(c.turn)
     opened = {w["application"] for w in s["windows"]}
     apps = [{"application": k, "about": about, "open": name in opened} for k, (name, about) in APPS.items()]
     return ToolResult(True, {"applications": apps, "windows": s["windows"]}, signature=f"apps:{s['signature']}")
 
 
-async def _launch(a: LaunchArgs, c: ToolContext, d: AtspiDriver) -> ToolResult:
+async def _launch(a: LaunchArgs, c: ToolContext, d: UiDriver) -> ToolResult:
     await d.launch(a.application)
     s = await d.state(c.turn)
     if not s["active_window"]:
@@ -540,62 +551,62 @@ async def _launch(a: LaunchArgs, c: ToolContext, d: AtspiDriver) -> ToolResult:
     return _result({"opened": a.application, "state": s}, c, "launch", a.application)
 
 
-async def _active(_a: Empty, c: ToolContext, d: AtspiDriver) -> ToolResult:
+async def _active(_a: Empty, c: ToolContext, d: UiDriver) -> ToolResult:
     s = await d.state(c.turn)
     return ToolResult(
         True, {k: s[k] for k in ("active_window", "windows")}, _evidence(s), signature=f"active:{s['signature']}"
     )
 
 
-async def _tree(a: TreeArgs, c: ToolContext, d: AtspiDriver) -> ToolResult:
+async def _tree(a: TreeArgs, c: ToolContext, d: UiDriver) -> ToolResult:
     return _snapshot(await d.state(c.turn, menus=a.include_menus, detail=a.include_boxes))
 
 
-async def _refresh(_a: Empty, c: ToolContext, d: AtspiDriver) -> ToolResult:
+async def _refresh(_a: Empty, c: ToolContext, d: UiDriver) -> ToolResult:
     return _snapshot(await d.state(c.turn))
 
 
-async def _find(a: FindArgs, c: ToolContext, d: AtspiDriver) -> ToolResult:
+async def _find(a: FindArgs, c: ToolContext, d: UiDriver) -> ToolResult:
     out = await d.find(c.turn, a.text, a.role)
     if not out["matches"]:
         out["hint"] = "지금 창에 그런 요소가 없습니다. 지어내지 말고 다른 이름이나 다른 창을 찾아보세요."
     return ToolResult(True, _public(out), signature=f"find:{a.text}:{a.role}:{out['signature']}")
 
 
-async def _invoke(a: InvokeArgs, c: ToolContext, d: AtspiDriver) -> ToolResult:
+async def _invoke(a: InvokeArgs, c: ToolContext, d: UiDriver) -> ToolResult:
     return _result(await d.act(c.turn, "invoke", a.element_id, action=a.action), c, "invoke", a.action)
 
 
-async def _set_text(a: SetTextArgs, c: ToolContext, d: AtspiDriver) -> ToolResult:
+async def _set_text(a: SetTextArgs, c: ToolContext, d: UiDriver) -> ToolResult:
     out = await d.act(c.turn, "set_text", a.element_id, text=a.text, find=a.replace_only)
     return _result(out, c, "set_text", a.text, a.replace_only)
 
 
-async def _read_text(a: ReadArgs, c: ToolContext, d: AtspiDriver) -> ToolResult:
+async def _read_text(a: ReadArgs, c: ToolContext, d: UiDriver) -> ToolResult:
     out = await d.read(c.turn, a.element_id, a.offset, READ_SIZE)
     return ToolResult(True, out, signature=f"read:{a.offset}:{hashlib.sha256(out['text'].encode()).hexdigest()}")
 
 
-async def _select(a: SelectArgs, c: ToolContext, d: AtspiDriver) -> ToolResult:
+async def _select(a: SelectArgs, c: ToolContext, d: UiDriver) -> ToolResult:
     return _result(await d.act(c.turn, "select", a.element_id, item=a.item), c, "select", a.item)
 
 
-async def _scroll(a: ScrollArgs, c: ToolContext, d: AtspiDriver) -> ToolResult:
+async def _scroll(a: ScrollArgs, c: ToolContext, d: UiDriver) -> ToolResult:
     out = await d.act(c.turn, "scroll", a.element_id, direction=a.direction, pages=a.pages)
     return _result(out, c, "scroll", a.direction, a.pages)
 
 
-async def _press(a: KeyArgs, c: ToolContext, d: AtspiDriver) -> ToolResult:
+async def _press(a: KeyArgs, c: ToolContext, d: UiDriver) -> ToolResult:
     seen = c.memo["look"]["signature"]
     out = await d.act(c.turn, "key", None, key=keyspec(a.key), repeat=a.repeat, expect=seen)
     return _result(out, c, "key", a.key, a.repeat)
 
 
-async def _focus(a: WindowArgs, c: ToolContext, d: AtspiDriver) -> ToolResult:
+async def _focus(a: WindowArgs, c: ToolContext, d: UiDriver) -> ToolResult:
     return _result(await d.act(c.turn, "focus", a.window_id), c, "focus")
 
 
-async def _close(a: WindowArgs, c: ToolContext, d: AtspiDriver) -> ToolResult:
+async def _close(a: WindowArgs, c: ToolContext, d: UiDriver) -> ToolResult:
     return _result(await d.act(c.turn, "close", a.window_id), c, "close")
 
 

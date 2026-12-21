@@ -63,6 +63,8 @@ class Task(Stamped, Base):
     checkpoint: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     model: Mapped[str | None] = mapped_column(String(64))  # 마지막으로 쓴 모델
     model_choice: Mapped[str] = mapped_column(String(64), default="auto")  # auto | practice-rules | 모델 이름
+    environment: Mapped[str] = mapped_column(String(8), default="docker")  # docker(가상 데스크톱) | windows(이 PC)
+    input_mode: Mapped[str] = mapped_column(String(16), default="visible")  # 이 PC 에서만: visible | accessibility
     escalated: Mapped[bool] = mapped_column(default=False)
     purpose: Mapped[str] = mapped_column(String(8), default="user")  # user | dev
     elapsed_ms: Mapped[int] = mapped_column(Integer, default=0)

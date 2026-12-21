@@ -133,6 +133,47 @@ def test_every_screen_fits(page, width):
         assert not wide, path
 
 
+@pytest.fixture
+def unlocked(monkeypatch):
+    """설정 파일에서 이 PC 다루기를 풀어 둔 상태. 시험 서버에는 모델이 없어 실제로 움직이지는 않는다."""
+    monkeypatch.setenv("ENABLE_HOST_CONTROL", "true")
+
+
+def test_this_pc_needs_to_be_switched_on(unlocked, page, tmp_path):
+    def form():
+        page.get_by_role("link", name="맡긴 일", exact=True).click()
+        page.get_by_text("일을 직접 적어 맡기기").click()
+
+    form()
+    expect(page.get_by_label("이 PC", exact=True)).to_be_disabled()
+    page.get_by_role("link", name="설정에서 먼저 켜").click()
+    section = page.locator("#windows")
+    expect(section.get_by_text("Ctrl+Alt+F10")).to_be_visible()
+    section.get_by_role("switch", name=re.compile("비서가 이 PC를 다루는 것을 허락")).click()
+    band = page.get_by_text("이 PC 다루기가 켜져 있습니다")
+    expect(band).to_be_visible()
+    section.screenshot(path=tmp_path / "settings.png")
+
+    form()
+    expect(page.get_by_label("격리된 화면")).to_be_checked()  # 켜 두어도 기본은 격리된 화면이다
+    page.get_by_label("이 PC", exact=True).check()
+    expect(page.get_by_text("이 PC의 마우스와 키보드가 저절로 움직입니다")).to_be_visible()
+    expect(page.get_by_text("쓸 도구")).to_have_count(0)
+    page.get_by_label("할 일").fill("계산기를 열고 1 더하기 2를 계산해줘.")
+    page.locator("form.slip").screenshot(path=tmp_path / "form.png")
+    page.get_by_role("button", name="이 PC에서 시작하기").click()
+    card = page.get_by_role("article")
+    expect(card.get_by_text("이 PC에서, 마우스를 움직여 누르기")).to_be_visible()
+    expect(card.get_by_text("K-EXAONE만 맡을 수 있습니다")).to_be_visible()  # 다른 모델로 넘기지 않고 멈춘다
+    expect(card.get_by_role("button", name="이어서 하기")).to_be_visible()
+    card.get_by_role("button", name="자세히 보기").click()
+    page.screenshot(path=tmp_path / "card.png")
+
+    expect(band).to_be_in_viewport()  # 대화를 아래로 내려도 늘 보인다
+    page.get_by_role("button", name="이 PC 다루기 끄기").click()
+    expect(band).to_have_count(0)
+
+
 @pytest.mark.web
 @pytest.mark.gui
 def test_memory_web_desktop_result(page, site):

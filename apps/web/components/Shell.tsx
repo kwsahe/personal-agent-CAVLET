@@ -55,6 +55,16 @@ export function Shell({ children }: { children: ReactNode }) {
     }
   }
 
+  async function leavePc() {
+    try {
+      await api("/api/settings", "PATCH", { windows_control: false });
+      await reload();
+      show("이 PC 다루기를 껐습니다. 하던 일은 멈춥니다.");
+    } catch (e) {
+      show(messageOf(e));
+    }
+  }
+
   const name = status?.assistant_name ?? "Personal Agent";
   useEffect(() => {
     document.title = status?.state === "approval" ? `승인 필요 - ${name}` : name;
@@ -90,6 +100,14 @@ export function Shell({ children }: { children: ReactNode }) {
                 );
               })}
             </nav>
+            {status?.windows_control && !status.emergency_stop && (
+              <p className="side-pc" role="status">
+                <b>이 PC 다루기가 켜져 있습니다.</b> Ctrl+Alt+F10을 누르면 어디서든 멈춥니다.{" "}
+                <button type="button" className="plain" onClick={leavePc}>
+                  이 PC 다루기 끄기
+                </button>
+              </p>
+            )}
             {status && !status.emergency_stop && (
               <button type="button" className="stop" onClick={() => stop(true)}>
                 비상 정지

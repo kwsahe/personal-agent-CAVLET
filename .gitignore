@@ -28,5 +28,10 @@ next-env.d.ts
 /demo/exaone/shorts/
 /demo/exaone/logs/
 /demo/exaone/studio*/
+/demo/windows/raw/
+/demo/windows/edited/
+/demo/windows/shorts/
+/demo/windows/logs/
+/demo/windows/studio*/
 *.mp4
 *.mkv

@@ -51,6 +51,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     upgrade()
     with write() as s:
         put_setting(s, "login_session", None)  # 지난 실행에서 남은 표시
+        put_setting(s, "windows_control", None)  # 이 PC 를 다루는 기능은 켤 때마다 사용자가 다시 허락한다
     keeper = asyncio.create_task(keep_worker()) if app.state.with_worker else None
     yield
     if keeper:

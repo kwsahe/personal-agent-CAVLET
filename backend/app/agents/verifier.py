@@ -24,6 +24,8 @@ _EDITS = re.compile(
     r"|에(다|다가)?\s.{0,40}?(적어|써|쓰고|적고)"
 )
 _DOCUMENT = re.compile(r"파일|문서|메모|편집기|목록|노트")
+_FOLDER = re.compile(r"폴더(를|을|도)?\s*(하나\s*|새로\s*)*만들")
+_SITE = re.compile(r"브라우저|홈페이지|웹\s?사이트|웹\s?페이지|접속")
 _CALCULATES = re.compile(r"계산(?!기)|더하|더한|빼|뺀|곱|나누|나눈|합계|합산")
 
 
@@ -94,19 +96,32 @@ def _verify_desktop(
     new = [f for f in named if f.lower() not in {g.lower() for g in given}]
     edits = _EDITS.search(asked) and (named or _DOCUMENT.search(asked))
     no_save = asked != goal and not _MAKES_FILE.search(asked)  # 저장하지 말라고 한 일
-    if not no_save and (new or edits or _MAKES_FILE.search(asked)):
+    here = final.get("environment") == "windows"  # 가상 데스크톱은 사라지지만 이 PC 의 창은 남는다
+    to_file = not here or bool(named) or bool(re.search(r"저장|파일", asked))
+    if here and not to_file and not no_save and (edits or _MAKES_FILE.search(asked)):
+        n = final["written"]
+        out.append(("만든 문서", n > 0, f"창에 글 {n:,}자가 있습니다." if n else "창에 쓴 글이 없습니다."))
+    elif not no_save and (new or edits or _MAKES_FILE.search(asked)):
         # 이름이 예전에 만든 파일뿐이면 그 파일이 이번에 실제로 바뀌어야 한다. 예전 것이 있다고 끝난 것이 아니다.
         touched = {f.lower() for f in [*made, *(gone if edits else ())]}
+        if here:  # 이미 있던 이름은 덮어쓰지 않고 ‘소개 (2).txt’ 처럼 저장한다
+            touched |= {f.lower() for f in named for m in made if m.lower().startswith(f.rpartition(".")[0].lower())}
         ok = bool(made) if new else bool({f.lower() for f in named} & touched if named else touched)
         facts = [f"저장된 파일: {', '.join(made)}" if made else "저장된 파일이 없습니다"]
         facts += [f"지운 파일: {', '.join(sorted(gone))}"] if gone else []
         facts += [f"내용이 없는 빈 파일: {', '.join(empty)}"] if empty else []
         facts += [f"요청한 {', '.join(named)}은(는) 그대로입니다"] if named and not new and not ok else []
         out.append(("만든 문서", ok, ". ".join(facts)))
+    if here and _FOLDER.search(goal):
+        folders = final["folders"]
+        out.append(("만든 폴더", bool(folders), f"새 폴더: {', '.join(folders)}" if folders else "새 폴더가 없습니다."))
+    if here and _SITE.search(goal):
+        pages = [e["url"] for e in seen if e.get("url", "").startswith("http")]
+        out.append(("열린 웹페이지", bool(pages), pages[-1] if pages else "브라우저에 열린 페이지가 없습니다."))
     if final["titles"] is None:
         out.append(("저장 안 한 창", False, "마지막 화면을 읽지 못해 저장하지 않은 글이 있는지 확인하지 못했습니다."))
     elif unsaved := [t for t in final["titles"] if t.startswith("*")]:
-        if not no_save:
+        if not no_save and to_file:
             out.append(("저장 안 한 창", False, f"저장하지 않은 문서가 열려 있습니다: {', '.join(unsaved)}"))
     return out
 

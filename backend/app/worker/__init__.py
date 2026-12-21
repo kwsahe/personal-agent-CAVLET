@@ -19,6 +19,7 @@ from app.core.config import get_config
 from app.core.util import awake_seconds, new_id, now_iso
 from app.db.models import ModelCall, Task
 from app.db.session import get_setting, put_setting, read, write
+from app.host.client import switched_on
 from app.providers import exaone_policy
 from app.providers.base import ModelProvider
 from app.providers.router import Fixed, ModelRouter, Router
@@ -125,6 +126,8 @@ class Worker:
             if tid != task.id:
                 await rt.suspend()
         rt = self.runtimes.setdefault(task.id, self.backend.open(task.id))
+        if rt.host:
+            rt.host.begin(visible=task.input_mode == "visible")
         job = asyncio.create_task(Runner(task, self.router, self.backend, rt).run())
         why = await self._watch(task.id, job)
         try:
@@ -138,6 +141,10 @@ class Worker:
             with write() as s:
                 t = s.get_one(Task, task.id)
                 t.lease_owner = t.lease_until = None
+            if rt.host:  # 마우스와 키보드에서 손을 떼고, 기다리는 것이 있으면 상태 표시창에 남긴다
+                asks = "승인을 기다립니다." if t.status == "WAITING_APPROVAL" else t.status_detail
+                waiting = t.status not in (*TERMINAL, "QUEUED")
+                await rt.host.rest(f"{asks} 비서 화면에서 답해 주세요." if waiting else "")
             rt.idle_since = now_iso()
             await self._tidy()
 
@@ -174,7 +181,7 @@ class Worker:
         """끝난 작업의 브라우저와 가상 데스크톱을 닫는다."""
         idle = now_iso(-IDLE_BROWSER_SECONDS)
         with read() as s:
-            login = get_setting(s, "login_session")
+            login, stopped = get_setting(s, "login_session"), get_setting(s, "emergency_stop", False)
             states: dict[str, Any] = {i: s.get_one(Task, i).status for i in self.runtimes}
         for tid, rt in list(self.runtimes.items()):
             if states[tid] in TERMINAL:
@@ -182,6 +189,9 @@ class Worker:
                 del self.runtimes[tid]
             elif rt.idle_since < idle or login:
                 await rt.suspend()
+        host = self.backend.host
+        if host.alive and not stopped and not switched_on():  # 비상 정지 때는 알림을 보여 주고 스스로 끝난다
+            await host.close()
 
     async def sweep(self) -> None:
         """남은 컨테이너와 보존 기간이 지난 화면을 지운다."""
@@ -219,6 +229,7 @@ class Worker:
             beat.cancel()
             for rt in self.runtimes.values():
                 await rt.suspend()
+            await self.backend.host.close()
             self._release()
 
 

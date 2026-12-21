@@ -44,9 +44,8 @@ def task_dir(task_id: str) -> Path:
     return d
 
 
-def safe_path(task_id: str, name: str) -> Path:
-    """이름만 받는다. 경로 구분자, 상위 폴더, 장치 이름, 링크는 모두 거절한다."""
-    name = name.strip()
+def check_name(name: str) -> None:
+    """경로 구분자, 특수 기호, 장치 이름, 숨은 이름은 모두 거절한다."""
     if (
         not name
         or len(name) > 120
@@ -56,6 +55,12 @@ def safe_path(task_id: str, name: str) -> Path:
         or _RESERVED.match(name)
     ):
         raise UnsafePath("파일 이름에는 폴더 경로나 특수 기호를 쓸 수 없습니다.")
+
+
+def safe_path(task_id: str, name: str) -> Path:
+    """이름만 받는다. 경로 구분자, 상위 폴더, 장치 이름, 링크는 모두 거절한다."""
+    name = name.strip()
+    check_name(name)
     if Path(name).suffix.lower() not in ALLOWED_EXT:
         raise UnsafePath(f"저장할 수 없는 파일 종류입니다. 가능: {', '.join(sorted(ALLOWED_EXT))}")
     root = task_dir(task_id).resolve()

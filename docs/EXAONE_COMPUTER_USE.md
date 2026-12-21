@@ -282,26 +282,16 @@ Claude로 실제로 되는지는 확인하지 않았다. 이번에는 Claude를 
 | 도구와 API | `backend/app/tools/base.py`, `gui.py`, `registry.py`, `backend/app/api/system.py`, `work.py` |
 | 화면 | `apps/web/app/page.tsx`(첫 화면 인사말 오류), `settings/page.tsx`(모델 설명) |
 
-## 나중에 Windows 프로그램을 다루려면
+## Windows 프로그램 다루기
 
-이번에는 만들지 않았다. 이 PC의 화면은 여전히 보지도 조작하지도 않는다. 붙인다면 `UiDriver`의 함수 여섯 개(`launch`, `state`, `find`, `read`, `look`, `act`)를 Microsoft UI Automation으로 구현하면 된다. 도구, 정책, 승인, 판정은 그 바깥에 있어 다시 쓴다.
+같은 방식을 이 PC의 실제 프로그램으로 넓혔다. `UiDriver`의 함수 여섯 개(`launch`, `state`, `find`, `read`, `look`, `act`)를 Microsoft UI Automation으로 구현했고, 도구 이름과 화면 모양, 승인, 한도는 가상 데스크톱과 같다. 구조와 시험 결과는 [WINDOWS_COMPUTER_USE.md](WINDOWS_COMPUTER_USE.md), 정한 까닭은 [ADR 0007](adr/0007-windows-native.md)에 있다.
 
-| AT-SPI | UI Automation | 비고 |
-|---|---|---|
-| `Action` | `Invoke`, `Toggle`, `ExpandCollapse` | |
-| `EditableText` | `Value` | 긴 문서 편집기는 `Text` 패턴이 읽기 전용이라 키 입력이 필요할 수 있다 |
-| `Text` | `Text` | |
-| `Selection` | `Selection`, `SelectionItem` | |
-| `Value` | `RangeValue` | |
-| `Component` | `BoundingRectangle` 속성 | |
-| `PASSWORD_TEXT` 역할 | `IsPassword` 속성 | |
-| 요소 경로 | `RuntimeId` | |
-
-파이썬에서는 `pywinauto`의 `Application(backend="uia")`가 후보다. 표는 공식 문서를 보고 적은 것이고 Windows에서 돌려 보지는 않았다.
-
-만들기 전에 정해야 할 것:
-
-1. 격리가 사라진다. 컨테이너가 막아 주던 네트워크와 파일 접근을 프로그램별 허용 목록과 승인으로 대신해야 한다. Windows Sandbox나 별도 사용자 계정에서 먼저 돌리는 편이 낫다.
-2. 지금 정책은 영어 이름(Save, Replace)을 본다. 한국어 Windows 프로그램의 이름으로 규칙과 시험을 새로 만들어야 한다.
-3. 관리자 권한으로 뜬 창은 일반 권한 프로그램이 조작할 수 없다. 건드리지 않는 것으로 정해 두는 편이 안전하다.
-4. 화면의 개인정보가 늘어난다. 보낼 창을 사용자가 고르게 해야 한다.
+| AT-SPI | UI Automation |
+|---|---|
+| `Action` | `Invoke`, `Toggle`, `ExpandCollapse` |
+| `EditableText` | `Value`. 없으면 키 입력 |
+| `Text` | `Text`, `Value` |
+| `Selection` | `SelectionItem` |
+| `Component` | `BoundingRectangle` 속성 |
+| `PASSWORD_TEXT` 역할 | `IsPassword` 속성 |
+| 요소 경로 | `RuntimeId` |

@@ -1,6 +1,7 @@
 """기억, 비용, 모델, 설정, 비상 정지, 로그인 창."""
 
 import asyncio
+import sys
 from decimal import Decimal
 from typing import Any, Literal
 
@@ -22,7 +23,7 @@ from app.providers import check, exaone_policy
 from app.providers.exaone import ExaoneProvider
 from app.providers.models import MODELS, label
 from app.providers.router import claude_blocker, claude_conditions
-from app.tools import gui, login
+from app.tools import gui, login, windows
 from app.tools.browser import normalize_domain
 
 router = APIRouter(prefix="/api")
@@ -244,6 +245,18 @@ class SettingsPatch(BaseModel):
     memory_suggest: bool | None = None
     model_choice: str | None = None
     live_consent: bool | None = Field(None, description="Claude 유료 사용 허락")
+    windows_control: bool | None = Field(None, description="이 PC 를 직접 다루기. 앱을 다시 켜면 꺼진다")
+    windows_capture: bool | None = Field(None, description="비서가 다루는 창의 그림을 작업 화면에 보여 주기")
+
+
+def hotkey_free() -> bool:
+    from app.host import win32  # Windows 에만 있는 함수라 켤 때만 가져온다
+
+    return win32.hotkey_free()
+
+
+def _host_available() -> bool:
+    return get_config().enable_host_control and sys.platform == "win32"
 
 
 @router.get("/settings", summary="설정 보기")
@@ -266,12 +279,21 @@ def settings() -> dict[str, Any]:
                 "days": cfg.screenshot_retention_days,
             },
             "capabilities": get_backend().capabilities(),
+            "windows": {
+                "available": _host_available(),
+                "on": bool(get_setting(s, "windows_control")),
+                "capture": bool(get_setting(s, "windows_capture", False)),
+                "folder": str(windows.folder()),
+                "hotkey": "Ctrl+Alt+F10",
+            },
             "limits": {
                 "model_calls": cfg.max_agent_model_calls,
                 "actions": cfg.max_tool_actions,
                 "gui_actions": cfg.max_gui_actions,
                 "minutes": cfg.max_task_seconds // 60,
                 "gui_minutes": cfg.max_gui_task_seconds // 60,
+                "windows_actions": cfg.max_windows_actions,
+                "windows_minutes": cfg.max_windows_task_seconds // 60,
             },
         }
 
@@ -294,10 +316,29 @@ def patch_settings(body: SettingsPatch) -> dict[str, Any]:
         c = claude_conditions()
         if not (c["api_key"] and c["allow_live_api"] and c["provider"]):
             raise problem(409, "CLAUDE_NOT_READY", "설정 파일에서 Claude API 키와 유료 호출을 먼저 켜야 합니다.")
+    if "windows_control" in new:
+        new["windows_control"] = _switch_windows(new["windows_control"])
     with write() as s:
         for k, v in new.items():
             put_setting(s, k, v)
     return settings()
+
+
+def _switch_windows(on: bool) -> dict[str, str] | None:
+    """이 PC 를 다루는 기능은 사용자가 켜고, 비상 정지 단축키를 걸 수 있을 때만 켜진다."""
+    if not on:
+        return None
+    with read() as s:
+        now, stopped = get_setting(s, "windows_control"), get_setting(s, "emergency_stop", False)
+    if now:
+        return dict(now)
+    if not _host_available():
+        raise problem(409, "WINDOWS_LOCKED", "설정 파일에서 ENABLE_HOST_CONTROL=true 로 먼저 풀어야 합니다.")
+    if stopped:
+        raise problem(409, "EMERGENCY_STOP", "비상 정지를 먼저 해제해 주세요.")
+    if not hotkey_free():
+        raise problem(409, "HOTKEY_TAKEN", "비상 정지 단축키 Ctrl+Alt+F10을 다른 프로그램이 쓰고 있어 켜지 않았습니다.")
+    return {"at": now_iso()}
 
 
 # ── 로그인 창 ──────────────────────────────────────────────────
@@ -369,6 +410,8 @@ def emergency_stop(body: StopIn) -> dict[str, Any]:
     """새 작업, 도구, 모델 호출을 모두 멈춘다. 앱을 껐다 켜도 해제할 때까지 유지된다."""
     with write() as s:
         put_setting(s, "emergency_stop", body.active)
+        if body.active:
+            put_setting(s, "windows_control", None)  # 해제한 뒤에도 사용자가 다시 켜야 움직인다
     return status()
 
 
@@ -387,6 +430,7 @@ def status() -> dict[str, Any]:
         stop = bool(get_setting(s, "emergency_stop", False))
         name = get_setting(s, "assistant_name", "Personal Agent")
         warning = get_setting(s, "budget_warning")
+        this_pc = bool(get_setting(s, "windows_control"))
         candidates = s.scalar(select(func.count()).select_from(Memory).where(Memory.status == "candidate"))
         last = s.scalar(
             select(Task.finished_at).where(Task.status == "COMPLETED").order_by(Task.finished_at.desc()).limit(1)
@@ -411,6 +455,7 @@ def status() -> dict[str, Any]:
         "state": "approval" if waiting else "working" if working else "done" if _recent(last) else "idle",
         "practice": bool(cl and cl.setup and ex and ex.setup),
         "emergency_stop": stop,
+        "windows_control": this_pc,
         "worker_alive": _worker_alive(),
         "active_tasks": sum(n for st, n in counts.items() if st not in TERMINAL),
         "waiting_approval": waiting,

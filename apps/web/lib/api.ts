@@ -71,6 +71,7 @@ export type Status = {
   state: "idle" | "working" | "approval" | "done";
   practice: boolean;
   emergency_stop: boolean;
+  windows_control: boolean;
   worker_alive: boolean;
   active_tasks: number;
   waiting_approval: number;
@@ -91,6 +92,8 @@ export type TaskBrief = {
   conversation_id: string | null;
   model: string | null;
   model_choice: string;
+  environment: "docker" | "windows";
+  input_mode: "visible" | "accessibility";
   elapsed_ms: number;
   created_at: string;
   updated_at: string;
@@ -120,7 +123,7 @@ export type Task = TaskBrief & {
     partial?: boolean;
   } | null;
   memories: { id: string; content: string }[];
-  progress: { model_calls: number; model_limit: number; actions: number; action_limit: number };
+  progress: { model_calls: number; model_limit: number; actions: number; action_limit: number; program: string | null };
   approval: ApprovalInfo | null;
   files: { id: string; name: string; size: number }[];
   screen: { id: string; size: [number, number]; at: string } | null;
@@ -207,7 +210,16 @@ export type Settings = {
   workspace: string;
   screens: { count: number; days: number };
   capabilities: { web: boolean; gui: boolean };
-  limits: { model_calls: number; actions: number; gui_actions: number; minutes: number; gui_minutes: number };
+  windows: { available: boolean; on: boolean; capture: boolean; folder: string; hotkey: string };
+  limits: {
+    model_calls: number;
+    actions: number;
+    gui_actions: number;
+    windows_actions: number;
+    minutes: number;
+    gui_minutes: number;
+    windows_minutes: number;
+  };
 };
 
 export type Budget = {
