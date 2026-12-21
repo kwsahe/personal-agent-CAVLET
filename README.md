@@ -170,4 +170,5 @@ powershell -ExecutionPolicy Bypass -File scripts\check.ps1
 - [문제가 생겼을 때](docs/RUNBOOK.md)
 - [구조](docs/ARCHITECTURE.md), [결정 기록](docs/adr/), [위협과 방어](docs/THREAT_MODEL.md)
 - [진행 상황과 시험 결과](docs/PROGRESS.md)
+- [이 PC의 프로그램을 K-EXAONE이 다루기](docs/WINDOWS_COMPUTER_USE.md), [완료 보고서](docs/WINDOWS_NATIVE_REPORT.md)
 - [개발 지시서](Personal_Agent_개발지시서_v0.2.md), [코드를 고치는 에이전트를 위한 규칙](AGENTS.md)
