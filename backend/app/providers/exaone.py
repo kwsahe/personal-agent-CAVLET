@@ -6,6 +6,7 @@
 """
 
 import json
+import logging
 from typing import Any
 
 import httpx2
@@ -15,6 +16,8 @@ from app.core.util import new_id, redact
 from app.providers import exaone_policy
 from app.providers.base import Block, ModelRequest, ModelResponse, ProviderError
 from app.providers.models import EXAONE
+
+log = logging.getLogger("exaone")
 
 URL = "https://api.exaone.ai/v1/chat/completions"
 # 문서 권장: 빠른 답은 low, 어려운 문제는 high
@@ -89,7 +92,9 @@ def to_body(request: ModelRequest) -> dict[str, Any]:
 def _call(raw: dict[str, Any]) -> Block:
     """도구 요청 하나. 번호는 겹치지 않게 새로 붙인다(다른 모델로 이어 갈 때도 유효한 모양)."""
     f = raw["function"]
-    block: Block = {"type": "tool_use", "id": f"ex_{new_id().replace('-', '')}", "name": str(f["name"]), "input": {}}
+    # 숫자가 우연히 13자리 이어지면 개인정보 검사가 주민등록번호로 보고 전송을 막는다. 번호는 글자로만 만든다.
+    letters = new_id().replace("-", "").translate(str.maketrans("0123456789", "ghijklmnop"))
+    block: Block = {"type": "tool_use", "id": f"ex_{letters}", "name": str(f["name"]), "input": {}}
     try:
         args = json.loads(f.get("arguments") or "{}")
         if not isinstance(args, dict):
@@ -176,8 +181,11 @@ class ExaoneProvider:
         return result
 
     def _error(self, r: httpx2.Response, data: dict[str, Any], limits: dict[str, Any]) -> ProviderError:
-        said = redact(str(data.get("description") or ""))[:200]
+        error = data.get("error")
+        said = redact(str(data.get("description") or (isinstance(error, dict) and error.get("message")) or ""))[:200]
         code = r.status_code
+        # 한도가 남아 있는데도 거절하는 때가 있다. 서버가 적은 까닭과 그때의 남은 한도를 로그에 남긴다.
+        log.warning("K-EXAONE %s: %s %s", code, said or redact(r.text)[:200], limits)
         if code == 402 or (code in (400, 401, 403, 429) and exaone_policy.PAID_WORDS.search(said)):
             exaone_policy.hold("PAID", "K-EXAONE이 요금을 요구했습니다. 무료 제공이 끝났을 수 있어 멈췄습니다.")
             return ProviderError("PAID", "K-EXAONE이 유료로 바뀐 것 같아 부르지 않습니다.", billing="none")
@@ -186,6 +194,8 @@ class ExaoneProvider:
             return ProviderError("AUTH", "K-EXAONE이 API 키를 거절했습니다(만료 또는 오타).", billing="none")
         if code == 429:
             wait = exaone_policy.retry_after(r.headers)
+            if "busy" in said.lower() and limits.get("day", {}).get("remaining") != 0:
+                return ProviderError("BUSY", "K-EXAONE 서버가 붐빕니다.", billing="none", retry_after=wait)
             if limits.get("day", {}).get("remaining") == 0:
                 wait = max(wait or 0, DAY_LIMIT_REST)
             wait = wait or 10.0

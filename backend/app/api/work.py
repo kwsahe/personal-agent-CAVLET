@@ -24,6 +24,7 @@ from app.db.session import get_setting, read, write
 from app.providers.models import MODELS, label
 from app.tools import gui
 from app.tools.browser import normalize_domain
+from app.tools.ui_driver import AtspiDriver, UiError
 
 router = APIRouter(prefix="/api")
 RESUMABLE = ("WAITING_USER", "RETRY_WAIT", "PAUSED_BUDGET", "PAUSED_POLICY")
@@ -414,11 +415,20 @@ async def control_desktop(task_id: str, body: DesktopIn) -> Response:
     except gui.SandboxError as e:
         raise problem(409, e.code, e.message) from e
     if body.action != "screenshot":
-        note = "[안내] 멈춘 동안 사용자가 화면을 직접 조작했습니다. screenshot 으로 지금 상태부터 확인하세요."
+        by_text = (t.checkpoint or {}).get("desktop_mode") == "accessibility"
+        look = "desktop_refresh_state" if by_text else "screenshot"
+        note = f"[안내] 멈춘 동안 사용자가 화면을 직접 조작했습니다. {look} 으로 지금 상태부터 확인하세요."
+        if by_text:
+            try:
+                await AtspiDriver(d).forget()  # 모델이 가진 요소 번호는 사용자가 바꾸기 전 화면의 것이다
+            except (UiError, gui.SandboxError) as e:
+                raise problem(409, e.code, e.message) from e
         with write() as s:
             t = _task(s, task_id)
             if t.checkpoint and note not in t.checkpoint["notes"]:
-                t.checkpoint = {**t.checkpoint, "notes": [*t.checkpoint["notes"], note]}
+                # 글 방식에서 한 차례에 묶여 남아 있던 조작은 예전 화면을 보고 정한 것이라 하지 않는다(gui_failed)
+                skip = {"gui_failed": True} if by_text else {}
+                t.checkpoint = {**t.checkpoint, "notes": [*t.checkpoint["notes"], note], **skip}
                 emit_in(s, t.id, "user_control", text="사용자가 화면을 직접 조작했습니다.")
     return Response(png, media_type="image/png", headers={"cache-control": "no-store"})
 

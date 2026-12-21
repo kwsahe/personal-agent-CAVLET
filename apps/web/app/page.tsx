@@ -16,7 +16,8 @@ const TRY = [
 
 function greeting(s: Status | null, open: TaskBrief[]): [string, string] {
   const h = hour();
-  const hello = h < 5 ? "늦은 밤이네요" : h < 12 ? "좋은 아침이에요" : h < 18 ? "좋은 오후예요" : "좋은 저녁이에요";
+  // 상태를 받기 전 화면은 빌드할 때 미리 만들어진다. 시각에 따라 바뀌는 말을 넣으면 여는 때와 어긋난다.
+  const hello = !s ? "안녕하세요" : h < 5 ? "늦은 밤이네요" : h < 12 ? "좋은 아침이에요" : h < 18 ? "좋은 오후예요" : "좋은 저녁이에요";
   if (s?.emergency_stop) return ["모두 멈춰 두었어요", "다시 시작하려면 위에서 비상 정지를 해제해 주세요."];
   const ask = open.find((t) => t.status === "WAITING_APPROVAL");
   if (ask) return ["결정해 주실 일이 있어요", `‘${ask.title}’에서 승인을 기다리고 있어요.`];

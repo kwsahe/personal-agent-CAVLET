@@ -124,7 +124,10 @@ def test_verifier_rejects_unvisited_source():
 
 
 def test_wanted_files():
-    assert verifier.wanted_files("https://a.com/b.pdf 를 읽고 요약.md 와 '표.csv'로 저장") == ["요약.md", "표.csv"]
+    assert verifier.wanted_files("https://a.com/b.pdf 를 읽고 요약.md 와 '표.csv'로 저장") == ["표.csv", "요약.md"]
+    assert verifier.wanted_files("“우유 사기”를 '장보기 목록.txt'로") == ["장보기 목록.txt"]
+    assert verifier.wanted_files("장보기 목록.txt로 저장") == ["목록.txt"]
+    assert verifier.wanted_files("장보기 목록.txt로 저장", ["장보기 목록.txt", "새 목록.txt"]) == ["장보기 목록.txt"]
 
 
 # ── 승인 ────────────────────────────────────────────────────

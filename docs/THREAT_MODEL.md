@@ -26,6 +26,11 @@
 | 실수로 주문·결제·로그인 | 버튼의 뜻을 보고 막는다. 무슨 버튼인지 모르면 누르지 않는다. 비밀번호 칸이 있는 양식은 보내지 않는다. 삭제·로그아웃처럼 보이는 주소는 열기 전에 묻는다 | `test_login_payment_and_unknown_buttons_blocked`, `test_addresses_that_change_things_need_approval` |
 | 외부에 글이 나감 | 실제 사이트로의 보내기는 기본으로 꺼져 있다. 켜도 건별 승인이 필요하다 | `test_form_post_needs_exact_approval` |
 | 프로그램 조작이 PC를 망가뜨림 | 이 PC의 화면은 조작하지 않는다. 컨테이너는 네트워크 없음, 읽기 전용, 권한 전부 제거, 일반 사용자, 메모리 1GB, CPU 2개, 호스트 폴더와 Docker 소켓 연결 없음 | `test_isolation` |
+| 글로 다루는 가상 데스크톱에서 엉뚱한 것을 누름 | 모델은 요소 번호만 보낸다. 누르기 전에 그 번호가 무엇인지 컨테이너에 묻고 이름·창·종류로 판정한다. 명령 창, `/work` 밖 이동, 글이 아닌 파일 열기는 막고, 덮어쓰기와 삭제는 본문 지문에 묶어 승인받는다 | `test_press_policy`, `test_text_policy`, `test_key_policy`, `test_file_manager_reads_details_and_stays_inside` |
+| 키보드로 승인을 피해 감 | 열린 메뉴에서 `s`를 누르면 저장이 되듯, 키는 무엇을 누르는지 이름으로 알 수 없다. 그래서 쓸 키만 적어 두고 나머지는 막는다. 메뉴가 열려 있으면 닫기와 이동만, 단추를 누르는 키는 한 번씩만 된다. 판정한 화면과 누를 때의 화면이 다르면 누르지 않는다 | `test_key_policy`, `test_keyboard_cannot_go_around_approval`, `test_file_manager_keys_reach_neither_commands_nor_hidden_files` |
+| 판정한 것과 다른 것이 눌림 | 열린 메뉴나 다른 창에 가린 요소를 마우스로 누르면 위에 있는 항목이 눌린다. 메뉴를 닫고 그 창을 앞으로 가져온 뒤 누르며, 그래도 메뉴 항목에 가려 있으면 누르지 않는다 | `test_click_lands_on_the_judged_element_not_on_what_covers_it` |
+| 가상 브라우저로 컨테이너의 다른 파일을 봄 | 브라우저 정책(`policies.json`)이 `/work` 밖의 주소를 모두 막는다. 링크와 `%2e%2e` 같은 우회 주소에도 통한다 | `test_browser_opens_only_files_in_the_work_folder` |
+| 프로그램 화면의 비밀번호가 모델로 감 | 비밀번호 칸과 이름에 토큰·비밀번호가 든 칸은 컨테이너 안에서 값을 뺀다. 읽기와 쓰기도 거절한다 | `test_secret_fields_never_leave_the_container` |
 | 파일 이름으로 다른 폴더를 덮어씀 | 폴더 없는 이름과 정해진 확장자만 받는다. 링크·정션·장치 이름을 거절하고 내용이 확장자와 맞는지 본다 | `test_unsafe_names_rejected`, `test_junction_out_of_workspace_rejected`, `test_content_must_match_extension` |
 | 다른 웹사이트가 이 앱의 API를 부름 | 127.0.0.1에만 열고 Host와 Origin을 검사한다. 화면에는 CSP를 건다 | `test_other_hosts_are_refused`, `test_other_sites_cannot_change_anything` |
 | 예산 초과 | 부르기 전에 최대 비용을 한 트랜잭션으로 예약한다. 장부는 추가만 된다. 단가를 모르면 부르지 않는다. DB가 지워지면 DB 밖의 최고 기록으로 알아챈다 | `test_concurrent_reservations_cannot_exceed_limit`, `test_total_survives_restart_and_wiped_db`, `test_db_error_fails_closed` |
@@ -51,6 +56,8 @@
 
 ## 남은 위험
 
+- **가상 데스크톱 화면의 글은 K-EXAONE으로 나간다.** 글로 다루는 방식에서는 지금 창의 글 앞부분이, 모델이 본문 읽기를 부탁하면 그 본문이 나간다. 위의 전송 검사를 똑같이 거친다. 로그인한 사이트를 읽은 작업의 파일은 가상 데스크톱에 넣지 않는다.
+- **가상 데스크톱의 위험 판정은 프로그램에 적힌 이름에 기댄다.** 영어 화면의 Save, Replace, Remove 같은 이름을 본다. 프로그램을 바꾸면 규칙을 다시 확인해야 한다.
 - **호칭 없는 이름은 가리지 못한다.** "김철수 씨"는 알아보지만 "철수가 그러는데"는 놓친다. 정규식 어림이기 때문이다. 다른 사람 이야기가 많은 일은 Claude를 고르는 편이 낫다.
 - **사용자가 확인한 기억은 출처를 따지지 않는다.** 로그인한 사이트에서 읽은 내용을 기억으로 확인하면 다른 대화에서 K-EXAONE으로 갈 수 있다.
 - **지운 기억을 모델이 풀어서 다시 쓴 말은 찾아내지 못한다.** 멈춰 둔 작업에서는 기억 문장과 똑같은 곳만 바꾼다.

@@ -182,6 +182,7 @@ def models() -> dict[str, Any]:
                 "tools": m.tools,
                 "structured_output": m.structured_output,
                 "computer_use": m.computer_use,
+                "desktop_mode": m.desktop_mode,
                 "blocker": stops[m.provider],
             }
             for m in MODELS.values()

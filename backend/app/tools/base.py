@@ -28,6 +28,8 @@ class ToolResult:
     image: tuple[str, int, int] | None = None
     # 사용자가 직접 해야 하는 일이 생겼을 때의 안내
     needs_user: str | None = None
+    # 같은 행동이 되풀이되는지 볼 때 쓸 값. 비우면 입력과 결과 전체로 본다.
+    signature: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -50,6 +52,9 @@ class ToolContext:
     conversation_id: str | None
     domains: list[str]
     backend: Any  # ExecutionBackend. 순환 참조를 피하려고 느슨하게 둔다.
+    turn: int = 0  # 몇 번째 모델 호출이 부탁한 일인지
+    last: bool = True  # 한 차례에 묶어 부탁한 일 가운데 마지막인지
+    memo: dict[str, Any] = field(default_factory=dict)  # 판정(assess)이 알아낸 것을 실행(execute)에 넘긴다
 
 
 async def _always(_a: Any, _c: ToolContext) -> Decision:

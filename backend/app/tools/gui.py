@@ -20,7 +20,7 @@ from app.memory.store import SensitiveContent, check_sensitive
 from app.tools import files
 from app.tools.base import Args, Tool, ToolContext, ToolResult, _always, fail
 
-IMAGE = "personal-agent-sandbox:1"
+IMAGE = "personal-agent-sandbox:2"
 SCREEN = (1024, 768)
 MAX_EXPORT = 10
 EXPORT_LIMIT = 5 * 1024 * 1024
@@ -76,6 +76,11 @@ def container_name(task_id: str) -> str:
     return f"pa-desktop-{task_id}"
 
 
+def _owner() -> str:
+    """이 비서의 데이터 폴더를 나타내는 표시. 자동 시험처럼 다른 폴더로 켠 비서와 컨테이너를 구별한다."""
+    return hashlib.sha256(str(get_config().data_dir.resolve()).encode()).hexdigest()[:16]
+
+
 _KEY = re.compile(r"[A-Za-z0-9_]+(\+[A-Za-z0-9_]+)*")
 _KEYMAP = {
     "enter": "Return",
@@ -128,7 +133,21 @@ class Desktop:
             return
         running = await docker("ps", "-q", "--filter", f"name=^{self.name}$")
         if not running.strip():
-            await docker("run", "-d", "--rm", "--name", self.name, *RUN_ARGS, IMAGE, timeout=60)
+            zone = f"TZ={get_config().app_timezone}"  # 파일 관리자가 보여 주는 시각을 사용자의 시각에 맞춘다
+            await docker(
+                "run",
+                "-d",
+                "--rm",
+                "--name",
+                self.name,
+                "-e",
+                zone,
+                "--label",
+                f"home={_owner()}",
+                *RUN_ARGS,
+                IMAGE,
+                timeout=60,
+            )
             self.fresh = True
         for _ in range(60):
             try:
@@ -183,10 +202,16 @@ class Desktop:
         await self.xdo("key", "--clearmodifiers", "ctrl+v")
         await asyncio.sleep(0.2)
 
-    async def list_files(self) -> list[tuple[str, int]]:
-        out = await self.exec("find", "/work", "-maxdepth", "1", "-type", "f", "-printf", "%s\\t%f\\0")
+    async def list_files(self, deep: bool = False) -> list[tuple[str, int]]:
+        depth = "3" if deep else "1"
+        out = await self.exec("find", "/work", "-maxdepth", depth, "-type", "f", "-printf", "%s\\t%P\\0")
         rows = [r.split("\t", 1) for r in out.decode("utf-8", "replace").split("\0") if r]
         return [(name, int(size)) for size, name in rows]
+
+    async def hashes(self) -> dict[str, str]:
+        out = await self.exec("find", "/work", "-maxdepth", "3", "-type", "f", "-exec", "sha256sum", "-z", "{}", "+")
+        rows = [r.split("  ", 1) for r in out.decode("utf-8", "replace").split("\0") if r]
+        return {path.removeprefix("/work/"): sha for sha, path in rows}
 
     async def read_file(self, name: str) -> bytes:
         return await self.exec("head", "-c", str(EXPORT_LIMIT + 1), "--", f"/work/{name}")
@@ -200,29 +225,43 @@ class Desktop:
 
 
 async def remove_orphans(keep: set[str]) -> int:
-    """끝난 작업의 가상 데스크톱을 치운다. 이 앱이 만든 이름표가 붙은 것만 건드린다."""
-    out = await docker("ps", "-a", "--filter", "label=app=personal-agent", "--format", "{{.Names}}")
-    gone = [n for n in out.decode().split() if n not in {container_name(t) for t in keep}]
+    """끝난 작업의 가상 데스크톱을 치운다. 이 비서가 만든 이름표가 붙은 것만 건드린다."""
+    out = await docker("ps", "-a", "--filter", "label=app=personal-agent", "--format", '{{.Names}}|{{.Label "home"}}')
+    found = [line.split("|") for line in out.decode().split()]
+    # 주인 표시가 없는 것은 이 표시를 붙이기 전 판이 남긴 것이라 함께 치운다.
+    gone = [n for n, home in found if home in ("", _owner()) and n not in {container_name(t) for t in keep}]
     if gone:
         await docker("rm", "-f", *gone, timeout=60)
     return len(gone)
 
 
-async def export_files(desktop: Desktop) -> tuple[list[dict[str, Any]], list[str]]:
-    """가상 데스크톱의 /work 파일을 검사한 뒤 작업 폴더로 꺼낸다."""
+async def export_files(desktop: Desktop, given: dict[str, str] | None = None) -> tuple[list[dict[str, Any]], list[str]]:
+    """가상 데스크톱의 /work 파일을 검사한 뒤 작업 폴더로 꺼낸다.
+
+    given 은 시작할 때 넣어 준 파일(경로 → SHA-256)이다. 있으면 하위 폴더까지 보고, 바뀌지 않은 것은 꺼내지 않는다.
+    """
     evidence, skipped = [], []
-    found = [f for f in await desktop.list_files() if not f[0].endswith("~") and not f[0].startswith(".")]
+    found = await desktop.list_files() if given is None else await desktop.list_files(deep=True)
+    found = [f for f in found if not f[0].endswith("~") and not any(p.startswith(".") for p in f[0].split("/"))]
+    if given:
+        now = await desktop.hashes()
+        found = [f for f in found if f[0] not in given or now.get(f[0]) != given[f[0]]]
     for name, _ in found[MAX_EXPORT:]:
         skipped.append(f"{name}: 한 번에 {MAX_EXPORT}개까지만 꺼냅니다.")
+    taken: set[str] = set()
     for name, size in found[:MAX_EXPORT]:
+        base = name.rpartition("/")[2]
         try:
+            if base in taken:
+                raise files.UnsafePath("다른 폴더에 같은 이름의 파일이 있어 하나만 꺼냈습니다.")
             if size > EXPORT_LIMIT:
                 raise files.UnsafePath("파일이 5MB를 넘습니다.")
             data = await desktop.read_file(name)
-            art = files.save(desktop.task_id, name, data, meta={"made_in": "desktop"}, overwrite=True)
+            art = files.save(desktop.task_id, base, data, meta={"made_in": "desktop"}, overwrite=True)
         except files.UnsafePath as e:
             skipped.append(f"{name}: {e}")
             continue
+        taken.add(base)
         evidence.append(
             {"kind": "file", "name": art.name, "size": art.size, "sha256": art.sha256, "made_in": "desktop"}
         )

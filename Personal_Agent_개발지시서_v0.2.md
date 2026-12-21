@@ -601,3 +601,15 @@ E10은 A02·A18처럼 사용자의 키가 필요하다. 하지 않았으면 `SKI
 | §13 | `MODEL_PROVIDER`의 기본값은 `auto`다. 키가 없으면 연습 모드로 움직이므로 기본 시작 때 비용은 0이다. `ENABLE_BROWSER`와 `ENABLE_COMPUTER_USE`의 기본값은 `true`다 |
 | §4.1 | 프롬프트 캐시는 실제 절약을 확인할 때까지 넣지 않는다 |
 | §5 | 작업 제한 시간에 절전으로 멈춰 있던 시간은 넣지 않는다 |
+
+### A.3 2026-12-20 K-EXAONE Computer Use
+
+사용자가 "K-EXAONE만으로 컴퓨터를 조작할 수 있게 하라"고 지시했다. 이유와 다른 길은 [결정 0005](docs/adr/0005-accessibility-computer-use.md), 시험 결과는 [EXAONE_COMPUTER_USE.md](docs/EXAONE_COMPUTER_USE.md)에 있다.
+
+| 절 | 바뀌는 내용 |
+|---|---|
+| §4.1, A.1 라우팅 | 가상 데스크톱은 세 방식이다. K-EXAONE은 접근성 정보(AT-SPI)를 글로 읽고, Claude는 화면 그림을 본다. 섞어 쓰는 방식은 자리만 두고 켜지 못하게 한다. 자동 선택은 A.1대로 Claude가 먼저이고, Claude를 연결하지 않았으면 K-EXAONE이 맡는다 |
+| §6 | 도구 14개(`desktop_list_applications` 등)를 더한다. 지시서의 `desktop.xxx`는 도구 이름에 점을 쓸 수 없는 API가 있어 `desktop_xxx`로 적는다. 프로그램은 편집기, 파일 관리자, 계산기, 오프라인 브라우저 네 가지만 연다 |
+| §5 | 작업 한도(모델 12번, 행동 25번, 8분)는 그대로다 |
+| A.1 비용과 장애, E04 | 서버가 붐벼서 거절한 429(`service is busy`)는 최대 5번까지 다시 해 본다. 그 밖의 오류는 그대로 2번이다 |
+| §14 Phase 6 | Windows 프로그램 조작은 여전히 하지 않는다. 나중에 붙일 자리(`UiDriver`)만 둔다 |

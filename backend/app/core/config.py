@@ -67,6 +67,8 @@ class Config(BaseSettings):
     enable_host_control: bool = False
     enable_scheduler: bool = False
     enable_remote_worker: bool = False
+    # 글로 다루다 막히면 화면을 보는 Claude 로 넘기는 방식. 자리만 마련해 두었고 아직 켤 수 없다.
+    enable_hybrid_desktop: bool = False
     execution_backend: str = "local_gram"
 
     data_dir: Path = ROOT / "data"
@@ -78,6 +80,13 @@ class Config(BaseSettings):
     browser_test_hosts: list[str] = Field(default_factory=list)
     approval_ttl_seconds: int = 600
     screenshot_retention_days: int = 7
+
+    @field_validator("enable_hybrid_desktop")
+    @classmethod
+    def _no_hybrid_yet(cls, v: bool) -> bool:
+        if v:
+            raise ValueError("K-EXAONE과 Claude를 섞어 쓰는 가상 데스크톱 방식은 아직 만들지 않았습니다.")
+        return v
 
     @field_validator("app_bind_host")
     @classmethod

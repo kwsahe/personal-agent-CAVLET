@@ -217,7 +217,7 @@ export default function SettingsPage() {
             {
               id: "auto",
               label: "자동 선택",
-              note: "글로 하는 일은 무료인 K-EXAONE, 화면을 보는 일과 어려운 일은 Claude에 맡깁니다.",
+              note: "글로 하는 일은 무료인 K-EXAONE, 화면을 보는 일과 어려운 일은 Claude에 맡깁니다. Claude를 연결하지 않았으면 가상 데스크톱도 K-EXAONE이 글로 다룹니다.",
               blocker: null,
             },
             ...models.models,

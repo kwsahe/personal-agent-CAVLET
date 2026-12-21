@@ -3,6 +3,8 @@
 자동 선택 정책(사용자 지시, docs/adr/0004):
 - 글로 하는 일(대화·의도 파악·계획·기억 정리·글로 읽는 브라우저) → K-EXAONE
 - 화면을 보는 일(그림·가상 데스크톱), 어려운 일과 오류 복구 → Claude (기존 예산 한도 그대로)
+- 가상 데스크톱은 Claude 를 연결하지 않았거나 사용자가 K-EXAONE 을 고르면 글로 다루는 방식으로 K-EXAONE 이 맡는다.
+  한 작업 안에서는 방식을 바꾸지 않는다(docs/adr/0005).
 - K-EXAONE 의 도구 호출이 실제로 확인되기 전에는 자동으로 쓰지 않는다.
 """
 
@@ -37,9 +39,15 @@ class Route:
     def practice(self) -> bool:
         return self.model == PRACTICE
 
+    @property
+    def desktop_mode(self) -> str | None:
+        return MODELS[self.model].desktop_mode if self.model in MODELS else None
+
 
 class Router(Protocol):
-    def pick(self, task: Task, messages: list[dict[str, Any]], avoid: list[str]) -> Route: ...
+    def pick(
+        self, task: Task, messages: list[dict[str, Any]], avoid: list[str], desktop_mode: str | None = None
+    ) -> Route: ...
 
     def can_switch(self, task: Task) -> bool: ...
 
@@ -119,10 +127,13 @@ class ModelRouter:
     def can_switch(self, task: Task) -> bool:
         return task.model_choice == "auto" and claude_blocker() is None
 
-    def pick(self, task: Task, messages: list[dict[str, Any]], avoid: list[str]) -> Route:
+    def pick(
+        self, task: Task, messages: list[dict[str, Any]], avoid: list[str], desktop_mode: str | None = None
+    ) -> Route:
+        """desktop_mode 는 이 작업이 이미 쓰고 있는 가상 데스크톱 방식이다. 시작할 때는 비어 있다."""
         screen = "gui" in task.capabilities
         if task.model_choice != "auto":
-            return self._manual(task.model_choice, screen)
+            return self._manual(task.model_choice, screen, desktop_mode)
 
         ex, cl = exaone_policy.blocker(), claude_blocker()
         if (ex and ex.setup) and (cl and cl.setup):
@@ -130,8 +141,16 @@ class ModelRouter:
 
         cfg = get_config()
         claude, text = cfg.claude_model_default, ""
+        if screen and (desktop_mode == "accessibility" or (desktop_mode is None and cl and cl.setup)):
+            if ex:
+                raise Unavailable(ex.code, ex.message)
+            if not exaone_policy.verified():
+                raise Unavailable("EXAONE_UNVERIFIED", "설정에서 K-EXAONE ‘연결 확인’을 먼저 실행해 주세요.")
+            return self._route(
+                EXAONE, "가상 데스크톱을 화면 그림 대신 글(요소 목록)로 다뤄 무료인 K-EXAONE에게 맡겼습니다."
+            )
         if screen:
-            why = "가상 화면을 보고 조작하는 일은 Claude만 할 수 있습니다."
+            why = "가상 데스크톱을 화면 그림으로 보고 조작하는 일은 Claude만 할 수 있습니다."
             if cl:
                 raise Unavailable("NEEDS_CLAUDE", f"{why} {cl.message}")
             return self._route(claude, why)
@@ -156,14 +175,15 @@ class ModelRouter:
             raise Unavailable("EXAONE_UNVERIFIED", "설정에서 K-EXAONE ‘연결 확인’을 먼저 실행해 주세요.")
         raise Unavailable((ex or cl).code, (ex or cl).message)
 
-    def _manual(self, choice: str, screen: bool) -> Route:
+    def _manual(self, choice: str, screen: bool, desktop_mode: str | None) -> Route:
         """사용자가 고른 모델만 쓴다. 다른 모델로 몰래 바꾸지 않는다."""
         info = MODELS.get(choice)
         if info is None:
             raise Unavailable("MODEL_UNKNOWN", f"모르는 모델입니다: {choice}")
-        if screen and not info.computer_use:
+        if screen and info.desktop_mode != (desktop_mode or info.desktop_mode):
             raise Unavailable(
-                "MODEL_UNSUITABLE", f"{info.label}은 화면을 볼 수 없습니다. 모델을 ‘자동’이나 Claude로 바꿔 주세요."
+                "MODEL_UNSUITABLE",
+                f"{info.label}은 이 작업이 쓰던 가상 데스크톱 방식을 이어받을 수 없습니다. 새 작업으로 맡겨 주세요.",
             )
         stop = {"claude": claude_blocker, "exaone": exaone_policy.blocker}.get(info.provider)
         if stop and (b := stop()):
@@ -177,7 +197,9 @@ class Fixed:
     def __init__(self, provider: ModelProvider) -> None:
         self.provider = provider
 
-    def pick(self, task: Task, messages: list[dict[str, Any]], avoid: list[str]) -> Route:
+    def pick(
+        self, task: Task, messages: list[dict[str, Any]], avoid: list[str], desktop_mode: str | None = None
+    ) -> Route:
         cfg = get_config()
         return Route(self.provider, cfg.claude_model_complex if task.escalated else cfg.claude_model_default, "시험")
 
