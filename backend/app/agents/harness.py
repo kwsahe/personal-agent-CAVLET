@@ -628,7 +628,8 @@ class Runner:
             )  # fmt: skip
         self._save()
         if self.host:
-            await self.host.tell(text)
+            program = ctx.memo.get("look", {}).get("application")
+            await self.host.tell(f"{program}에서 {text}" if program else text)
         try:
             return await tool.execute(parsed, ctx)
         except Exception as e:  # 도구 하나의 오류가 작업 전체를 죽이지 않게 한다

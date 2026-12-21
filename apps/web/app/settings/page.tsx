@@ -314,7 +314,7 @@ export default function SettingsPage() {
 
       <section>
         <h2>가상 데스크톱</h2>
-        <p>비서가 프로그램 창을 다룰 때 쓰는 격리된 화면입니다. 이 PC의 바탕화면은 보지도 조작하지도 않습니다.</p>
+        <p>비서가 프로그램 창을 다룰 때 쓰는 격리된 화면입니다. 따로 고르지 않으면 늘 여기서 일합니다.</p>
         <p>
           <b>{desktop ? (desktop.ready ? "준비됨" : "준비되지 않음") : "확인하는 중"}</b>
           {desktop && !desktop.ready && <>: {desktop.message}</>}
@@ -322,6 +322,43 @@ export default function SettingsPage() {
         <Act run={recheck} busy="확인하는 중">
           다시 확인
         </Act>
+      </section>
+
+      <section id="windows">
+        <h2>이 PC 다루기</h2>
+        <p>
+          비서가 이 PC의 마우스와 키보드로 프로그램을 직접 다룹니다. 켜 두어도 일을 맡길 때 ‘이 PC’를 고른 일에만 쓰고, 프로그램을
+          다시 시작하면 꺼집니다.
+        </p>
+        <ul className="terms">
+          <li>계산기, 메모장, 파일 탐색기, 로그인하지 않은 시험용 Chrome만 새 창으로 열어 씁니다. 열어 두신 창은 읽지 않습니다.</li>
+          <li>파일은 {s.windows.folder} 안에서만 만들고, 이미 있는 파일은 덮어쓰지 않습니다.</li>
+          <li>마우스나 키보드를 쓰시면 바로 멈춥니다. {s.windows.hotkey}은 하던 일을 모두 중단하고 이 기능도 끕니다.</li>
+          <li>비서가 연 창에 보이는 글은 K-EXAONE(LG AI연구원의 외부 서비스)에 보냅니다. 비밀번호 칸의 내용은 읽지 않습니다.</li>
+        </ul>
+        <ol className="steps">
+          <Step ok={s.windows.available}>
+            이 PC의 <code>.env</code> 파일에 <code>ENABLE_HOST_CONTROL=true</code>를 적고 프로그램을 다시 시작합니다.
+          </Step>
+          <Step ok={s.windows.on}>
+            이번에 쓸지 정합니다.
+            <Switch
+              on={s.windows.on}
+              label="위의 내용을 확인했고, 비서가 이 PC를 다루는 것을 허락합니다"
+              hint={s.windows.available ? undefined : "위의 설정을 먼저 마쳐야 켤 수 있습니다."}
+              change={async (on) => {
+                setData(await api<Settings>("/api/settings", "PATCH", { windows_control: on }));
+                await refresh();
+              }}
+            />
+          </Step>
+        </ol>
+        <Switch
+          on={s.windows.capture}
+          label="비서가 연 창의 그림을 작업 화면에 보여 주기"
+          hint="비서가 연 창 하나만 찍어 이 PC에 보관합니다. 모델에는 보내지 않습니다."
+          change={async (on) => setData(await api<Settings>("/api/settings", "PATCH", { windows_capture: on }))}
+        />
       </section>
 
       <section>
@@ -372,6 +409,12 @@ export default function SettingsPage() {
             <dt>가상 데스크톱 작업 하나</dt>
             <dd>
               {s.limits.gui_minutes}분, 행동 {s.limits.gui_actions}번까지
+            </dd>
+          </div>
+          <div>
+            <dt>이 PC를 다루는 작업 하나</dt>
+            <dd>
+              {s.limits.windows_minutes}분, 행동 {s.limits.windows_actions}번까지
             </dd>
           </div>
         </dl>

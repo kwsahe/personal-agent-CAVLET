@@ -331,6 +331,19 @@ button:disabled {
 .stop:hover {
   background: var(--seal-wash);
 }
+.side-pc {
+  margin-top: auto;
+  padding: 12px;
+  background: var(--paper);
+  border-radius: 6px;
+  font-size: 0.875rem;
+}
+.side-pc b {
+  display: block;
+}
+.side-pc + .stop {
+  margin-top: -16px;
+}
 .stage {
   min-width: 0;
 }
@@ -1160,7 +1173,13 @@ dialog > * + * {
     gap: 6px;
     white-space: nowrap;
   }
-  .stop {
+  .stop,
+  .side-pc + .stop {
+    margin: 0;
+  }
+  .side-pc {
+    order: 4;
+    width: 100%;
     margin: 0;
   }
   .home,

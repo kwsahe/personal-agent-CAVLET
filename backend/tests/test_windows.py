@@ -9,6 +9,7 @@ from app.agents.backend import Runtime
 from app.core import policy
 from app.core.config import get_config
 from app.db import session
+from app.db.models import Task
 from app.host.client import HostClient
 from app.providers.fake import use
 from app.providers.models import EXAONE
@@ -383,7 +384,7 @@ async def test_calculator_task(pc):
     assert t.status == "COMPLETED", t.status_detail
     assert pc.visible is True and pc.model == "K-EXAONE 2.5"
     assert [x for x in pc.log if x[0] == "invoke"][-1] == ("invoke", "같음")
-    assert ("tell", "누르기: 곱하기") in pc.log  # 상태 표시창에 지금 하는 일을 적는다
+    assert ("tell", "계산기에서 누르기: 곱하기") in pc.log  # 상태 표시창에 지금 하는 일을 적는다
     assert pc.log[-1] == ("rest", "")  # 끝나면 손을 뗀다
 
 
@@ -612,6 +613,13 @@ async def test_windows_control_is_off_until_the_user_turns_it_on(api, setenv, mo
     t = (await api.get(f"/api/tasks/{tid}")).json()
     assert (t["environment"], t["input_mode"]) == ("windows", "accessibility")
     assert (await api.post("/api/tasks", json={**task, "capabilities": ["web", "gui"]})).status_code == 422
+    assert (await api.get("/api/system/status")).json()["windows_control"] is True
+    with session.write() as s:  # 멈춘 작업이라도 가상 데스크톱의 ‘직접 조작하기’와 섞이지 않는다
+        row = s.get_one(Task, tid)
+        row.status, row.checkpoint = "WAITING_USER", {"desktop": True, "notes": []}
+    assert (await api.get(f"/api/tasks/{tid}")).json()["can_control"] is False
+    r = await api.post(f"/api/tasks/{tid}/desktop", json={"action": "screenshot"})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "NOT_PAUSED"
     await api.post("/api/system/emergency-stop", json={"active": True})
     assert (await api.get("/api/settings")).json()["windows"]["on"] is False  # 해제해도 다시 켜야 한다
 

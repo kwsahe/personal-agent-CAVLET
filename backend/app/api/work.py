@@ -230,6 +230,12 @@ def list_tasks(limit: int = 50, kind: Literal["work", "chat", "all"] = "work") -
         return [_brief(t) for t in s.scalars(q if kind == "all" else q.where(Task.kind == kind))]
 
 
+def _can_take_over(t: Task) -> bool:
+    """멈춘 가상 데스크톱만 사용자가 이 화면에서 넘겨받는다. 이 PC 는 사용자가 이미 직접 쓰고 있다."""
+    on_docker = t.environment != "windows" and "gui" in t.capabilities and bool((t.checkpoint or {}).get("desktop"))
+    return on_docker and t.status in RESUMABLE
+
+
 @router.get("/tasks/{task_id}", summary="작업 상태·단계·결과")
 def get_task(task_id: str) -> dict[str, Any]:
     cfg = get_config()
@@ -270,7 +276,7 @@ def get_task(task_id: str) -> dict[str, Any]:
         and {"id": pending.id, "tool": pending.tool, "summary": pending.summary, "expires_at": pending.expires_at},
         "files": [{k: f[k] for k in ("id", "name", "size", "sha256", "mime")} for f in files],
         "screen": screen and {"id": screen.id, "size": screen.meta.get("size"), "at": screen.updated_at},
-        "can_control": "gui" in t.capabilities and bool(cp.get("desktop")) and t.status in RESUMABLE,
+        "can_control": _can_take_over(t),
         "cost": {
             "settled_micro": sum(c.actual_micro or 0 for c in calls if c.status == "SETTLED"),
             "held_micro": sum(c.reserved_micro for c in calls if c.status in ("RESERVED", "UNRECONCILED")),
@@ -415,7 +421,7 @@ async def control_desktop(task_id: str, body: DesktopIn) -> Response:
     with read() as s:
         _guard_start(s)
         t = _task(s, task_id)
-        if "gui" not in t.capabilities or not (t.checkpoint or {}).get("desktop") or t.status not in RESUMABLE:
+        if not _can_take_over(t):
             raise problem(409, "NOT_PAUSED", "작업을 잠시 멈춘 뒤에 직접 조작할 수 있습니다.")
     if body.action not in gui.MEMBERS:
         raise problem(422, "BAD_ACTION", "모르는 동작입니다.")

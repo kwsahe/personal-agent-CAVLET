@@ -430,6 +430,7 @@ def status() -> dict[str, Any]:
         stop = bool(get_setting(s, "emergency_stop", False))
         name = get_setting(s, "assistant_name", "Personal Agent")
         warning = get_setting(s, "budget_warning")
+        this_pc = bool(get_setting(s, "windows_control"))
         candidates = s.scalar(select(func.count()).select_from(Memory).where(Memory.status == "candidate"))
         last = s.scalar(
             select(Task.finished_at).where(Task.status == "COMPLETED").order_by(Task.finished_at.desc()).limit(1)
@@ -454,6 +455,7 @@ def status() -> dict[str, Any]:
         "state": "approval" if waiting else "working" if working else "done" if _recent(last) else "idle",
         "practice": bool(cl and cl.setup and ex and ex.setup),
         "emergency_stop": stop,
+        "windows_control": this_pc,
         "worker_alive": _worker_alive(),
         "active_tasks": sum(n for st, n in counts.items() if st not in TERMINAL),
         "waiting_approval": waiting,

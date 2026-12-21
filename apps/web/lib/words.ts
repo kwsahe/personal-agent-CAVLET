@@ -24,6 +24,15 @@ export const MEMORY_TYPE = { preference: "취향", semantic: "사실", episodic:
 
 export const ABILITY = { web: "웹 브라우저", gui: "가상 데스크톱" };
 
+/** 이 PC 를 다루는 방식 */
+export const INPUT = {
+  visible: { label: "마우스를 움직여 누르기", note: "커서가 화면에서 실제로 움직이고, 글은 키보드로 입력합니다." },
+  accessibility: {
+    label: "마우스를 움직이지 않고 누르기",
+    note: "단추와 칸을 Windows 접근성 기능으로 바로 다룹니다. 더 빠르지만 움직임이 보이지 않습니다.",
+  },
+};
+
 export const usd = (micro: number) => {
   return `$${(micro / 1_000_000).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
 };
