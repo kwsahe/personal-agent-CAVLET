@@ -1,6 +1,7 @@
 """K-EXAONE 추가 지시: 라우팅 · 장애 처리 · 개인정보 차단 · 비용 통제. 실제 API 는 부르지 않는다."""
 
 import json
+import re
 import time
 from datetime import date, timedelta
 
@@ -69,9 +70,9 @@ def team(ex=(), cl=()):
     return e, c, Worker(router=ModelRouter(claude=c, exaone=e))
 
 
-def pick(tid, messages=(), avoid=()):
+def pick(tid, messages=(), avoid=(), mode=None):
     return ModelRouter(*(FakeProvider([], plays=p) for p in ("claude", "exaone", "fake"))).pick(
-        get(tid), list(messages), list(avoid)
+        get(tid), list(messages), list(avoid), mode
     )
 
 
@@ -107,8 +108,11 @@ def test_manual_choice_is_never_replaced(both):
     assert pick(chat(model_choice="claude-sonnet-5-5")).model == "claude-sonnet-5-5"
     assert pick(make_task(model_choice=EXAONE, escalated=True)).model == EXAONE
     assert pick(chat(model_choice="practice-rules")).practice
+    # 직접 고르면 K-EXAONE 도 가상 데스크톱을 맡는다. 다만 화면 그림으로 시작한 작업을 도중에 이어받지는 못한다.
+    desk = make_task(caps=("gui",), model_choice=EXAONE)
+    assert pick(desk).desktop_mode == "accessibility"
     with pytest.raises(Unavailable) as e:
-        pick(make_task(caps=("gui",), model_choice=EXAONE))
+        pick(desk, mode="vision")
     assert e.value.code == "MODEL_UNSUITABLE"
     exaone_policy.hold("PAID", "유료")
     with pytest.raises(Unavailable) as e:
@@ -118,9 +122,8 @@ def test_manual_choice_is_never_replaced(both):
 
 def test_practice_only_when_nothing_is_connected(env, exaone, setenv):
     assert pick(chat()).model == EXAONE
-    with pytest.raises(Unavailable) as e:  # 화면 작업을 연습 규칙으로 몰래 바꾸지 않는다
-        pick(make_task(caps=("gui",)))
-    assert e.value.code == "NEEDS_CLAUDE"
+    r = pick(make_task(caps=("gui",)))  # 화면 작업을 연습 규칙으로 몰래 바꾸지 않고 글로 다루는 방식으로 맡긴다
+    assert (r.model, r.desktop_mode) == (EXAONE, "accessibility")
     assert pick(make_task(), IMAGE).model == EXAONE
     exaone_policy.hold("PAID", "유료")
     with pytest.raises(Unavailable):
@@ -192,6 +195,16 @@ async def test_long_limit_switches_at_once(both):
     e, c, w = team([limited(3600)], ["ok"])
     await drain(w)
     assert len(e.requests) == 1 and len(c.requests) == 1
+
+
+async def test_busy_server_is_retried_longer_but_not_forever(exaone):
+    tid = chat()
+    e, _, w = team([ProviderError("BUSY", "붐빔", billing="none")] * 6)
+    await drain(w)
+    for _ in range(5):
+        assert get(tid).status == "RETRY_WAIT"
+        await _wake(w, tid)
+    assert get(tid).status == "WAITING_USER" and len(e.requests) == 6
 
 
 async def test_no_endless_retry_without_claude(exaone):
@@ -504,6 +517,8 @@ def test_tool_history_round_trip():
     r = from_response(answer("tool_calls", tool_calls=[raw, raw], reasoning_content="열어 보자"))
     a, b = r.tool_uses
     assert a["input"] == {"url": "https://a.kr"} and a["id"] != b["id"] and r.stop_reason == "tool_use"
+    # 번호에 숫자가 이어지면 개인정보 검사가 주민등록번호로 본다. 2026-12-21 실제 작업이 이렇게 멈췄다.
+    assert not any(c.isdigit() for c in a["id"] + b["id"]) and re.fullmatch(r"[a-zA-Z0-9_-]+", a["id"])
     results = [
         {"type": "tool_result", "tool_use_id": x["id"], "content": [{"type": "text", "text": "ok"}]} for x in (a, b)
     ]
@@ -536,6 +551,7 @@ def test_odd_responses():
         (429, {}, {"retry-after": "1", "retry-after-ms": "630"}, "RATE_LIMIT", 0.63),
         (429, {}, {"retry-after": "7"}, "RATE_LIMIT", 7),
         (429, {}, {}, "RATE_LIMIT", 10),
+        (429, {"error": {"message": "service is busy, please retry later"}}, {}, "BUSY", None),
         (429, {}, {"retry-after": "1", "x-day-rate-limit": "9", "x-day-rate-limit-remaining": "0"}, "RATE_LIMIT", 3600),
         (401, {"result_code": 401, "description": "invalid"}, {}, "AUTH", None),
         (402, {}, {}, "PAID", None),

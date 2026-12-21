@@ -20,6 +20,11 @@ class ModelInfo:
     computer_use: bool
     paid: bool
     note: str
+    accessibility: bool = False  # 화면 그림 없이 요소 목록(글)으로 가상 데스크톱을 다룬다
+
+    @property
+    def desktop_mode(self) -> str | None:
+        return "vision" if self.computer_use else "accessibility" if self.accessibility else None
 
 
 EXAONE = "k-exaone"
@@ -31,7 +36,8 @@ MODELS = {
         ModelInfo(
             EXAONE, "exaone", "K-EXAONE", 1_048_576,
             vision=False, tools=True, structured_output=True, computer_use=False, paid=False,
-            note="글 전용. 무료 제공 중이며 개인의 비상업 용도로만 쓸 수 있습니다.",
+            note="글 전용. 무료 제공 중이며 개인의 비상업 용도로만 쓸 수 있습니다. 가상 데스크톱은 글로 다룹니다.",
+            accessibility=True,
         ),
         ModelInfo(
             "claude-haiku-5-5", "claude", "Claude Haiku 5.5", 1_000_000,

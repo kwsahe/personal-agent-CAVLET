@@ -32,14 +32,16 @@ from app.providers.base import ModelRequest, ProviderError
 from app.providers.exaone_policy import SHORT_WAIT
 from app.providers.models import label
 from app.providers.router import Route, Router, Unavailable
-from app.tools import files, gui, registry
+from app.tools import desktop, files, gui, registry
 from app.tools.base import Tool, ToolContext, ToolResult, fail
 from app.tools.browser import VIEW
+from app.tools.ui_driver import UiError
 
 SKIPPED = "Not executed: an earlier computer action in this turn failed."  # 공식 문서가 정한 문구
 HISTORY = 12
 MAX_RETRY = 2
-TRANSIENT = ("RATE_LIMIT", "CONNECTION", "TOKEN_COUNT_FAILED", "SERVER", "TIMEOUT")
+MAX_BUSY_RETRY = 5  # 무료 서버가 붐비는 일은 잦다(2026-12-20 실측 3번에 1번). 10초씩 늘려 가며 기다린다
+TRANSIENT = ("RATE_LIMIT", "BUSY", "CONNECTION", "TOKEN_COUNT_FAILED", "SERVER", "TIMEOUT")
 TERMINAL = ("COMPLETED", "FAILED", "CANCELLED")
 ACTIVE = ("PLANNING", "RUNNING", "VERIFYING")
 TOOL_SECONDS = 180  # 도구 하나가 쓸 수 있는 시간
@@ -54,6 +56,20 @@ ACTION_LABEL = {
     "browser_screenshot": "화면 찍기",
     "browser_download": "파일 내려받기",
     "desktop_open_app": "프로그램 열기",
+    "desktop_list_applications": "프로그램 목록 보기",
+    "desktop_launch_application": "프로그램 열기",
+    "desktop_get_active_window": "지금 창 확인",
+    "desktop_get_ui_tree": "화면 요소 읽기",
+    "desktop_find_element": "화면에서 찾기",
+    "desktop_invoke_element": "누르기",
+    "desktop_set_text": "글쓰기",
+    "desktop_read_text": "화면의 글 읽기",
+    "desktop_select_item": "고르기",
+    "desktop_scroll": "화면 넘기기",
+    "desktop_press_key": "키 누르기",
+    "desktop_focus_window": "창 바꾸기",
+    "desktop_close_window": "창 닫기",
+    "desktop_refresh_state": "화면 다시 읽기",
     "files_write": "파일 저장",
     "files_read": "파일 읽기",
     "memory_remember": "기억하기",
@@ -82,9 +98,10 @@ class Stop(Exception):
     not_before: str | None = None
 
 
-def describe(name: str, args: dict[str, Any]) -> str:
+def describe(name: str, args: dict[str, Any], target: str = "") -> str:
     label = ACTION_LABEL.get(name, "누르기" if "click" in name else name)
-    what = args.get("url") or args.get("name") or args.get("title") or args.get("app") or args.get("text") or ""
+    keys = ("application", "url", "name", "title", "app", "text")
+    what = target or next((args[k] for k in keys if args.get(k)), "")
     if not what and args.get("coordinate"):
         what = f"({args['coordinate'][0]}, {args['coordinate'][1]})"
     what = " ".join(str(what).split())
@@ -150,11 +167,11 @@ class Runner:
         cfg = get_config()
         self.task, self.router, self.backend, self.runtime = task, router, backend, runtime
         self.gui = "gui" in task.capabilities
-        self.tools = registry.for_task(task.kind, task.capabilities)
+        self.cp: dict[str, Any] = task.checkpoint or {}
+        self.tools = registry.for_task(task.kind, task.capabilities, self.cp.get("desktop_mode"))
         self.max_actions = cfg.max_gui_actions if self.gui else cfg.max_tool_actions
         self.max_seconds = cfg.max_gui_task_seconds if self.gui else cfg.max_task_seconds
         self.cap_usd = cfg.budget_gui_task_usd if self.gui else cfg.budget_task_usd
-        self.cp: dict[str, Any] = task.checkpoint or {}
         self._t0 = awake_seconds()
 
     # ── 시작과 끝 ────────────────────────────────────────────
@@ -212,6 +229,7 @@ class Runner:
             "memories": [{"id": m.id, "content": m.content} for m in memories],
             "last_url": None,
             "desktop": False,
+            "desktop_mode": None,  # vision(화면 그림) 또는 accessibility(글). 처음 고른 모델로 정해지고 바뀌지 않는다
             "gui_failed": False,
             "practice": None,  # 연습 모드로 시작한 작업인지. 도중에 바뀌지 않는다
             "avoid": [],  # 이 작업에서 더 쓰지 않을 공급자
@@ -319,12 +337,15 @@ class Runner:
             self.cp["notes"].append(
                 "[안내] 모델 호출이 2번 남았습니다. 꼭 필요한 저장만 하고 다음 차례에 답을 마무리하세요."
             )
+        # 요소를 하나씩 누르는 방식은 행동을 빨리 쓴다. 얼마나 남았는지 알아야 묶거나 줄일 수 있다.
+        if self.by_text and left > 1 and (acts := self.max_actions - self.cp["actions"]) <= 10:
+            self.cp["notes"].append(f"[안내] 행동이 {acts}번 남았습니다. 저장에 쓸 행동을 남겨 두세요.")
         self._flush_notes()
         self._forget_changed_memories()
         route = self._pick()
         request = ModelRequest(
             model=route.model,
-            system=prompts.CHAT if self.task.kind == "chat" else prompts.WORK,
+            system=prompts.CHAT if self.task.kind == "chat" else prompts.work(self.cp.get("desktop_mode")),
             messages=self._hydrate(self.cp["messages"]),
             tools=registry.definitions(self.tools),
             max_tokens=cfg.exaone_max_output_tokens if route.provider.restricted else cfg.max_output_tokens,
@@ -384,19 +405,39 @@ class Runner:
     def _pick(self) -> Route:
         practice = self.cp.get("practice")
         try:
-            route = self.router.pick(self.task, self.cp["messages"], self.cp.get("avoid", []))
+            # 방식을 적어 두기 전(2026-12 이전)에 데스크톱을 켠 작업은 화면 그림으로 하던 일이다.
+            mode = self.cp.get("desktop_mode") or ("vision" if self.cp.get("desktop") else None)
+            route = self.router.pick(self.task, self.cp["messages"], self.cp.get("avoid", []), mode)
             if practice is False and route.practice:
                 raise Unavailable("MODEL_UNAVAILABLE", "이 작업을 하던 AI 모델의 연결이 꺼졌습니다.")
         except Unavailable as e:
             raise Stop("PAUSED_POLICY", e.code, f"{e.message} 해결한 뒤 '이어서 하기'를 눌러 주세요.") from e
         self.cp["practice"] = route.practice
+        if self.gui and mode is None:
+            self.cp["desktop_mode"] = route.desktop_mode
+            self.tools = registry.for_task(self.task.kind, self.task.capabilities, route.desktop_mode)
         return route
+
+    @property
+    def by_text(self) -> bool:
+        """가상 데스크톱을 글로 다루는 작업인지."""
+        return self.cp.get("desktop_mode") == "accessibility"
+
+    def _can_switch(self) -> bool:
+        """막히면 Claude 로 이어 갈 수 있는지. 글로 다루던 가상 데스크톱은 자동으로 넘기지 않는다.
+
+        넘기는 방식(Hybrid)은 enable_hybrid_desktop 자리만 있고 켤 수 없다. 켜려면 여기서 desktop_mode 를
+        vision 으로 바꾸고 화면을 한 장 찍어 이어 주어야 한다.
+        """
+        if self.by_text and not get_config().enable_hybrid_desktop:
+            return False
+        return self.router.can_switch(self.task)
 
     def _switch(self, route: Route, e: ProviderError) -> bool:
         """K-EXAONE 이 막히면 이 작업은 Claude 로 이어 간다. 예산 한도는 그대로 적용된다."""
-        if route.provider.name != "exaone" or e.code == "EMERGENCY_STOP" or not self.router.can_switch(self.task):
+        if route.provider.name != "exaone" or e.code == "EMERGENCY_STOP" or not self._can_switch():
             return False
-        if e.code in TRANSIENT and self.cp["retries"] < MAX_RETRY and (e.retry_after or 0) <= SHORT_WAIT:
+        if self._may_retry(e) and (e.retry_after or 0) <= SHORT_WAIT:
             return False  # 먼저 잠깐 기다렸다 다시 해 본다
         self._give_up_exaone(e.message)
         self._step("model", None, "FAILED", e.code)
@@ -409,6 +450,9 @@ class Runner:
         self.cp["retries"] = 0
         emit(self.task.id, "model_switched", text=f"{why} 이 작업은 Claude로 이어 갑니다.")
 
+    def _may_retry(self, e: ProviderError) -> bool:
+        return e.code in TRANSIENT and self.cp["retries"] < (MAX_BUSY_RETRY if e.code == "BUSY" else MAX_RETRY)
+
     def _provider_stop(self, route: Route, e: ProviderError) -> Stop:
         self._step("model", None, "FAILED", e.code)
         if e.billing != "none":
@@ -420,7 +464,7 @@ class Runner:
             )
         self.cp["model_calls"] -= 1
         if e.code in TRANSIENT:
-            if self.cp["retries"] < MAX_RETRY:
+            if self._may_retry(e):
                 self.cp["retries"] += 1
                 wait = e.retry_after or 10 * self.cp["retries"]
                 return Stop("RETRY_WAIT", e.code, f"{e.message} 잠시 뒤 다시 해 봅니다.", now_iso(wait))
@@ -471,7 +515,10 @@ class Runner:
         block = self.cp["pending"][0]
         name, args = block["name"], block.get("input") or {}
         tool = self.tools.get(name)
-        ctx = ToolContext(self.task.id, self.task.conversation_id, self.task.domains, self.runtime)
+        ctx = ToolContext(
+            self.task.id, self.task.conversation_id, self.task.domains, self.runtime,
+            turn=self.cp["model_calls"], last=len(self.cp["pending"]) == 1,
+        )  # fmt: skip
 
         result: ToolResult | None = None
         parsed: Any = None
@@ -483,6 +530,11 @@ class Runner:
             result = fail("UNKNOWN_TOOL", f"쓸 수 없는 도구입니다: {name}")
         elif tool.toolset and self.cp["gui_failed"]:
             result = fail("SKIPPED", SKIPPED)
+        elif self.by_text and tool.capability == "gui" and tool.risk_level != "LOW" and self.cp["gui_failed"]:
+            result = fail(
+                "SKIPPED",
+                "앞의 행동이 되지 않았거나 그사이 화면이 달라져 하지 않았습니다. 지금 화면을 보고 다시 정하세요.",
+            )
         elif (broken := self._interrupted(block["id"], tool)) is not None:
             result = broken
         else:
@@ -527,11 +579,13 @@ class Runner:
         d = await tool.assess(parsed, ctx)
         if d.action == "block":
             emit(self.task.id, "blocked", tool=tool.name, code=d.code, reason=d.reason)
-            return fail(d.code, d.reason)
+            return self._refused(tool, parsed, d.code, d.reason)
         if d.action == "ask":
             state = policy.lookup(self.task.id, tool.name, d.params)
             if state == "REJECTED":
-                return fail("USER_REJECTED", "사용자가 허락하지 않았습니다. 같은 요청을 되풀이하지 마세요.")
+                return self._refused(
+                    tool, parsed, "USER_REJECTED", "사용자가 허락하지 않았습니다. 같은 요청을 되풀이하지 마세요."
+                )
             if state != "APPROVED":
                 if state != "PENDING":
                     policy.request(self.task.id, tool.name, d)
@@ -542,6 +596,7 @@ class Runner:
                 return await self._authorize_and_run(block, tool, parsed, ctx)
 
         self.cp["actions"] += 1
+        text = describe(tool.name, block.get("input") or {}, d.summary.get("target", "") if self.by_text else "")
         with write() as s:
             s.add(
                 ToolRun(
@@ -552,8 +607,7 @@ class Runner:
                 )
             )
             emit_in(
-                s, self.task.id, "action", tool=tool.name, text=describe(tool.name, block.get("input") or {}),
-                count=self.cp["actions"], limit=self.max_actions,
+                s, self.task.id, "action", tool=tool.name, text=text, count=self.cp["actions"], limit=self.max_actions,
             )  # fmt: skip
         self._save()
         try:
@@ -561,6 +615,13 @@ class Runner:
         except Exception as e:  # 도구 하나의 오류가 작업 전체를 죽이지 않게 한다
             unknown = "unknown" if tool.side_effect else "none"
             return fail("TOOL_ERROR", f"도구 오류: {type(e).__name__}: {str(e)[:200]}", side_effect_status=unknown)
+
+    def _refused(self, tool: Tool, parsed: Any, code: str, reason: str) -> ToolResult:
+        r = fail(code, reason)
+        if self.by_text:  # 요소 번호만 바꿔 막힌 일을 되풀이하는 것을 알아본다
+            args = {k: v for k, v in parsed.model_dump().items() if not k.endswith("_id")}
+            r.signature = f"{code}:{reason}:{json.dumps(args, ensure_ascii=False, sort_keys=True)}"
+        return r
 
     def _interrupted(self, tool_use_id: str, tool: Tool) -> ToolResult | None:
         """이전 실행이 이 도구를 실행하던 중 끊겼는지 본다. 읽기 도구는 그냥 다시 실행한다."""
@@ -583,6 +644,8 @@ class Runner:
             )
         if tool.toolset:
             return fail("INTERRUPTED", "실행 중 끊겼습니다. screenshot 으로 지금 화면을 먼저 확인하세요.")
+        if self.by_text and tool.capability == "gui" and tool.risk_level != "LOW":
+            return fail("INTERRUPTED", "실행 중 끊겼습니다. desktop_refresh_state 로 지금 화면을 먼저 확인하세요.")
         if run.status == "STARTED":
             with write() as s:
                 s.get_one(ToolRun, run.id).status = "FAILED"
@@ -678,7 +741,9 @@ class Runner:
             if self.cp["desktop"]:
                 self.cp["notes"].append("[안내] 가상 데스크톱이 새로 켜졌습니다. 이전에 열어 둔 창과 파일은 없습니다.")
             self.cp["desktop"] = True
-        if not r.ok or r.image or tool.name in ("browser_get_text", "browser_get_elements"):
+        if not r.ok or r.image or (self.by_text and tool.capability == "gui" and tool.risk_level == "LOW"):
+            return
+        if tool.name in ("browser_get_text", "browser_get_elements"):
             return
         with contextlib.suppress(Exception):  # 미리보기 실패가 작업을 막지는 않는다
             if tool.capability == "web" and b and b.page and b.page.url.startswith("http"):
@@ -705,10 +770,12 @@ class Runner:
         return {"type": "image", "_file": rel, "_size": list(size)}
 
     def _detect_loop(self, name: str, args: dict[str, Any], r: ToolResult) -> None:
-        body = json.dumps([name, args, r.data, r.error_code], ensure_ascii=False, sort_keys=True, default=str)
+        # 가상 데스크톱의 요소 번호는 볼 때마다 달라진다. 도구가 준 값으로 실제로 같은 일인지 본다.
+        same = [name, r.signature] if r.signature else [name, args, r.data, r.error_code]
+        body = json.dumps(same, ensure_ascii=False, sort_keys=True, default=str)
         recent = self.cp["recent"] = [*self.cp["recent"], hashlib.sha256(body.encode()).hexdigest()[:16]][-8:]
         if (len(recent) >= 4 and len(set(recent[-4:])) == 1) or (len(recent) == 8 and len(set(recent)) <= 2):
-            if self.cp.get("last_provider") == "exaone" and self.router.can_switch(self.task):
+            if self.cp.get("last_provider") == "exaone" and self._can_switch():
                 self.cp["recent"] = []
                 self.cp["notes"].append(
                     "[안내] 같은 행동이 되풀이되었습니다. 지금까지의 결과를 보고 다른 방법을 쓰세요."
@@ -730,11 +797,17 @@ class Runner:
         """가상 데스크톱에 저장된 파일을 꺼낸다."""
         if not (self.gui and self.cp["desktop"]):
             return
-        desktop = await self.runtime.desktop()
+        d = await self.runtime.desktop()
         try:
-            await desktop.start()  # 프로그램을 다시 켠 뒤라면 켜져 있던 데스크톱을 이어받는다
-            evidence, skipped = await gui.export_files(desktop)
-        except (gui.SandboxError, TimeoutError) as e:
+            await d.start()  # 프로그램을 다시 켠 뒤라면 켜져 있던 데스크톱을 이어받는다
+            if self.by_text:
+                given = await desktop.given_files(d)
+                evidence, skipped = await gui.export_files(d, given)
+                names = [path.rpartition("/")[2] for path in given]
+                evidence += [{"kind": "given", "names": names}, await desktop.final_windows(d)]
+            else:
+                evidence, skipped = await gui.export_files(d)
+        except (gui.SandboxError, UiError, TimeoutError) as e:
             emit(self.task.id, "action_failed", tool="export", code="EXPORT_FAILED", text=str(e))
             return
         self.cp["evidence"] += evidence

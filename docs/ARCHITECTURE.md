@@ -37,7 +37,7 @@ stateDiagram-v2
   PLANNING --> RUNNING: 도구 사용
   RUNNING --> WAITING_APPROVAL: 승인 필요
   WAITING_APPROVAL --> QUEUED: 승인·거절
-  RUNNING --> RETRY_WAIT: 일시 오류(최대 2번)
+  RUNNING --> RETRY_WAIT: 일시 오류(최대 2번, 서버 혼잡은 5번)
   RETRY_WAIT --> PLANNING
   RUNNING --> WAITING_USER: 질문·불확실
   RUNNING --> PAUSED_BUDGET: 한도
@@ -66,7 +66,8 @@ stateDiagram-v2
 | 대화, 의도 파악, 계획, 기억 정리 | K-EXAONE | 무료, 글로 충분함 |
 | 글로 읽는 웹 작업 | K-EXAONE | DOM을 글로 바꿔 줌 |
 | 화면 그림을 봐야 할 때 | Claude Haiku 5.5 | K-EXAONE은 글 전용 |
-| 가상 데스크톱 | Claude Haiku 5.5 | 공식 컴퓨터 사용 도구가 필요함 |
+| 가상 데스크톱, Claude를 연결했을 때 | Claude Haiku 5.5 | 화면 그림을 보고 공식 컴퓨터 사용 도구로 조작함 |
+| 가상 데스크톱, Claude가 없거나 K-EXAONE을 골랐을 때 | K-EXAONE | 화면을 글(요소 목록)로 바꿔 줌. 막혀도 Claude로 넘기지 않음 |
 | 점검을 통과하지 못해 다시 할 때 | Claude Sonnet 5.5 | 작업당 한 번만 |
 | K-EXAONE이 막혔을 때 | Claude Haiku 5.5 | 일시 오류는 두 번 다시 해 본 뒤, 60초 넘게 기다려야 하면 바로 |
 
@@ -74,6 +75,7 @@ stateDiagram-v2
 - K-EXAONE은 연결 확인에서 실제 도구 호출과 구조화 출력이 검증된 뒤에만 자동 선택에 들어간다. `{"name": "browser_open_url"}`처럼 글로 적은 JSON은 도구 호출로 치지 않는다.
 - 사용자가 직접 고른 모델은 바꾸지 않는다. 쓸 수 없으면 멈추고 이유를 말한다.
 - Claude로 넘어갈 때도 작업·하루·누적 한도는 그대로 적용된다.
+- K-EXAONE 서버는 우리 한도가 남아 있어도 붐비면 429로 거절한다(`service is busy`). 이때는 10초씩 늘려 가며 최대 5번 다시 해 본다. 까닭은 일꾼 로그에 남는다.
 - K-EXAONE은 1초에 1번만 받는다. 서버와 일꾼이 이 한도를 나눠 쓰므로 다음 차례를 DB에 적고, `gateway`가 보내기 직전에 그때까지(보통 1.2초 이내) 기다린다.
 - 고른 이유는 호출마다 `model_calls.route_reason`에 남는다.
 - 둘 다 연결되지 않았으면 연습 모드(`FakeProvider`)로 움직인다. 실제 모델로 시작한 작업이 도중에 연습 모드로 바뀌는 일은 없다.
@@ -112,8 +114,36 @@ flowchart TD
 | 어디서 | Windows에서 Playwright Chromium | Docker 컨테이너(Xvfb) |
 | 프로필 | 비서 전용. 개인 Chrome과 따로 | 작업마다 새로 만들고 지움 |
 | 네트워크 | 접속 관문을 지나 공개 주소만 | 없음 |
-| 모델이 보는 것 | 글로 바꾼 페이지, 필요할 때만 그림 | 화면 그림 |
+| 모델이 보는 것 | 글로 바꾼 페이지, 필요할 때만 그림 | Claude는 화면 그림, K-EXAONE은 요소 목록(글) |
 | 파일 | 승인 받고 작업 폴더로 | 끝날 때 `/work`의 파일을 검사해 가져옴 |
+
+### 글로 다루는 가상 데스크톱
+
+K-EXAONE은 그림을 보지 못한다. 그래서 컨테이너 안의 도우미가 접근성 정보(AT-SPI)를 읽어 지금 창을 글로 바꾼다. 자세한 내용과 시험 결과는 [EXAONE_COMPUTER_USE.md](EXAONE_COMPUTER_USE.md)에 있다.
+
+```mermaid
+sequenceDiagram
+  participant M as K-EXAONE
+  participant H as 실행기 (harness.py)
+  participant P as 도구와 정책 (desktop.py)
+  participant U as 컨테이너 (ui.py)
+  M->>H: 누르기 s3-12
+  H->>P: 입력 모양 검사 뒤 판정 요청
+  P->>U: s3-12가 무엇인가
+  U-->>P: 단추 "Replace", 질문 창, 본문 지문
+  alt 막아야 하는 일
+    P-->>M: 하지 않음 + 까닭 + 지금 화면
+  else 덮어쓰기·삭제
+    P-->>H: 사용자 승인을 기다림
+  else 괜찮은 일
+    P->>U: 누르기
+    U-->>M: 바뀐 화면 s4
+  end
+```
+
+- 요소 번호는 화면마다 새로 매긴다. 모델이 받은 마지막 화면의 번호가 아니고 그사이 화면이 바뀌었으면 거절하고 지금 화면을 준다.
+- 두 방식의 도구는 섞이지 않는다. 글로 다룰 때는 파일을 바로 쓰는 도구도 빠진다. 문서는 프로그램으로 만들어야 한다.
+- 예전 작업이 만든 글 파일은 `/work/이전결과`에 복사해 넣는다. PC 폴더를 연결하지 않으므로 원본은 바뀌지 않는다.
 
 ## 장치 경계
 
@@ -128,9 +158,9 @@ flowchart TD
 | `backend/app/agents` | 실행 루프, 안내문, 점검, 장치 경계 |
 | `backend/app/providers` | `claude`, `exaone`, `fake`, 라우터, 전송 검사, 약관·키 관리 |
 | `backend/app/budget` | 단가표, 장부, 호출 관문 |
-| `backend/app/tools` | 브라우저, 접속 관문, 가상 데스크톱, 파일 |
+| `backend/app/tools` | 브라우저, 접속 관문, 가상 데스크톱(`gui` 그림, `desktop` 글, `ui_driver` 화면을 읽고 조작하는 장치의 경계), 파일 |
 | `backend/app/memory` | 기억 저장과 검색 |
 | `backend/app/worker` | 작업 가져오기, 복구, 청소 |
 | `backend/app/api` | HTTP와 SSE. 명세는 실행 중 `/openapi.json` |
-| `sandbox` | 가상 데스크톱 이미지 |
+| `sandbox` | 가상 데스크톱 이미지. `ui.py`가 컨테이너 안에서 접근성 정보를 읽고 조작한다 |
 | `data`, `workspace`, `backups` | 기록, 결과, 백업. Git에 올리지 않는다 |
