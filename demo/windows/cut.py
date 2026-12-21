@@ -1,23 +1,25 @@
 # ruff: noqa: E501 (화면 문구는 한 줄로 둔다)
-"""film.py 가 찍은 것으로 시연 영상을 만든다. 사용법: .venv\\Scripts\\python.exe demo\\windows\\cut.py [demo|shorts]
+"""film.py 가 찍은 것으로 시연 영상을 만든다. 사용법: .venv\\Scripts\\python.exe demo\\windows\\cut.py [demo|shorts|gif]
 
 만드는 방법과 디자인은 demo/exaone/edit.py 를 그대로 쓴다. 시각, 호출 수, 비용, 자막은 모두 실행 기록에서 읽는다.
 여기서는 문구를 바꾸고, 개인 폴더 이름이 보일 수 있는 자리를 가린다.
 """
 
 import json
+import subprocess
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "exaone"))
 import edit as E  # noqa: E402, N812
 
 VEIL = (43, 48, 46)  # 가림막 색
-SPAN = 0.12  # 창이 뜨고 사라지는 순간에는 가림막을 이만큼 먼저 치고 늦게 걷는다(초)
+SPAN = 0.12  # 창이 뜨기 이만큼 전에 가림막을 친다(초)
+HOLD = 0.6  # 창이 사라졌다고 기록된 뒤 이만큼 더 가린다. Windows 가 창을 0.4초쯤 걸려 서서히 지운다
 
 
 class Take(E.Take):
@@ -48,12 +50,21 @@ class Desktop(E.Desktop):
         """가릴 자리와, 그 위에 내내 겹쳐 있던 창들."""
         got: dict[tuple, set] = {}
         for a, b, rows in self.covers:
-            if a <= t + SPAN and b >= t - SPAN:
+            if a <= t + SPAN and b >= t - HOLD:
                 for r, over in rows:
                     if min(r[2:]) < 4:  # 아직 그려지지 않은 목록
                         continue
                     got[r] = got[r] & set(over) if r in got else set(over)
         return got
+
+    def listed(self, t: float) -> list[tuple]:
+        """이때 창이 떠 있다고 기록된 자리. 앞뒤 여유는 뺀다."""
+        return [r for a, b, rows in self.covers if a <= t < b for r, over in rows if min(r[2:]) >= 4 and not over]
+
+    def box(self, r: tuple) -> tuple:
+        k = self.size[0] / E.SRC[0]
+        x, y, w, h = r
+        return round(x * k), round(y * k), round((x + w) * k), round((y + h) * k)
 
     def at(self, t: float) -> Image.Image | None:
         img = super().at(t)
@@ -65,7 +76,7 @@ class Desktop(E.Desktop):
             self.src, self.key, self.out = img, key, img.copy()
             k = self.size[0] / E.SRC[0]
             for (x, y, w, h), over in key:
-                box = tuple(round(v * k) for v in (x, y, x + w, y + h))
+                box = self.box((x, y, w, h))
                 full = Image.new("RGB", (max(1, box[2] - box[0]), max(1, box[3] - box[1])), VEIL)
                 if full.width > 120 and full.height > 80:
                     ImageDraw.Draw(full).multiline_text((14, 14), "개인 폴더\n목록 가림", font=E.font(20, 500), fill=E.SOFT, spacing=6)
@@ -94,24 +105,51 @@ E.NOTICE = (
 
 
 def check(stem: str) -> str:
-    """가릴 자리가 정말 가려졌는지 0.1초마다 그림으로 확인한다. 하나라도 비치면 영상을 만들지 않는다."""
+    """가릴 자리가 모든 프레임에서 정말 가려졌는지 그림으로 확인한다. 하나라도 비치면 영상을 만들지 않는다.
+
+    창은 기록에서 사라진 뒤에도 화면에 잠시 남는다. 그래서 걷은 뒤에도 가렸던 그림이 보이는지, 아직 지워지는 중인지 본다.
+    """
     take, size = Take(stem), (1200, 900)
-    d, k, seen = Desktop(take, size), size[0] / E.SRC[0], 0
-    t = take.start
+    d, k, seen, t = Desktop(take, size), size[0] / E.SRC[0], 0, take.start
+    was: dict[tuple, Image.Image] = {}  # 가렸던 자리의 마지막 모습
+    bare: dict[tuple, tuple[float, Image.Image]] = {}  # 걷은 때와 그때의 모습
+
+    def differ(a: Image.Image, b: Image.Image) -> float:
+        h = ImageChops.difference(a, b).convert("L").histogram()
+        return sum(h[24:]) / sum(h)
+
+    def stop(why: str) -> None:
+        d.p.kill()
+        raise SystemExit(f"{stem}: {t - take.start:.2f}초에 {why}")
+
     while t < take.last_live:
         im = d.at(t)
-        for (x, y, w, h), over in d.hidden(min(t, take.last_live)).items() if im else ():
+        now = d.hidden(t) if im else {}
+        for (x, y, w, h), over in now.items():
             # 네 귀와 가운데에서 겹친 창이 없는 점은 모두 가림막 색이어야 한다. 글씨가 있는 왼쪽 위는 뺀다
             for fx, fy in ((0.97, 0.03), (0.97, 0.97), (0.03, 0.97), (0.5, 0.6), (0.8, 0.5)):
                 px, py = x + w * fx, y + h * fy
                 if not (0 <= px < E.SRC[0] - 2 and 0 <= py < E.SRC[1] - 2) or any(ox - 2 <= px <= ox + ow + 2 and oy - 2 <= py <= oy + oh + 2 for ox, oy, ow, oh in over):
                     continue
                 if im.getpixel((int(px * k), int(py * k))) != VEIL:
-                    raise SystemExit(f"{stem}: {t - take.start:.1f}초에 가려지지 않은 자리가 있습니다.")
+                    stop("가려지지 않은 자리가 있습니다.")
                 seen += 1
-        t += 0.1
+        for r in d.listed(t) if im else ():
+            was[r] = d.src.crop(d.box(r))
+        for r, old in was.items() if im else ():
+            x, y, w, h = r
+            if any(x < X + W and X < x + w and y < Y + H and Y < y + h for X, Y, W, H in now):
+                bare.pop(r, None)
+                continue
+            new = im.crop(d.box(r))
+            if differ(new, old) < 0.004:
+                stop("가렸던 목록이 다시 보입니다.")
+            since, first = bare.setdefault(r, (t, new))
+            if t - since < 0.4 and differ(new, first) > 0.004:
+                stop("창이 지워지는 중에 가림막을 걷었습니다.")
+        t += 1 / 30
     d.p.kill()
-    return f"{stem}: 가림막 {seen}곳 확인"
+    return f"{stem}: 가림막 {seen}곳, 걷은 뒤 {len(was)}자리 확인"
 
 
 def wide(job: tuple[str, int]) -> Path:
@@ -122,8 +160,21 @@ def tall(job: tuple) -> Path:
     return E.tall_scene(job)
 
 
+def gif(name: str, a: float, b: float) -> str:
+    """가림막 검사를 통과한 시연 영상의 한 구간을 README 에 넣을 GIF 로 바꾼다. 속도는 그대로 둔다."""
+    out = HERE.parent.parent / "docs/media" / f"{name}.gif"
+    out.parent.mkdir(exist_ok=True)
+    look = "fps=8,scale=960:-1:flags=lanczos,split[x][y];[x]palettegen=max_colors=96:stats_mode=full[p];[y][p]paletteuse=dither=none:diff_mode=rectangle"
+    src = HERE / "edited/CAVLET_Windows_EXAONE_Demo.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(a), "-to", str(b), "-i", src, "-filter_complex", look, out], check=True)
+    return f"{out.name}: {b - a:.1f}초, {out.stat().st_size / 1e6:.1f}MB"
+
+
 def main(what: str) -> None:
     pick = json.loads((HERE / "cuts.json").read_text("utf-8"))
+    if what == "gif":
+        print(*(gif(*g) for g in pick["gif"]), sep="\n")
+        return
     takes = [Take(s) for s, _ in pick["demo"]]
     with ProcessPoolExecutor(3) as pool:
         print(*pool.map(check, sorted({s for s, _ in pick["demo"] + pick["shorts"]})), sep="\n", flush=True)
