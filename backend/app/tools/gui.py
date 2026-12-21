@@ -8,6 +8,7 @@ import base64
 import hashlib
 import io
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -15,12 +16,11 @@ from PIL import Image
 from pydantic import Field
 
 from app.core.config import get_config
-from app.core.policy import ALLOW, Decision
-from app.memory.store import SensitiveContent, check_sensitive
+from app.core.policy import Decision
 from app.tools import files
-from app.tools.base import Args, Tool, ToolContext, ToolResult, _always, fail
+from app.tools.base import Args, Tool, ToolContext, ToolResult, fail
 
-IMAGE = "personal-agent-sandbox:2"
+IMAGE = "personal-agent-sandbox:3"
 SCREEN = (1024, 768)
 MAX_EXPORT = 10
 EXPORT_LIMIT = 5 * 1024 * 1024
@@ -32,6 +32,9 @@ RUN_ARGS = (
     "--tmpfs /tmp:size=64m,mode=1777 --tmpfs /work:size=64m,uid=1000,gid=1000 "
     "--tmpfs /home/agent:size=256m,uid=1000,gid=1000 --label app=personal-agent"
 ).split()
+
+
+Xdo = Callable[..., Awaitable[Any]]  # xdotool 에 줄 인자를 받아 마우스와 키보드를 움직인다
 
 
 class SandboxError(Exception):
@@ -193,13 +196,15 @@ class Desktop:
         out = await self.exec("sh", "-c", "xdotool search --onlyvisible --name . 2>/dev/null || true")
         return set(out.decode().split())
 
-    async def type_text(self, text: str) -> None:
-        if text.isascii() and len(text) <= 60 and "\n" not in text:
-            await self.xdo("type", "--delay", "15", "--", text)
+    async def type_text(self, text: str, xdo: Xdo | None = None) -> None:
+        xdo = xdo or self.xdo
+        if text.isascii() and text.isprintable() and len(text) <= 60:
+            await xdo("type", "--delay", "15", "--", text)
             return
         # 한글과 긴 글은 키보드 배열에 없는 글자가 있어 가상 데스크톱 안의 클립보드로 붙여 넣는다.
+        # 줄바꿈과 탭도 그렇게 넣는다. 키로 보내면 글자가 아니라 단추를 누르고 초점을 옮기는 일이 된다.
         await self.exec("sh", "-c", "xclip -selection clipboard -i >/dev/null 2>&1", stdin=text.encode())
-        await self.xdo("key", "--clearmodifiers", "ctrl+v")
+        await xdo("key", "--clearmodifiers", "ctrl+v")
         await asyncio.sleep(0.2)
 
     async def list_files(self, deep: bool = False) -> list[tuple[str, int]]:
@@ -272,7 +277,7 @@ async def export_files(desktop: Desktop, given: dict[str, str] | None = None) ->
 
 
 class OpenAppArgs(Args):
-    app: Literal["editor", "files", "browser"]
+    app: Literal["editor", "files", "calculator", "browser"]
 
 
 class Empty(Args):
@@ -323,9 +328,13 @@ def _check(p: Point) -> tuple[str, str]:
     return str(p[0]), str(p[1])
 
 
-async def act(d: Desktop, name: str, a: Any) -> ToolResult:
-    """한 가지 동작. 작업 실행기와 사용자의 직접 조작이 같은 함수를 쓴다."""
+async def act(d: Desktop, name: str, a: Any, xdo: Xdo | None = None) -> ToolResult:
+    """한 가지 동작. 작업 실행기와 사용자의 직접 조작이 같은 함수를 쓴다.
+
+    작업 실행기는 판정한 화면에서만 움직이는 xdo 를 준다. 사용자의 직접 조작은 판정하지 않는다.
+    """
     await d.start()
+    xdo = xdo or d.xdo
     if name == "screenshot":
         png = await d.screenshot()
         return ToolResult(
@@ -339,11 +348,11 @@ async def act(d: Desktop, name: str, a: Any) -> ToolResult:
         await asyncio.sleep(min(a.duration, 10))
         return ToolResult(True)
     if name == "type":
-        await d.type_text(a.text)
+        await d.type_text(a.text, xdo)
     elif name == "key":
-        await d.xdo("key", "--clearmodifiers", "--repeat", str(a.repeat), "--delay", "40", keyspec(a.text))
+        await xdo("key", "--clearmodifiers", "--repeat", str(a.repeat), "--delay", "40", keyspec(a.text))
     elif name == "mouse_move":
-        await d.xdo("mousemove", "--sync", *_check(a.coordinate))
+        await xdo("mousemove", "--sync", *_check(a.coordinate))
     else:
         held = keyspec(a.text) if a.text else ""
         cmd: list[str] = ["keydown", held] if held else []
@@ -376,7 +385,7 @@ async def act(d: Desktop, name: str, a: Any) -> ToolResult:
                     "triple_click": ("1", "3"),
                 }[name]
                 cmd += ["click", "--repeat", times, "--delay", "80", button]
-        await d.xdo(*cmd, *(["keyup", held] if held else []))
+        await xdo(*cmd, *(["keyup", held] if held else []))
     await asyncio.sleep(0.25)  # 화면이 바뀔 시간을 준다
     return ToolResult(True, side_effect_status="done")
 
@@ -384,11 +393,22 @@ async def act(d: Desktop, name: str, a: Any) -> ToolResult:
 def _member(name: str) -> Any:
     async def run(a: Any, c: ToolContext) -> ToolResult:
         try:
-            return await act(await c.backend.desktop(), name, a)
+            if e := c.memo.get("error"):
+                raise e  # 판정할 때 이미 화면과 맞지 않았다. 움직이지 않는다
+            return await act(await c.backend.desktop(), name, a, c.memo["xdo"])
         except SandboxError as e:
             return _failed(e)
 
     return run
+
+
+def _judge(name: str) -> Any:
+    async def assess(a: Any, c: ToolContext) -> Decision:
+        from app.tools import desktop  # 규칙은 글 방식과 함께 있다. 그 파일이 이 파일을 쓰므로 여기서 가져온다
+
+        return await desktop.assess_vision(name, a, c)
+
+    return assess
 
 
 def _failed(e: SandboxError) -> ToolResult:
@@ -396,20 +416,11 @@ def _failed(e: SandboxError) -> ToolResult:
     return fail(e.code, e.message, needs_user=waiting)
 
 
-async def _assess_type(a: TypeArgs, _c: ToolContext) -> Decision:
-    try:
-        check_sensitive(a.text, inferred=False)
-    except SensitiveContent:
-        return Decision(
-            "block", "BLOCKED", "비밀번호나 카드 번호로 보이는 내용은 입력하지 않습니다.", code="SECRET_TEXT"
-        )
-    return ALLOW
-
-
 async def _open_app(a: OpenAppArgs, c: ToolContext) -> ToolResult:
     try:
+        if e := c.memo.get("error"):
+            raise e
         d: Desktop = await c.backend.desktop()
-        await d.start()
         await d.open_app(a.app)
         shot = await act(d, "screenshot", None)
     except SandboxError as e:
@@ -439,12 +450,14 @@ TOOLSET = {"type": "computer_toolset_20260801", "configs": {n: {"enabled": False
 TOOLS = [
     Tool(
         "desktop_open_app",
-        "가상 데스크톱에서 프로그램을 연다. editor=글 편집기, files=파일 관리자, browser=오프라인 브라우저. "
-        "결과로 화면을 함께 돌려준다. 파일은 반드시 /work 폴더에 저장한다.",
+        "가상 데스크톱에서 프로그램을 연다. editor=글 편집기, files=파일 관리자, "
+        "calculator=계산기, browser=오프라인 브라우저. 결과로 화면을 함께 돌려준다. "
+        "파일은 반드시 /work 폴더에 저장한다.",
         OpenAppArgs,
         _open_app,
         "gui",
         "MEDIUM",
+        assess=_judge("desktop_open_app"),
     ),
     *(
         Tool(
@@ -454,7 +467,7 @@ TOOLS = [
             _member(n),
             "gui",
             "LOW" if n in ("screenshot", "cursor_position", "wait") else "MEDIUM",
-            assess=_assess_type if n == "type" else _always,
+            assess=_judge(n),
             toolset="computer",
         )
         for n, model in MEMBERS.items()

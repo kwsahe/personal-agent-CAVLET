@@ -12,7 +12,9 @@ import posixpath
 import re
 import tarfile
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
@@ -50,12 +52,15 @@ READ_SIZE = 4000
 
 _OUTSIDE = re.compile(
     r"terminal|run a command|^execute|open with|as root|connect to server|^(network|devices|applications|desktop)$"
-    r"|home folder|trash can|file system|other locations|^customize$|^preferences|^(move|copy) to$|create link",
+    r"|home folder|trash can|file system|other locations|^customize$|^preferences|^(move|copy) to$|create link"
+    r"|^places$",
     re.I,
 )
 _DELETE = re.compile(r"^(move to trash|remove|delete|empty trash)\b|삭제|휴지통", re.I)
 _REPLACE = re.compile(r"^(replace|overwrite|바꾸기|덮어쓰기)$", re.I)
 _SAVE = re.compile(r"^(save|save all|저장|모두 저장)$", re.I)
+# 이 보기로 바꾸면 무엇을 누르는지 접근성 정보로 알 수 없거나 한 번 눌러 /work 밖으로 나갈 수 있다.
+_BLIND = re.compile(r"^(icon|compact|thumbnail) view$|side pane|directory tree|^buttons$", re.I)
 _DEVTOOLS = re.compile(r"developer|console|inspect|debugging", re.I)
 _TITLE = re.compile(r"^(\*?)(/.+) - Mousepad$")
 _UNTITLED = re.compile(r"^\*?Untitled \d+ - Mousepad$")
@@ -139,6 +144,8 @@ def _judge_press(info: dict[str, Any], value: str = "") -> Decision:
     if in_files or dialog:
         if _OUTSIDE.search(leaf) or (leaf.lower() == "parent folder" and (dialog or info["window"] == "work")):
             return _outside()
+        if in_files and _BLIND.search(leaf):
+            return _block("파일 관리자는 목록 보기로만 씁니다.", "BLOCKED_FEATURE")
         go = info["role"] in _BUTTONS and (leaf.lower() == "jump to" or (dialog and leaf.lower() != "cancel"))
         if go and not _inside(info.get("file_name", "")):
             return _outside()
@@ -147,7 +154,8 @@ def _judge_press(info: dict[str, Any], value: str = "") -> Decision:
             folder = kind.lower() in ("folder", "") and "." not in leaf
             if not folder and Path(leaf).suffix.lower() not in files.TEXT_EXT:
                 return _block("글 파일과 폴더만 열 수 있습니다.", "FILE_TYPE")
-    if in_files and _DELETE.search(leaf):
+    # 저장·열기 창의 메뉴와 확인 창에서는 지우기가 단추다. 편집기의 '줄 지우기' 같은 메뉴 항목은 파일과 상관없다.
+    if _DELETE.search(leaf) and (in_files or info["role"] in _BUTTONS):
         names = info.get("selected") or ["고른 파일"]
         shown = ", ".join(names[:20]) + (f" 외 {len(names) - 20}개" if len(names) > 20 else "")
         return Decision(
@@ -157,8 +165,11 @@ def _judge_press(info: dict[str, Any], value: str = "") -> Decision:
             params={"delete": names},
             summary={"title": "파일을 지울까요?", "target": shown, "details": {"개수": f"{len(names)}개"}},
         )
-    if info["application"] == APPS["browser"][0] and _DEVTOOLS.search(leaf):
-        return _block("브라우저의 개발자 도구는 쓰지 않습니다.", "BLOCKED_FEATURE")
+    if info["application"] == APPS["browser"][0]:
+        if _DEVTOOLS.search(leaf):
+            return _block("브라우저의 개발자 도구는 쓰지 않습니다.", "BLOCKED_FEATURE")
+        if info["role"] == "list item" and (url := re.search(r"\w+://\S*", leaf)):  # 주소 칸 아래의 제안
+            return _judge_address({**info, "name": "address"}, url[0])
     if _REPLACE.search(leaf) and "find" not in info["window"].lower():
         said = re.findall(r"[“\"‘']([^”\"’']+)[”\"’']", info["labels"])
         return _ask_overwrite(said[:1] or ["이름을 알 수 없는 파일"], info)
@@ -243,16 +254,101 @@ def _judge_enter(info: dict[str, Any], key: str) -> Decision:
     return _judge_press({**info, "role": "button", "name": risky or info["name"]})
 
 
+# ── 화면 그림 방식의 판정 ────────────────────────────────────
+
+# 두 번 누르거나 끌어도 되는 자리. 단추나 메뉴는 첫 누름으로 뜬 창에 두 번째 누름이 들어간다.
+_READ = ("", "text", "row", "label", "heading", "paragraph", "static", "status bar", "list item")
+_WITH_MOUSE = {
+    "MENU_OPEN": "메뉴가 열려 있습니다. 항목은 마우스로 누르고, 닫으려면 Escape 를 누르세요.",
+    "KEY_NOT_ALLOWED": "쓰지 않는 키이거나 지금 초점이 있는 곳에는 쓸 수 없습니다. 단추와 메뉴는 마우스로 누르고, "
+    "글은 칸을 먼저 눌러 커서를 둔 뒤 입력하세요. 열기 창의 경로 칸은 ctrl+l 로 엽니다. "
+    "대화상자가 떠 있으면 먼저 답하세요.",
+}
+
+
+def _judge_vision(name: str, a: Any, info: dict[str, Any] | None, end: dict[str, Any] | None = None) -> Decision:
+    """좌표나 키만 받은 동작. 그 자리(info, 끌기면 end 까지)나 초점에 실제로 있는 것을 글 방식과 같은 규칙으로 본다."""
+    if name in ("type", "key"):
+        assert info is not None
+        if name == "key" and keyspec(a.text).lower() in ("alt+f4", "alt+tab") and a.repeat == 1:
+            return ALLOW  # 창 관리자가 받는 키다. 그림 방식에는 창을 닫거나 바꾸는 도구가 따로 없다
+        d = _judge_text(info, a.text) if name == "type" else ALLOW
+        if d.action == "allow":  # 글자도 키다. 메뉴가 열려 있거나 단추에 초점이 있으면 누르는 일이 된다
+            d = _judge_key(info, "a") if name == "type" else _judge_key(info, a.text, a.repeat)
+        return replace(d, reason=_WITH_MOUSE.get(d.code, d.reason))
+    held = keyspec(a.text).lower() if getattr(a, "text", None) else "shift"
+    if not set(held.split("+")) <= {"ctrl", "shift"}:
+        return _block("누른 채 쓸 수 있는 키는 ctrl 과 shift 뿐입니다.", "KEY_NOT_ALLOWED")
+    if info is None:  # 마우스를 옮길 뿐 누르지 않는다
+        return ALLOW
+    role = info["role"]
+    if role == "background":  # 접근성 정보가 없어 무엇을 누르는지 알 수 없다
+        return _block(
+            "프로그램 창이 아니거나 무엇인지 읽을 수 없는 자리입니다. 바탕화면과 작업 표시줄은 쓰지 않습니다. "
+            "다른 창은 그 창을 누르거나 alt+Tab 으로 바꾸고, 프로그램은 desktop_open_app 으로 여세요.",
+            "OUTSIDE_WINDOWS",
+        )
+    if name == "scroll":
+        return ALLOW
+    if name == "left_click_drag":
+        assert end is not None
+        same = all(info.get(k) == end.get(k) for k in ("role", "name", "application", "window"))
+        moving = role == "" or role == end["role"] == "row"  # 창이나 막대, 파일
+        if not info.get("menu_open") and (moving or (role in _READ and same)):
+            return ALLOW
+        return _block(
+            "끌기는 한 칸 안에서 글을 고르거나 창을 옮길 때만 씁니다. 단추와 메뉴는 누르세요.", "DRAG_NOT_ALLOWED"
+        )
+    if name == "right_click" and info["window_kind"] == "file chooser":
+        return _block("저장·열기 창의 오른쪽 메뉴 대신 파일 관리자를 쓰세요.", "BLOCKED_FEATURE")
+    if name in ("double_click", "triple_click") and (role not in _READ or (role, name) == ("row", "triple_click")):
+        return _block("이 자리는 한 번만 누르고 바뀐 화면을 확인하세요.", "ONE_AT_A_TIME")
+    if role == "row" and info.get("columns") and name in ("left_click", "right_click"):
+        return ALLOW  # 고르기만 한다. 이름 말고 다른 칸이 없는 줄은 옆 창의 것이라 한 번만 눌러도 열린다
+    return _judge_press(info)
+
+
+async def assess_vision(name: str, a: Any, c: ToolContext) -> Decision:
+    """누르기 직전에 그 자리에 무엇이 있는지 컨테이너에 물어 판정하고, 그 화면에서만 움직이게 한다."""
+    try:
+        d = await _ready(c)
+        c.memo["xdo"] = d.xdo
+        if name in ("desktop_open_app", "screenshot", "cursor_position", "wait"):
+            return ALLOW
+        if name == "mouse_move":
+            return _judge_vision(name, a, None)
+        ui, end = AtspiDriver(d), None
+        for spot in (getattr(a, "start_coordinate", None), getattr(a, "coordinate", None)):
+            if spot:
+                gui._check(spot)
+        if name in ("type", "key"):
+            info = await ui.look(c.turn, None)
+        elif name == "left_click_drag":
+            info, end = await ui.look_at(a.start_coordinate), await ui.look_at(a.coordinate)
+        else:
+            info = await ui.look_at(a.coordinate)
+        c.memo["xdo"] = partial(ui.xdo, info["signature"])
+        return _judge_vision(name, a, info, end)
+    except SandboxError as e:
+        c.memo["error"] = e
+        return ALLOW  # 실행할 때 움직이지 않고 그 이유를 돌려준다
+
+
 # ── 공통 처리 ────────────────────────────────────────────────
 
 
-async def _driver(c: ToolContext) -> AtspiDriver:
+async def _ready(c: ToolContext) -> Desktop:
+    """켜져 있는 가상 데스크톱. 새로 켰으면 전에 만든 결과를 넣어 둔다."""
     d: Desktop = await c.backend.desktop()
     new = not d.started
     await d.start()
     if new and d.fresh:
         await bring_earlier(d)
-    return AtspiDriver(d)
+    return d
+
+
+async def _driver(c: ToolContext) -> AtspiDriver:
+    return AtspiDriver(await _ready(c))
 
 
 async def _look(c: ToolContext, element_id: str | None) -> dict[str, Any] | None:
@@ -648,6 +744,17 @@ async def bring_earlier(d: Desktop) -> None:
     # 멈춰 있는 동안 다른 작업이 파일을 더 만들 수 있다. 이 데스크톱에 실제로 넣은 것을 컨테이너와 함께 남긴다.
     given = {f"{EARLIER}/{name}": hashlib.sha256(data).hexdigest() for name, data, _ in found}
     await d.exec("tee", GIVEN, stdin=json.dumps(given).encode())
+
+
+async def seen(d: Desktop) -> list[dict[str, Any]]:
+    """화면 그림을 받은 순간의 실제 창과 계산기 값. 완료 판정에만 쓰고 모델에는 보내지 않는다.
+
+    ponytail: 맨 앞 창만 읽는다. 계산기가 다른 창 뒤에 있을 때 찍은 화면의 값은 근거로 남지 않는다.
+    """
+    try:
+        return _evidence(await AtspiDriver(d).state(1_000_000))
+    except (UiError, SandboxError):  # 모델은 그림을 보았다. 무엇이었는지만 모른다
+        return [{"kind": "ui", "title": "창 이름을 읽지 못함", "at": now_iso()}]
 
 
 async def final_windows(d: Desktop) -> dict[str, Any]:

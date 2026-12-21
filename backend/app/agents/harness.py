@@ -558,6 +558,8 @@ class Runner:
             except Exception as e:  # 실행 전 판정에서 난 오류. 실행 중 오류는 안에서 따로 다룬다
                 result = fail("TOOL_ERROR", f"도구를 준비하다 오류가 났습니다: {type(e).__name__}: {str(e)[:200]}")
         assert result is not None
+        if tool and tool.capability == "gui" and result.image:  # 모델이 본 그림이 실제로 어떤 창이었는지 남긴다
+            result.evidence += await desktop.seen(await self.runtime.desktop())
         self._record(block, tool, result)
         if tool and tool.capability in ("web", "gui"):
             await self._after_screen_action(tool, result)
@@ -800,13 +802,10 @@ class Runner:
         d = await self.runtime.desktop()
         try:
             await d.start()  # 프로그램을 다시 켠 뒤라면 켜져 있던 데스크톱을 이어받는다
-            if self.by_text:
-                given = await desktop.given_files(d)
-                evidence, skipped = await gui.export_files(d, given)
-                names = [path.rpartition("/")[2] for path in given]
-                evidence += [{"kind": "given", "names": names}, await desktop.final_windows(d)]
-            else:
-                evidence, skipped = await gui.export_files(d)
+            given = await desktop.given_files(d)
+            evidence, skipped = await gui.export_files(d, given)
+            names = [path.rpartition("/")[2] for path in given]
+            evidence += [{"kind": "given", "names": names}, await desktop.final_windows(d)]
         except (gui.SandboxError, UiError, TimeoutError) as e:
             emit(self.task.id, "action_failed", tool="export", code="EXPORT_FAILED", text=str(e))
             return

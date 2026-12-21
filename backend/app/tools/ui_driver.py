@@ -11,12 +11,12 @@ from typing import Any, Protocol
 from app.tools.gui import Desktop, SandboxError
 
 
-class UiError(Exception):
+class UiError(SandboxError):
     """화면과 맞지 않아 하지 않은 일. 지금 화면을 함께 담아 추측하지 않고 다시 정하게 한다."""
 
     def __init__(self, code: str, message: str, state: dict[str, Any] | None = None) -> None:
-        super().__init__(message)
-        self.code, self.message, self.state = code, message, state
+        super().__init__(code, message)
+        self.state = state
 
 
 class UiDriver(Protocol):
@@ -70,6 +70,14 @@ class AtspiDriver:
 
     async def act(self, turn: int, verb: str, element_id: str | None, **args: Any) -> dict[str, Any]:
         return await self._ask("act", turn, verb=verb, id=element_id, **args)
+
+    async def look_at(self, spot: tuple[int, int] | None) -> dict[str, Any]:
+        """화면의 그 자리(비우면 마우스가 있는 자리)를 누르면 실제로 눌릴 것. 그림 방식의 판정에 쓴다."""
+        return await self._ask("look", 0, at=spot)
+
+    async def xdo(self, expect: str, *args: str) -> None:
+        """화면이 판정할 때와 같으면 마우스와 키보드를 움직인다."""
+        await self._ask("xdo", 0, expect=expect, args=args)
 
     async def forget(self) -> None:
         """사용자가 화면을 직접 만졌다. 모델이 가진 번호를 모두 무효로 한다."""

@@ -22,3 +22,11 @@ __pycache__/
 .claude/
 next-env.d.ts
 *.tsbuildinfo
+# 시연 영상과 녹화 전용 비서의 자료. 만드는 도구와 보고서만 저장소에 둔다
+/demo/exaone/raw/
+/demo/exaone/edited/
+/demo/exaone/shorts/
+/demo/exaone/logs/
+/demo/exaone/studio*/
+*.mp4
+*.mkv

@@ -69,10 +69,10 @@ def _says(answer: str, shown: Decimal) -> bool:
     return False
 
 
-def _verify_by_text(
+def _verify_desktop(
     goal: str, answer: str, evidence: list[dict[str, Any]], made: list[str], empty: list[str]
 ) -> list[tuple[str, bool, str]]:
-    """글로 다룬 가상 데스크톱의 점검. 모델의 말이 아니라 도구가 읽은 화면과 꺼낸 파일로 본다."""
+    """가상 데스크톱의 점검. 모델의 말이 아니라 도구가 읽은 창과 꺼낸 파일로 본다. 글과 그림 두 방식이 같다."""
     out = []
     seen = [e for e in evidence if e.get("kind") == "ui"]
     last = f"마지막으로 확인한 창: {seen[-1]['title']}" if seen else "프로그램 화면을 한 번도 읽지 않았습니다."
@@ -137,11 +137,11 @@ def verify(
         made = [a["name"] for a in artifacts if a["meta"].get("made_in") == "desktop" and a["size"] > 0]
         if any(e.get("kind") == "ui_final" for e in evidence):
             empty = [a["name"] for a in artifacts if a["meta"].get("made_in") == "desktop" and a["size"] == 0]
-            for row in _verify_by_text(goal, answer, evidence, made, empty):
+            for row in _verify_desktop(goal, answer, evidence, made, empty):
                 check(*row)
             have += [n for e in evidence if e.get("kind") == "given" for n in e["names"]]
         else:
-            check("만든 문서", bool(made), f"저장된 파일: {', '.join(made)}" if made else "저장된 파일이 없습니다.")
+            check("화면 확인", False, "가상 데스크톱을 쓰지 않았거나 마지막 상태를 확인하지 못했습니다.")
     names, wanted = {n.lower() for n in have}, wanted_files(goal, have)
     if missing := [f for f in wanted if f.lower() not in names]:
         check("요청한 파일", False, f"없는 파일: {', '.join(missing)}")

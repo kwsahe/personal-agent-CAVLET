@@ -667,8 +667,19 @@ class FakeDesktop:
     async def stop(self):
         self.started = False
 
-    async def list_files(self):
+    async def list_files(self, deep=False):
         return [("메모.txt", 1)] if self.typed else []
+
+    async def xdo(self, *_):
+        """시험용 act 가 쓰지 않는다."""
+
+    async def exec(self, *args, **_):
+        """넣어 준 파일은 없고, 저장을 마친 편집기 하나가 열려 있으며 본문에 커서가 있다."""
+        win = {"application": "mousepad", "title": "메모.txt"}
+        state = {"active_window": win, "windows": [win], "elements": [], "signature": "x"}
+        state |= {"role": "text", "application": "mousepad", "window_kind": "frame", "window": "", "name": ""}
+        state |= {"menu_open": False, "protected": False}
+        return json.dumps({} if args[0] == "cat" else state).encode()
 
     async def read_file(self, _):
         return "".join(self.typed).encode()
@@ -676,12 +687,12 @@ class FakeDesktop:
 
 @pytest.fixture
 def desk(monkeypatch):
-    async def act(d, name, a):
+    async def act(d, name, a, xdo):
         await d.start()
         d.fresh = not d.typed
         if name == "type":
             d.typed.append(a.text)
-        return ToolResult(True, side_effect_status="done")
+        return ToolResult(True, image=("aGk=", 1, 1) if name == "screenshot" else None, side_effect_status="done")
 
     monkeypatch.setattr(FakeDesktop, "typed", [], raising=False)
     monkeypatch.setattr("app.agents.backend.Desktop", FakeDesktop)
@@ -694,7 +705,7 @@ async def test_cancel_while_collecting_files_really_stops(desk, monkeypatch):
 
     tid = make_task("메모를 써 줘", caps=("gui",))
 
-    async def cancelled(_):
+    async def cancelled(*_, **_k):
         work.cancel(tid)
         return []
 
@@ -705,7 +716,7 @@ async def test_cancel_while_collecting_files_really_stops(desk, monkeypatch):
 
 async def test_desktop_files_survive_restart(desk):
     tid = make_task("메모를 써 줘", caps=("gui",))
-    await play([[use("type", text="안녕")], [use("ask_user", question="끝낼까요?")]], tid)
+    await play([[use("type", text="안녕"), use("screenshot")], [use("ask_user", question="끝낼까요?")]], tid)
     resume(tid)
     t, p = await play(["메모.txt 에 적었습니다."], tid)  # 새 일꾼. 화면 도구를 더 쓰지 않고 끝낸다
     assert t.status == "COMPLETED" and files.safe_path(tid, "메모.txt").read_text("utf-8") == "안녕"

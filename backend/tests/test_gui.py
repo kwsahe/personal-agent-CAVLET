@@ -60,20 +60,22 @@ async def test_isolation(desk, monkeypatch):
 
 @needs_docker
 async def test_mouse_keyboard_and_bounds(desk):
-    ctx = ToolContext(desk.task_id, None, [], _rt(desk))
-
     async def do(name, **args):
-        t = registry.ALL[name]
-        return await t.execute(t.args.model_validate(args), ctx)
+        """실행기처럼 판정한 뒤에만 움직인다."""
+        t, ctx = registry.ALL[name], ToolContext(desk.task_id, None, [], _rt(desk))
+        a = t.args.model_validate(args)
+        d = await t.assess(a, ctx)
+        return await t.execute(a, ctx) if d.action == "allow" else d
 
     assert (await do("mouse_move", coordinate=[300, 200])).ok
     assert (await do("cursor_position")).data == {"x": 300, "y": 200}
     assert (await do("left_click", coordinate=[2000, 10])).error_code == "OUT_OF_SCREEN"
-    assert (await do("key", text="Return; rm -rf /")).error_code == "BAD_KEY"
     shot = await do("screenshot")
     assert shot.image[1:] == (1024, 768)
-    t = registry.ALL["type"]
-    assert (await t.assess(t.args(text="비밀번호는 1234"), ctx)).action == "block"
+    assert (await do("type", text="x")).error_code == "NO_WINDOW"
+    assert (await do("desktop_open_app", app="editor")).ok
+    assert (await do("key", text="Return; rm -rf /")).error_code == "BAD_KEY"
+    assert (await do("type", text="비밀번호는 1234")).code == "SECRET_TEXT"
 
 
 def _rt(desk):
@@ -116,6 +118,49 @@ async def test_failed_action_skips_rest_of_batch():
         "Not executed: an earlier computer action in this turn failed."
     ] * 2
     assert get(tid).error_code == "VERIFY_FAILED"
+
+
+SUM = "계산기를 실행하고 3480 × 26에서 12500을 뺀 다음 8로 나눈 결과를 알려줘."
+CALCULATE = [
+    use("desktop_open_app", app="calculator"),
+    use("type", text="(3480*26-12500)/8"),
+    use("key", text="Return"),
+    use("wait", duration=1),
+    use("screenshot"),
+]
+WRITE = [use("desktop_open_app", app="editor"), use("type", text="우유\n달걀\n"), use("screenshot")]
+
+
+@needs_docker
+@pytest.mark.parametrize(
+    ("goal", "actions", "answer", "failed"),
+    [
+        (SUM, CALCULATE, "9,747.5입니다.", None),
+        (SUM, CALCULATE, "9,757.5입니다.", "계산 결과"),
+        (SUM, WRITE[:1], "9,747.5입니다.", "계산 결과"),  # 답이 맞아도 계산기로 구한 것이 아니다
+        ("파일 관리자를 열고 폴더에 있는 파일을 알려 줘", [use("desktop_open_app", app="files")], "없습니다", None),
+        ("편집기에 장보기를 써 줘", WRITE, "썼습니다", "저장 안 한 창"),
+        ("장보기.txt 로 저장해 줘", WRITE, "저장했습니다", "만든 문서"),
+    ],
+    ids=["계산", "틀린 값", "계산 안 함", "파일 확인", "저장 안 한 글", "없는 파일"],
+)
+async def test_picture_mode_is_judged_by_what_really_happened(goal, actions, answer, failed):
+    """화면 그림으로 다룬 일도 실제 창과 파일로 판정한다. 파일을 부탁하지 않은 일에는 파일을 요구하지 않는다."""
+    tid = make_task(goal, caps=["gui"])
+    await drain(Worker(FakeProvider([actions, answer, answer])))
+    t = get(tid)
+    assert t.status == ("FAILED" if failed else "COMPLETED"), t.status_detail
+    if failed:
+        assert t.error_code == "VERIFY_FAILED" and f"{failed}:" in t.status_detail
+    elif goal == SUM:
+        assert "계산기 화면의 값 9747.5" in next(c["detail"] for c in t.result["checks"] if c["name"] == "계산 결과")
+
+
+async def test_picture_mode_without_looking_is_not_complete():
+    tid = make_task(SUM, caps=["gui"])
+    await drain(Worker(FakeProvider(["9,747.5입니다."] * 2)))
+    t = get(tid)
+    assert t.error_code == "VERIFY_FAILED" and "화면 확인:" in t.status_detail
 
 
 async def test_docker_off_asks_user_to_turn_it_on(monkeypatch):
