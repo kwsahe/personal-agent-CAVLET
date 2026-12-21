@@ -271,6 +271,7 @@ K-EXAONE의 429는 우리 호출 한도가 아니라 서버가 붐벼서(`servic
 | 새 폴더의 이름 칸을 목록의 줄이 덮은 것으로 봄 | 클릭을 받을 가장 안쪽 창까지 확인함 | `test_a_click_through_overlay_does_not_hide_the_window` |
 | Chrome이 띄우는 주소 추천 목록을 웹페이지로 보고 주소 칸의 Return을 막음 | Chrome이 자기 화면에 쓰는 문서는 뺌 | `test_parts_of_the_browser_itself_are_not_pages` |
 | 상태 표시창이 뜰 때 사용자가 쓰던 창의 초점을 가져감 | 만든 직후 쓰던 창으로 돌려놓음 | `test_the_status_window_does_not_take_the_focus` |
+| 홈페이지를 열라고 하자 모델이 `lgairesearch.com`이라는 주소를 짐작해 열려 함. 거절하자 같은 요청을 되풀이함 | 주소를 짐작하지 말고 검색 결과에서 고르라고 안내문에 적음 | **아직 실제로 확인하지 않음** |
 | 시험 도구가 끝날 때 새로 생긴 탐색기와 Windows 앱 창을 모두 닫음. 그사이 사용자가 연 창도 닫힐 수 있었음 | 비서가 연 창의 번호를 기록에 남기고 그 창만 닫음 | 실제 시험 |
 
 ## 확인하지 못한 것
@@ -286,6 +287,16 @@ K-EXAONE의 429는 우리 호출 한도가 아니라 서버가 붐벼서(`servic
 - WSL 안에서 비서 자체를 실행하기
 
 ## 다음에 할 일
+
+이 PC 다루기(브랜치 `feature/windows-native-computer-use`, 2026-12-21 17시 42분에 멈춤):
+
+- W07을 고친 안내문으로 다시 돌리고 W11, W08, W09를 돌린다. 실제 마우스를 움직이므로 사용자가 손을 뗄 수 있을 때 시작한다.
+- Docker, 브라우저, 인터넷 시험까지 전부 돌린다(W12).
+- 사용자가 `Ctrl+Alt+F10`과 마우스 개입을 직접 한 번씩 해 본다.
+- 녹화를 허락받고 영상 두 편을 만든다.
+- [WINDOWS_COMPUTER_USE.md](WINDOWS_COMPUTER_USE.md)의 중간 결과를 마지막 결과로 바꾸고, 보고서를 쓰고, PR을 만든다.
+
+그 밖에:
 
 1. Claude 키를 넣고 한 번 호출해 사용량 기록을 Console과 맞춰 본다 (A02). 개발 검증에는 $5까지만 쓴다.
 2. 같은 일을 Haiku와 Sonnet으로 해 보고 비용, 시간, 성공률을 여기에 적는다.
