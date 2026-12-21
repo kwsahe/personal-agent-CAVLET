@@ -1,0 +1,69 @@
+"""이 PC 에서 비서가 쓸 수 있는 프로그램. 여기에 없는 것은 열지도 만지지도 않는다."""
+
+import os
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class App:
+    name: str  # 모델과 사용자에게 보이는 이름
+    about: str
+    image: str  # 실행 파일 전체 경로의 정규식
+    window: tuple[str, ...]  # 본 창의 클래스 이름
+    command: Callable[[Path], list[str]]  # 시험 폴더를 받아 실행할 명령을 만든다. 셸을 거치지 않는다
+
+
+def _system(name: str) -> str:
+    return str(Path(os.environ["SYSTEMROOT"]) / name)
+
+
+def chrome() -> str:
+    return str(Path(os.environ["PROGRAMFILES"]) / r"Google\Chrome\Application\chrome.exe")
+
+
+APPS = {
+    "calculator": App(
+        "계산기",
+        "Windows 계산기. 숫자와 기호 단추를 차례로 누른다. 식을 한꺼번에 적는 칸은 없다. "
+        "표준 계산기는 누른 순서대로 계산한다(곱하기가 먼저가 아니다).",
+        r"%PF%\\windowsapps\\microsoft\.windowscalculator_[^\\]+\\calculatorapp\.exe",
+        ("ApplicationFrameWindow", "WinUIDesktopWin32WindowClass"),
+        lambda _: [_system(r"System32\calc.exe")],
+    ),
+    "editor": App(
+        "메모장",
+        "Windows 메모장. .txt .md .csv .json 같은 글 파일을 쓰고 고친다.",
+        r"(%PF%\\windowsapps\\microsoft\.windowsnotepad_[^\\]+\\notepad\\notepad\.exe"
+        r"|%WIN%\\(system32\\)?notepad\.exe)",
+        ("Notepad",),
+        lambda _: [_system(r"System32\notepad.exe")],
+    ),
+    "files": App(
+        "파일 탐색기",
+        "시험 폴더의 파일과 폴더를 본다. 새 폴더를 만들 수 있다. 다른 폴더로는 가지 않는다.",
+        r"%WIN%\\explorer\.exe",
+        ("CabinetWClass",),
+        lambda folder: [_system("explorer.exe"), str(folder)],
+    ),
+    "browser": App(
+        "Chrome(시험용)",
+        "로그인하지 않은 시험용 브라우저. 주소 칸에 https:// 로 시작하는 주소를 쓰고 Return 을 누른다.",
+        r"%PF%\\google\\chrome\\application\\chrome\.exe",
+        ("Chrome_WidgetWin_1",),
+        lambda _: [chrome()],
+    ),
+}
+BY_NAME = {a.name: alias for alias, a in APPS.items()}
+
+
+def app_of(image: str, window_class: str) -> str | None:
+    """실행 파일 경로와 창 클래스로 본 프로그램. 허용 목록에 없으면 None."""
+    for alias, a in APPS.items():
+        pattern = a.image.replace("%PF%", re.escape(os.environ["PROGRAMFILES"]))
+        pattern = pattern.replace("%WIN%", re.escape(os.environ["SYSTEMROOT"]))
+        if window_class in a.window and re.fullmatch(pattern, image, re.I):
+            return alias
+    return None

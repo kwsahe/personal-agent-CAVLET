@@ -1,0 +1,151 @@
+"""UI Automation 으로 실제 창을 읽고 다루는 시험. 시험용 창만 쓰고 마우스와 키보드 입력은 보내지 않는다."""
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from app.host import uia, win32
+from app.host.guard import Guard, Halt
+from app.host.hand import Hand
+from tests.test_host import Device
+
+pytestmark = pytest.mark.windows
+
+
+@pytest.fixture(scope="module")
+def probe():
+    script = Path(__file__).with_name("host_window.ps1")
+    cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-STA", "-File", str(script)]
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    yield int(p.stdout.readline())
+    p.stdin.close()
+    p.wait(10)
+
+
+@pytest.fixture
+def ui(probe):
+    win32.aware_of_dpi()
+    guard = Guard()
+    guard.arm()
+    ui = uia.Uia(Hand(guard, Device()), visible=False)
+    ui.mine[probe] = "editor"
+    return ui
+
+
+def by_name(state, name):
+    return next(e for e in state["elements"] if e["name"] == name)
+
+
+def test_reads_a_window_as_text(ui):
+    s = ui.state(1)
+    assert s["active_window"] == {"application": "메모장", "title": s["windows"][0]["title"]}
+    plus, body = by_name(s, "더하기"), by_name(s, "본문")
+    assert plus["role"] == "button" and plus["id"].startswith("s1-") and "enabled" not in plus
+    assert body["role"] == "text" and body["editable"] and body["text"] == "첫 줄"
+    assert by_name(s, "꺼진 단추")["enabled"] is False
+    assert by_name(s, "파일")["role"] == "menu item"
+    assert {"사과", "배", "감"} <= {e["name"] for e in s["elements"] if e["role"] == "row"}
+    assert "box" not in plus and len(by_name(ui.state(1, detail=True), "더하기")["box"]) == 4
+
+
+def test_secrets_never_leave_the_process(ui):
+    s = ui.state(1)
+    assert "hunter2" not in str(s) and "sk-visible" not in str(s)
+    assert by_name(s, "비밀번호")["protected"] and by_name(s, "API 키")["protected"]
+    for name in ("비밀번호", "API 키"):
+        look = ui.look(2, by_name(s, name)["id"])
+        assert look["protected"] and "secret" not in str(look)
+        with pytest.raises(uia.Fail) as e:
+            ui.read(2, by_name(s, name)["id"], 0, 100)
+        assert e.value.code == "PROTECTED"
+
+
+def test_only_windows_the_assistant_opened_exist(ui, probe):
+    del ui.mine[probe]
+    s = ui.state(1)
+    assert s["windows"] == [] and s["elements"] == [] and s["active_window"] is None
+
+
+def test_pressing_a_button_reports_the_change(ui):
+    s = ui.state(1)
+    out = ui.act(2, "invoke", by_name(s, "더하기")["id"])
+    assert out["changed"] and out["method"] == "accessibility:invoke"
+    assert out["state"]["active_window"]["title"] != s["active_window"]["title"]
+
+
+def test_numbers_from_an_older_screen_are_refused(ui):
+    old = by_name(ui.state(1), "더하기")["id"]
+    ui.state(2)
+    with pytest.raises(uia.Fail) as e:
+        ui.act(3, "invoke", old)
+    assert e.value.code == "STALE_ELEMENT"
+    with pytest.raises(uia.Fail) as e:  # 지어낸 번호
+        ui.act(3, "invoke", "s2-999")
+    assert e.value.code == "STALE_ELEMENT"
+
+
+def test_checks_the_element_again_right_before_acting(ui):
+    s = ui.state(1)
+    with pytest.raises(uia.Fail) as e:
+        ui.act(2, "invoke", by_name(s, "꺼진 단추")["id"])
+    assert e.value.code == "DISABLED"
+    ui.act(2, "invoke", by_name(s, "사라질 단추")["id"])
+    with pytest.raises(uia.Fail) as e:
+        ui.act(2, "invoke", by_name(s, "사라질 단추")["id"])
+    assert e.value.code in ("ELEMENT_GONE", "HIDDEN")
+
+
+def test_korean_text_goes_into_a_field(ui):
+    text = "CAVLET은 개인용 AI 비서입니다. 100% 한글!\r\n둘째 줄 (특수문자: ~!@#$%^&*)"
+    out = ui.act(2, "set_text", by_name(ui.state(1), "본문")["id"], text=text)
+    assert by_name(out["state"], "본문")["text"].splitlines() == text.splitlines()
+    out = ui.act(3, "set_text", by_name(out["state"], "본문")["id"], text="세 번째", find="둘째")
+    assert "세 번째 줄 (특수" in by_name(out["state"], "본문")["text"]
+    got = ui.read(4, by_name(out["state"], "본문")["id"], 0, 6)
+    assert got["text"] == "CAVLET" and got["next_offset"] == 6
+
+
+def test_checkbox_and_list(ui):
+    s = ui.state(1)
+    out = ui.act(2, "invoke", by_name(s, "자동 줄 바꿈")["id"])
+    assert by_name(out["state"], "자동 줄 바꿈")["checked"] is True
+    out = ui.act(3, "select", by_name(out["state"], "배")["id"])
+    assert by_name(out["state"], "배")["selected"] and not by_name(out["state"], "사과").get("selected")
+
+
+def test_a_question_must_be_answered_before_the_window_behind_it(ui):
+    s = ui.state(1)
+    out = ui.act(2, "invoke", by_name(s, "묻기")["id"])["state"]
+    assert out["active_window"]["title"] == "확인" and out["windows"][0]["blocks_others"]
+    assert "정말 지울까요?" in str(out["elements"])
+    look = ui.look(3, by_name(out, "아니요(N)")["id"])
+    assert look["window_kind"] == "dialog" and "예(Y)" in look["buttons"]
+    with pytest.raises(uia.Fail) as e:
+        ui.act(3, "invoke", by_name(s, "더하기")["id"])
+    assert e.value.code == "STALE_ELEMENT"
+    out = ui.act(3, "invoke", by_name(out, "아니요(N)")["id"])["state"]
+    assert out["active_window"]["title"].startswith("CAVLET probe")
+
+
+def test_nothing_happens_when_paused_or_stopped(ui):
+    s = ui.state(1)
+    title = s["active_window"]["title"]
+    ui.hand.guard.user("click")
+    with pytest.raises(Halt) as e:
+        ui.act(2, "invoke", by_name(s, "더하기")["id"])
+    assert e.value.code == "USER_INPUT" and ui.state(2)["active_window"]["title"] == title
+
+
+def test_visible_mouse_goes_to_the_real_place(ui, probe):
+    """실제 입력 대신 가짜 장치가 받는다. 커서가 단추 안에 도착한 뒤에만 눌러야 한다."""
+    ui.visible = True
+    ui.on_top = lambda hwnd: True  # 시험 창을 앞으로 끌어내지 않는다
+    ui.covered = lambda node, x, y: None
+    s = ui.state(1, detail=True)
+    x, y, w, h = by_name(s, "더하기")["box"]
+    out = ui.act(2, "invoke", by_name(s, "더하기")["id"])
+    sent = ui.hand.device.sent
+    at = [e for e in sent if e[0] == "move"][-1][1:]
+    assert x < at[0] < x + w and y < at[1] < y + h
+    assert sent[-2:] == [("button", "left", True), ("button", "left", False)] and out["method"] == "mouse"
