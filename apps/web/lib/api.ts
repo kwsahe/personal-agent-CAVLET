@@ -94,6 +94,8 @@ export type TaskBrief = {
   model_choice: string;
   environment: "docker" | "windows";
   input_mode: "visible" | "accessibility";
+  screen_mode: "" | "accessibility" | "vision";
+  effort: string;
   elapsed_ms: number;
   created_at: string;
   updated_at: string;
@@ -123,7 +125,14 @@ export type Task = TaskBrief & {
     partial?: boolean;
   } | null;
   memories: { id: string; content: string }[];
-  progress: { model_calls: number; model_limit: number; actions: number; action_limit: number; program: string | null };
+  progress: {
+    model_calls: number;
+    model_limit: number;
+    actions: number;
+    action_limit: number;
+    program: string | null;
+    refused: number;
+  };
   approval: ApprovalInfo | null;
   files: { id: string; name: string; size: number }[];
   screen: { id: string; size: [number, number]; at: string } | null;
@@ -171,19 +180,51 @@ export type Memory = {
 
 export type Blocker = { code: string; message: string; setup: boolean } | null;
 
+export type ModelInfo = {
+  id: string;
+  provider: string;
+  label: string;
+  note: string;
+  best_for: string;
+  paid: boolean;
+  vision: boolean;
+  modes: ("accessibility" | "vision")[];
+  efforts: string[];
+  effort: string | null;
+  retention_days: number;
+  legacy: boolean;
+  this_pc: { accessibility: string | null; vision: string | null };
+  blocker: Blocker;
+};
+
+export type FirstCheck = {
+  at: string;
+  ok: boolean;
+  console: "waiting" | "match" | "mismatch";
+  requested: string;
+  answered?: string;
+  text?: string;
+  error?: string;
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_tokens?: number;
+  latency_ms?: number;
+  micro?: number;
+};
+
 export type Models = {
   choice: string;
-  models: {
-    id: string;
-    provider: string;
-    label: string;
-    note: string;
-    paid: boolean;
-    vision: boolean;
-    computer_use: boolean;
-    blocker: Blocker;
-  }[];
-  claude: { api_key: boolean; allow_live_api: boolean; provider: boolean; consent: boolean };
+  /** 지금 "자동"이 맡길 모델. K-EXAONE을 쓰지 않으면 유료 모델이거나 연습 모드일 수 있다. */
+  auto: string;
+  models: ModelInfo[];
+  claude: {
+    api_key: boolean;
+    allow_live_api: boolean;
+    provider: boolean;
+    consent: boolean;
+    opus_consent: boolean;
+    first_check: FirstCheck | null;
+  };
   exaone: {
     usage_mode: string;
     consent: { at: string } | null;
@@ -230,11 +271,15 @@ export type Budget = {
   unreconciled_micro: number;
   remaining_micro: number;
   today_micro: number;
+  today_left_micro: number;
   daily_limit_micro: number;
   task_limit_micro: number;
   gui_task_limit_micro: number;
   dev_micro: number;
   dev_limit_micro: number;
+  phase: { key: string; label: string; used_micro: number; limit_micro: number }[];
+  free_calls: number;
+  free_failed: number;
   by_model: {
     model: string;
     label: string;

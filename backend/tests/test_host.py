@@ -176,6 +176,16 @@ def test_mouse_stops_midway_when_the_user_grabs_it(hand, device, guard):
     assert len(device.sent) == 10 and guard.state == "paused"
 
 
+def test_mouse_stops_midway_on_the_emergency_stop(hand, device, guard):
+    device.hook = lambda e: len(device.sent) == 10 and guard.stop("단축키")
+    with pytest.raises(Halt):
+        hand.move(1700, 900)
+    assert len(device.sent) == 10 and guard.state == "stopped"
+    with pytest.raises(Halt):  # 다시 시켜도 움직이지 않는다
+        hand.move(10, 10)
+    assert len(device.sent) == 10
+
+
 def test_a_cursor_that_is_not_where_we_put_it_means_the_user_moved_it(hand, device, guard):
     def drag_away(e):
         if len(device.sent) == 12:

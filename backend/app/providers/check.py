@@ -1,7 +1,12 @@
-"""K-EXAONE 연결 확인. 도구 호출과 구조화 출력이 실제로 되는지 본다. 통과해야 자동 선택이 켜진다.
+"""모델 연결 확인.
+
+K-EXAONE: 도구 호출과 구조화 출력이 실제로 되는지 본다. 통과해야 자동 선택이 켜진다.
 
 글로 적은 JSON 과 진짜 도구 호출(tool_calls)을 구분한다. 도구는 실행하지 않고 입력 검증까지만 한다.
 개인 정보를 보내지 않고, 성공할 때 정확히 4번 부른다.
+
+Claude: 가장 저렴한 모델을 한 번만 불러 요금 계산이 맞는지 본다(A02). 사용자가 Claude Console 의 금액과 맞춰 본 뒤에야
+다른 유료 시험을 할 수 있다(budget/guard.py).
 """
 
 import json
@@ -13,8 +18,11 @@ from pydantic import ValidationError
 
 from app.agents import prompts
 from app.budget import gateway
+from app.budget.guard import BudgetBlocked
 from app.core.config import get_config
 from app.core.util import now_iso
+from app.db.models import ModelCall
+from app.db.session import put_setting, read, write
 from app.providers import exaone_policy
 from app.providers.base import ModelProvider, ModelRequest, ModelResponse, ProviderError
 from app.providers.models import EXAONE
@@ -26,6 +34,43 @@ SCHEMA = {
     "required": ["city", "population"],
     "additionalProperties": False,
 }
+
+
+QUESTION = "대한민국의 수도를 한 단어로 답하세요."
+
+
+async def first_claude_call(provider: ModelProvider) -> dict[str, Any]:
+    """유료 호출 한 번. 결과를 claude_check 설정에 남긴다."""
+    model = get_config().claude_model_default
+    out: dict[str, Any] = {"at": now_iso(), "ok": False, "requested": model, "console": "waiting"}
+    try:
+        call_id, r = await gateway.invoke(
+            provider, ModelRequest(model, "", [{"role": "user", "content": QUESTION}], max_tokens=1_024), task_id=None,
+            purpose="dev", bucket="a02", reason="첫 연결과 비용 확인(A02)",
+        )  # fmt: skip
+    except (ProviderError, BudgetBlocked) as e:
+        out["error"] = e.message
+    else:
+        with read() as s:
+            c = s.get_one(ModelCall, call_id)
+            u = c.usage or {}
+            out |= {
+                "ok": "서울" in r.text and c.status == "SETTLED",
+                "text": r.text[:80],
+                "answered": r.model,
+                "stop_reason": r.stop_reason,
+                "request_id": r.request_id,
+                "input_tokens": u.get("input_tokens", 0),
+                "output_tokens": u.get("output_tokens", 0),
+                "cache_tokens": (u.get("cache_read_input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0),
+                "latency_ms": c.latency_ms,
+                "micro": c.actual_micro,
+            }
+        if not out["ok"]:
+            out["error"] = "답이나 요금을 확인하지 못했습니다. 비용 화면을 확인해 주세요."
+    with write() as s:
+        put_setting(s, "claude_check", out)
+    return out
 
 
 async def run(provider: ModelProvider) -> dict[str, Any]:

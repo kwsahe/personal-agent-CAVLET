@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { api, type Task, type TaskBrief } from "@/lib/api";
-import { sentence, useTask } from "@/lib/task";
+import { api, useApi, type Models, type Task, type TaskBrief } from "@/lib/api";
+import { nowWord, sentence, useTask } from "@/lib/task";
 import { DONE, INPUT, PAUSED, RUNNING, size, span, statusWord, usd, when } from "@/lib/words";
 import { Approval } from "./Approval";
 import { Act } from "./bits";
+import { whyNot } from "./ModelPicker";
 
 /** 실행 중이면 화면이 멈춰 보이지 않게 경과 시간을 이어서 센다. */
 export function Elapsed({ task }: { task: Task }) {
@@ -30,6 +31,16 @@ export function costWord(task: Task): string {
 /** 멈춘 작업에 답하거나 그대로 이어 가게 한다. */
 export function Resume({ task, done }: { task: Task; done: () => void }) {
   const [text, setText] = useState("");
+  const [model, setModel] = useState("");
+  const { data: models } = useApi<Models>("/api/models");
+  const screen = task.capabilities.includes("gui");
+  const others = (models?.models ?? []).filter(
+    (m) =>
+      !m.legacy &&
+      m.provider !== "fake" &&
+      m.id !== task.model_choice &&
+      !whyNot(m, screen, task.environment === "windows", task.screen_mode),
+  );
   const asks = task.error_code === "QUESTION";
   const go = (body: object) => async () => {
     await api(`/api/tasks/${task.id}/resume`, "POST", body);
@@ -41,12 +52,22 @@ export function Resume({ task, done }: { task: Task; done: () => void }) {
       <label htmlFor={`r${task.id}`}>{asks ? "답하기" : "덧붙일 말 (없으면 비워 두세요)"}</label>
       <textarea id={`r${task.id}`} rows={2} maxLength={4000} value={text} onChange={(e) => setText(e.target.value)} />
       <div className="row">
-        <Act className="primary" disabled={asks && !text.trim()} run={go({ message: text })}>
+        <Act className="primary" disabled={asks && !text.trim()} run={go({ message: text, model: model || undefined })}>
           {asks ? "답 보내기" : "이어서 하기"}
         </Act>
-        {task.error_code?.startsWith("NEEDS_CLAUDE") || task.model_choice !== "auto" ? (
-          <Act run={go({ message: text, model: "auto" })}>모델을 자동으로 바꿔 이어서 하기</Act>
-        ) : null}
+        {!asks && others.length > 0 && (
+          <label>
+            <span className="hidden">이어서 할 모델</span>
+            <select value={model} onChange={(e) => setModel(e.target.value)}>
+              <option value="">모델 그대로</option>
+              {others.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label} ({m.paid ? "유료" : "무료"})
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
     </div>
   );
@@ -84,7 +105,7 @@ export function TaskCard({
     <article className={`card is-${task.status.toLowerCase()}`}>
       <header>
         <h3>{task.title}</h3>
-        <span className="card-state">{statusWord(task.status)}</span>
+        <span className="card-state">{nowWord(task, events)}</span>
       </header>
       {task.environment === "windows" && (
         <p className="hint">
@@ -92,9 +113,7 @@ export function TaskCard({
           {task.progress.program && `, ${task.progress.program}`}
         </p>
       )}
-      {task.status_detail && !task.approval && task.status !== "COMPLETED" && (
-        <p className="card-detail">{task.status_detail}</p>
-      )}
+      {task.status_detail && !task.approval && task.status !== "COMPLETED" && <p className="card-detail">{task.status_detail}</p>}
       {!done && !task.approval && last && last !== task.status_detail && (
         <p className="card-last" aria-live="polite">
           {last}
@@ -145,7 +164,8 @@ export function TaskCard({
 
       <footer>
         <span>
-          <Elapsed task={task} />, 행동 {task.progress.actions}번, 모델 호출 {task.progress.model_calls}번, {costWord(task)}
+          <Elapsed task={task} />, 행동 {task.progress.actions}번, 모델 호출 {task.progress.model_calls}번
+          {task.progress.refused > 0 && ` (붐벼서 거절 ${task.progress.refused}번)`}, {costWord(task)}
         </span>
         <span className="row">
           {RUNNING.includes(task.status) && (

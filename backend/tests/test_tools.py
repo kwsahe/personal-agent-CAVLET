@@ -237,6 +237,27 @@ async def test_read_search_and_follow_link(web, site):
 
 
 @pytest.mark.browser
+@pytest.mark.parametrize(
+    ("body", "hidden"),
+    [
+        ("<p>평범한 글</p><input aria-label='검색어' value='산책'>", False),
+        ("<p>연락처 010-1234-5678</p>", True),
+        ("<label>연락처 <input value='010-1234-5678'></label>", True),
+        ("<label>받는 사람 <input value='이영희'></label>", True),
+        ("<textarea>서울특별시 강남구 테헤란로 123</textarea>", True),
+        ("<select><option>kim@example.com</select>", True),
+        ("<iframe srcdoc='<p>kim@example.com</p>'></iframe>", True),
+        ("<input type=password value='hunter2!!'>", False),  # 그림에는 점으로만 보인다. 값도 읽지 않는다
+    ],
+)
+async def test_picture_of_a_page_with_personal_data_is_not_sent(web, site, body, hidden):
+    site.pages["/mine"] = f"<title>내 정보</title><main>{body}</main>"
+    await web.run("browser_open_url", url=site.url + "/mine")
+    r = await web.run("browser_screenshot")
+    assert (r.error_code == "PRIVATE_SCREEN" and r.image is None) if hidden else r.ok and r.image
+
+
+@pytest.mark.browser
 async def test_form_post_needs_exact_approval(web, site):
     await web.run("browser_open_url", url=site.url + "/contact")
     await web.run("browser_fill", ref=await web.ref("이름"), text="홍길동")

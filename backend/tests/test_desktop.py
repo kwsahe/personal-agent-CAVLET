@@ -272,6 +272,27 @@ def test_what_was_not_done_is_not_complete():
     ]
 
 
+def test_bold_marks_are_not_part_of_an_address():
+    """답에 굵게 적은 주소(**https://…**)를 열어 보지 않은 주소로 보고 되돌려 보냈다(2026-12-22 실제 시험)."""
+    page = [{"kind": "page", "url": "https://www.lgresearch.ai/"}]
+    for url, ok in (("https://www.lgresearch.ai", True), ("https://example.org", False)):
+        checks = verifier.verify("홈페이지를 열어줘", ["web"], f"열었습니다: **{url}**", page, [])
+        assert {c["name"]: c["ok"] for c in checks}["근거 주소"] is ok
+
+
+def test_nobody_is_sent_back_to_save_what_should_not_be_saved():
+    """실제 시험(2026-12-22)에서 '작성'이라는 낱말만 보고 되돌려 보내, 저장하지 말라는 글을 저장하게 만들었다."""
+    open_ = {"kind": "ui_final", "titles": ["*Untitled 1 - Mousepad"]}
+    for goal in (
+        "글 편집기를 실행하고 소개 문장을 5개 작성해줘. 저장하지 마.",
+        "편집기에 소개 글을 작성해 줘. 파일로 저장하지 마.",
+        "저장해 둔 글은 그대로 두고 새 글을 작성해 줘. 저장은 하지 마",
+    ):
+        assert all(judged(goal, "썼어요", [ui(), open_]).values()), goal
+    for goal in ("원래 글은 저장하지 말고 새 이름으로 저장해 줘", "메모는 저장하지 말고 회의록만 파일로 만들어 줘"):
+        assert not judged(goal, "했어요", [ui(), open_])["만든 문서"], goal
+
+
 def test_second_check_looks_at_the_last_screen():
     """첫 점검에서 저장 안 한 창이 걸려 저장했으면 통과해야 한다."""
     before, after = ({"kind": "ui_final", "titles": [t]} for t in ("*/work/메모.txt - Mousepad", "메모"))
@@ -618,6 +639,10 @@ async def test_write_save_edit_and_overwrite_a_korean_document(hand):
     body = "회의 기록\n첫째, 예산은 100% 확정.\n둘째, 다음 회의는 목요일."
     r = await h("set_text", element_id=h.id("text"), text=body)
     assert r["method"] == "accessibility:set_text" and r["changed"]
+    assert "more" not in next(e for e in h.last["elements"] if e["role"] == "text")
+    await h("set_text", element_id=h.id("text"), text="긴 글입니다. " * 30)  # 목록에는 앞부분만 보인다고 알려 준다
+    assert "desktop_read_text" in next(e for e in h.last["elements"] if e["role"] == "text")["more"]
+    await h("set_text", element_id=h.id("text"), text=body)
     r = await save_as(h, "회의 기록.txt")
     assert r["state"]["active_window"]["title"] == "/work/회의 기록.txt - Mousepad"
     assert await h.sh("cat '/work/회의 기록.txt'") == body
@@ -630,6 +655,21 @@ async def test_write_save_edit_and_overwrite_a_korean_document(hand):
     h.approve = True
     await h("press_key", key="ctrl+s")
     assert await h.sh("cat /work/회의*") == body.replace("목요일", "금요일")
+
+
+@needs_docker
+@pytest.mark.gui
+async def test_closing_a_dialog_is_not_reported_as_a_failure(hand):
+    """Return 으로 저장·열기 창이 닫히는 사이 화면을 읽다 실패해, 된 일을 안 됐다고 하던 문제(2026-12-22 모의 비교 시험)."""
+    h = hand
+    await h("launch_application", application="editor")
+    await h("set_text", element_id=h.id("text"), text="첫 글")
+    for n in range(4):
+        await h("press_key", key="ctrl+shift+s")
+        await h("set_text", element_id=h.id("text", "Name"), text=f"/work/글{n}.txt")
+        r = await h("press_key", key="Return")
+        assert r["ok"] and r["changed"], (n, r.get("error"), r.get("message"))
+        assert r["state"]["active_window"]["title"] == f"/work/글{n}.txt - Mousepad"
 
 
 @needs_docker
@@ -728,6 +768,38 @@ async def test_browser_opens_only_files_in_the_work_folder(hand):
 
 @needs_docker
 @pytest.mark.gui
+async def test_fields_inside_a_label_are_listed(hand):
+    """웹 양식은 확인란을 이름표 안에 넣는 일이 많다. 그런 칸이 목록에서 빠져 누를 수 없었다(2026-12-22 모의 비교 시험)."""
+    h = hand
+    await h("launch_application", application="browser")
+    page = "<title>양식</title><label><input type=checkbox onclick=\"document.title='켬'\"> 읽었습니다</label><label>이름 <input></label>"
+    await h.sh("cat > /work/양식.html", f'<meta charset="utf-8">{page}'.encode())
+    await h("set_text", element_id=h.id("text"), text="file:///work/양식.html")
+    await h("press_key", key="Return")
+    box = next(e for e in h.last["elements"] if e["role"] == "check box")
+    assert box["actions"] == ["check"]  # 비어 있으면 모델이 누를 수 없는 칸으로 안다
+    r = await h("invoke_element", element_id=h.id("check box", "읽었습니다"), action="check")
+    assert r["ok"] and r["state"]["active_window"]["title"].startswith("켬")
+    assert h.id("text", "이름")
+
+
+@needs_docker
+@pytest.mark.gui
+async def test_a_page_that_loads_late_can_be_waited_for(hand):
+    """그림 방식에는 wait 가 있는데 글 방식에는 없어, 늦게 뜨는 화면을 새로고침만 하다 포기했다(2026-12-22 실제 시험)."""
+    h = hand
+    await h("launch_application", application="browser")
+    page = "<title>늦음</title><p id=p>불러오는 중</p><script>setTimeout(()=>p.innerText='다 떴습니다',4000)</script>"
+    await h.sh("cat > /work/늦음.html", f'<meta charset="utf-8">{page}'.encode())
+    await h("set_text", element_id=h.id("text"), text="file:///work/늦음.html")
+    r = await h("press_key", key="Return")
+    assert "불러오는 중" in str(r["state"]["elements"])
+    r = await h("refresh_state", wait_seconds=5)
+    assert "다 떴습니다" in str(r["elements"])
+
+
+@needs_docker
+@pytest.mark.gui
 async def test_keyboard_cannot_go_around_approval(hand):
     """열린 메뉴에서 s, 질문 창에서 alt+r, Return 되풀이는 모두 승인 없이 파일을 덮어쓰던 길이다."""
     h = hand
@@ -810,6 +882,31 @@ async def test_file_manager_keys_reach_neither_commands_nor_hidden_files(hand):
     await h("press_key", key="ctrl+a")
     d = (await h("press_key", key="Delete"))["decision"]
     assert (d.action, len(d.params["delete"])) == ("ask", 45)  # 화면 밖의 파일까지 알려 준다
+
+
+async def test_the_user_sees_the_screen_even_when_it_cannot_be_masked(api, monkeypatch):  # noqa: F811
+    """가리기는 모델에게 보낼 그림에만 한다. 사용자가 자기 화면을 보는 데는 필요 없다."""
+    from app.db import session
+    from app.db.models import Task
+
+    async def fail(_d):
+        raise gui.SandboxError("MASK_FAILED", "가리지 못함")
+
+    async def nothing(_d):
+        return None
+
+    async def png(_d):
+        return b"png"
+
+    monkeypatch.setattr(gui, "picture", fail)
+    monkeypatch.setattr(gui.Desktop, "start", nothing)
+    monkeypatch.setattr(gui.Desktop, "screenshot", png)
+    tid = make_task(caps=("gui",))
+    with session.write() as s:
+        t = s.get_one(Task, tid)
+        t.status, t.checkpoint = "WAITING_USER", {"desktop": True, "notes": []}
+    r = await api.post(f"/api/tasks/{tid}/desktop", json={"action": "screenshot"})
+    assert (r.status_code, r.content) == (200, b"png")
 
 
 @needs_docker
@@ -916,3 +1013,25 @@ async def test_exaone_mode_completes_a_task_in_the_real_desktop(exaone):  # noqa
     assert files.safe_path(tid, "할일.txt").read_text("utf-8") == "우유 사기"
     assert all(c["ok"] for c in t.result["checks"]) and len(e.requests) == 4
     assert get_config().enable_hybrid_desktop is False
+
+
+# ── 그림이 필요한 화면 알아보기 (Hybrid 설계의 모의 검증) ─────
+
+
+@pytest.mark.parametrize("blind", [True, False])
+async def test_a_screen_that_cannot_be_read_as_text_suggests_the_picture_way(screen, both, blind, monkeypatch):  # noqa: F811
+    """이미지 단추나 캔버스는 요소 목록에 없다. 끝내지 못하면 이유와 다른 방식을 알려 주되 Claude 를 부르지 않는다."""
+    screen.stuck = True
+    if blind:
+        state = screen.state
+
+        async def nothing(*a, **kw):
+            return {**await state(*a, **kw), "elements": []}
+
+        monkeypatch.setattr(screen, "state", nothing)
+    tid = make_task("그림 속 단추를 눌러 줘", caps=("gui",))
+    _, c, w = team([[use("desktop_refresh_state")] for _ in range(6)])
+    await drain(w)
+    t = get(tid)
+    assert (t.status, t.error_code) == ("FAILED", "LOOP_DETECTED") and not c.requests
+    assert ("그림으로 보는 방식" in t.status_detail) is blind

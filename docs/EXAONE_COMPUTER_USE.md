@@ -236,9 +236,9 @@
 
 | 방식 | 모델 | 상태 |
 |---|---|---|
-| Accessibility | K-EXAONE | 씀. Claude를 연결하지 않았거나 모델로 K-EXAONE을 골랐을 때 |
-| Vision | Claude | 모델은 그림만 본다. 승인 규칙과 완료 판정은 글 방식과 같다. Claude를 연결하면 자동 선택에서 먼저 쓴다 |
-| Hybrid | K-EXAONE 먼저, 막히면 Claude | 자리만 있다. `ENABLE_HYBRID_DESKTOP=true`로 켜면 프로그램이 시작을 거절한다 |
+| Accessibility | K-EXAONE, Claude | 기본 |
+| Vision | Claude | 유료 모델과 이 방식을 직접 골랐을 때. 모델은 그림만 본다. 승인 규칙과 완료 판정은 글 방식과 같다. 개인정보가 적힌 줄은 검게 칠해 보낸다 |
+| Hybrid | | 설계만 있다([ADR 0008](adr/0008-여러-모델.md)). `ENABLE_HYBRID_DESKTOP=true`로 켜면 프로그램이 시작을 거절한다 |
 
 글로 다루던 작업은 막혀도 Claude로 넘어가지 않는다. 할 수 없으면 할 수 없다고 답하거나 실패로 끝난다.
 
@@ -269,7 +269,7 @@
 | 색·그림·배치 확인, 스크린샷 해석 | 안 됨 | 필요 |
 | 그리기, 접근성 정보가 없는 프로그램 | 안 됨 | 필요. 이미지에 그 프로그램도 넣어야 한다 |
 
-Claude로 실제로 되는지는 확인하지 않았다. 이번에는 Claude를 부르지 않기로 했기 때문이다.
+Claude로 실제로 되는지는 확인하지 않았다. 유료 시험은 [첫 연결 시험](CLAUDE_LIVE_REPORT.md) 뒤에 한다.
 
 ## 바뀐 파일
 

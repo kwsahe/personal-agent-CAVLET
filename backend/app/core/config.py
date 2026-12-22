@@ -26,10 +26,11 @@ class Config(BaseSettings):
     # fake=연습 모드만, claude/exaone=그 공급자만, auto=정책에 따라 나눠 쓴다
     model_provider: Literal["fake", "claude", "exaone", "auto"] = "fake"
     claude_model_default: str = "claude-haiku-5-5"
-    claude_model_complex: str = "claude-sonnet-5-5"
+    claude_model_complex: str = "claude-sonnet-5-6"
+    claude_model_expert: str = "claude-opus-5-6"  # 사용자가 직접 고를 때와 비교 시험에서만 쓴다
     allow_premium_models: bool = False
     allow_live_api: bool = False
-    prompt_cache: bool = False
+    prompt_cache: bool = True  # 여러 번 이어 부르는 일에서 앞부분을 정가의 1/20~1/10 로 다시 읽는다
 
     exaone_api_key: SecretStr = SecretStr("")
     # 키를 발급받은 날. 비워 두면 이 앱이 키를 처음 본 날부터 30일로 센다.
@@ -55,6 +56,7 @@ class Config(BaseSettings):
     max_concurrent_model_calls: int = 1
     max_input_tokens: int = 40_000
     max_output_tokens: int = 2_048
+    max_output_tokens_retry: int = 8_192  # 생각하다 답이 잘린 뒤에만 여기까지 늘린다
     max_agent_model_calls: int = 12
     max_tool_actions: int = 30
     max_gui_actions: int = 25

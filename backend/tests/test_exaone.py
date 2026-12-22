@@ -23,7 +23,7 @@ from app.providers.claude import ClaudeProvider
 from app.providers.exaone import ExaoneProvider, from_response, to_body
 from app.providers.fake import FakeProvider, use
 from app.providers.models import EXAONE, MODELS
-from app.providers.router import ModelRouter, Unavailable
+from app.providers.router import PRACTICE, ModelRouter, Unavailable
 from app.tools import files, registry
 from app.worker import Worker
 from tests.test_engine import drain, events, get, make_task, resume
@@ -71,9 +71,9 @@ def team(ex=(), cl=()):
     return e, c, Worker(router=ModelRouter(claude=c, exaone=e))
 
 
-def pick(tid, messages=(), avoid=(), mode=None):
+def pick(tid, messages=(), mode=None):
     return ModelRouter(*(FakeProvider([], plays=p) for p in ("claude", "exaone", "fake"))).pick(
-        get(tid), list(messages), list(avoid), mode
+        get(tid), list(messages), mode
     )
 
 
@@ -87,22 +87,60 @@ IMAGE = [{"role": "user", "content": [{"type": "tool_result", "content": [{"type
 
 
 def test_auto_policy(both):
-    """대화와 글로 읽는 브라우저는 K-EXAONE, 화면을 보는 일과 어려운 일은 Claude."""
-    for tid in (chat(), make_task()):
+    """Claude 를 켜 두었어도 '자동'은 무료인 K-EXAONE 만 고른다. 유료는 직접 고를 때만 쓴다."""
+    for tid in (
+        chat(),
+        make_task(),
+        make_task(escalated=True),
+        make_task(caps=("gui",)),
+        make_task(caps=("web", "gui")),
+    ):
         r = pick(tid)
         assert (r.model, r.provider.name) == (EXAONE, "exaone") and "무료" in r.reason
-    assert pick(make_task(caps=("gui",))).model == "claude-haiku-5-5"
-    assert pick(make_task(caps=("web", "gui"))).model == "claude-haiku-5-5"
-    assert pick(make_task(), IMAGE).model == "claude-haiku-5-5"
-    assert pick(make_task(escalated=True)).model == "claude-sonnet-5-5"
-    assert pick(make_task(), avoid=["exaone"]).model == "claude-haiku-5-5"
+    assert pick(make_task(caps=("gui",))).desktop_mode == "accessibility" and pick(chat()).desktop_mode is None
+    assert pick(make_task(), IMAGE).model == EXAONE
+    for tid, mode in ((make_task(caps=("gui",)), "vision"), (make_task(caps=("gui",), screen_mode="vision"), None)):
+        with pytest.raises(Unavailable, match="직접 골라") as e:
+            pick(tid, mode=mode)
+        assert e.value.code == "NEEDS_CLAUDE"
 
 
 def test_auto_waits_for_tool_check(both):
     for broken in (None, {"tools": False, "structured": True, "model": EXAONE}, {"tools": True, "model": EXAONE}):
         exaone_policy.update(check=broken)
-        r = pick(chat())
-        assert r.provider.name == "claude" and "확인하지 않았습니다" in r.reason
+        with pytest.raises(Unavailable) as e:
+            pick(chat())
+        assert e.value.code == "EXAONE_UNVERIFIED"
+
+
+def test_auto_is_claude_only_for_those_who_turned_exaone_off(both, setenv):
+    setenv(MODEL_PROVIDER="claude")
+    # 점검을 통과하지 못해도 더 비싼 모델로 바꾸지 않는다
+    assert pick(make_task()).model == pick(make_task(escalated=True)).model == "claude-haiku-5-5"
+    assert pick(make_task(caps=("gui",))).desktop_mode == "vision"
+    with session.write() as s:
+        session.put_setting(s, "live_consent", False)
+    with session.write() as s:
+        session.put_setting(s, "live_consent", True)
+        session.put_setting(s, "budget_hold", {"reason": "확인 필요"})
+    with pytest.raises(Unavailable):
+        pick(make_task())
+
+
+@pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"])
+def test_chosen_claude_can_see_either_way(both, model):
+    with session.write() as s:
+        session.put_setting(s, "opus_consent", {"at": "x"})
+    desk = {"caps": ("gui",), "model_choice": model}
+    assert pick(make_task(**desk)).desktop_mode == "vision"
+    assert pick(make_task(**desk, screen_mode="accessibility")).desktop_mode == "accessibility"
+    assert pick(make_task(**desk), mode="accessibility").desktop_mode == "accessibility"
+
+
+def test_opus_waits_for_the_retention_consent(both):
+    with pytest.raises(Unavailable, match="30일") as e:
+        pick(chat(model_choice="claude-opus-5-6"))
+    assert e.value.code == "RETENTION_CONSENT"
 
 
 def test_manual_choice_is_never_replaced(both):
@@ -148,7 +186,7 @@ async def test_calls_are_recorded_with_reason_and_time(both):
     call = calls()[0]
     assert (call.provider, call.billable, call.actual_micro, call.status) == ("exaone", False, 0, "SETTLED")
     assert "K-EXAONE" in call.route_reason and call.latency_ms is not None and call.usage is not None
-    assert get(tid).model == "K-EXAONE" and events(tid, "model_call")[0].payload["reason"] == call.route_reason
+    assert get(tid).model == "K-EXAONE 2.5" and events(tid, "model_call")[0].payload["reason"] == call.route_reason
     assert not c.requests
     with session.read() as s:
         assert s.scalar(select(LedgerEntry)) is None
@@ -177,37 +215,92 @@ async def _wake(w, tid):
     await drain(w)
 
 
-async def test_short_limit_retries_twice_then_claude(both):
+async def test_trouble_never_moves_the_task_to_a_paid_model(both):
+    """한도에 두 번 더 걸려도 Claude 로 넘어가지 않는다. 사용자가 모델을 고르면 그때 이어 간다."""
     tid = chat()
     e, c, w = team([limited()] * 3, ["Claude 답"])
     await drain(w)
-    assert get(tid).status == "RETRY_WAIT"
-    await _wake(w, tid)
-    assert get(tid).status == "RETRY_WAIT" and not c.requests
-    await _wake(w, tid)
-    assert get(tid).status == "COMPLETED" and len(e.requests) == 3 and len(c.requests) == 1
-    assert "Claude로 이어" in events(tid, "model_switched")[0].payload["text"]
-    assert [x.status for x in calls()] == ["FAILED"] * 3 + ["SETTLED"]
-    assert "K-EXAONE으로 풀리지 않아" in calls()[-1].route_reason and calls()[-1].actual_micro > 0
+    for _ in range(2):
+        assert get(tid).status == "RETRY_WAIT" and not c.requests
+        await _wake(w, tid)
+    assert (get(tid).status, len(e.requests), len(c.requests)) == ("WAITING_USER", 3, 0)
+    assert "다른 모델을 골라" in get(tid).status_detail
+    with session.write() as s:
+        s.get_one(Task, tid).model_choice = "claude-haiku-5-5"
+    resume(tid)
+    await drain(w)
+    assert get(tid).status == "COMPLETED" and len(c.requests) == 1
+    assert [x.status for x in calls()] == ["FAILED"] * 3 + ["SETTLED"] and calls()[-1].actual_micro > 0
 
 
-async def test_long_limit_switches_at_once(both):
-    chat()
+@pytest.mark.parametrize("off", [{"MODEL_PROVIDER": "claude"}, {"EXAONE_API_KEY": ""}, {"USAGE_MODE": "commercial"}])
+async def test_a_free_task_never_turns_paid_when_the_free_model_goes_away(both, setenv, off):
+    """붐벼서 쉬는 사이 K-EXAONE 을 끄면 '자동'의 뜻이 Claude 로 바뀐다. 이미 시작한 일은 따라가지 않는다."""
+    tid = chat()
+    _, c, w = team([limited()], ["Claude 답"])
+    await drain(w)
+    setenv(**off)
+    await _wake(w, tid)
+    assert (get(tid).status, get(tid).error_code) == ("PAUSED_POLICY", "PAID_SWITCH") and not c.requests
+    resume(tid)  # 이어서 하기만으로도 넘어가지 않는다
+    await drain(w)
+    assert get(tid).status == "PAUSED_POLICY" and not c.requests
+    with session.write() as s:
+        s.get_one(Task, tid).model_choice = "claude-haiku-5-5"
+    resume(tid)
+    await drain(w)
+    assert get(tid).status == "COMPLETED" and len(c.requests) == 1
+
+
+def test_the_screen_is_told_which_model_auto_means(both, setenv):
+    """'자동 (무료)'라고 적힌 단추가 유료 모델을 부르면 안 된다."""
+    from app.api.system import models
+
+    assert models()["auto"] == "k-exaone"
+    setenv(EXAONE_API_KEY="")
+    assert models()["auto"] == "claude-haiku-5-5"
+    setenv(ANTHROPIC_API_KEY="")
+    assert models()["auto"] == PRACTICE
+
+
+async def test_long_limit_waits_until_the_server_allows(both):
+    tid = chat()
     e, c, w = team([limited(3600)], ["ok"])
     await drain(w)
-    assert len(e.requests) == 1 and len(c.requests) == 1
+    assert get(tid).status == "RETRY_WAIT" and get(tid).not_before > now_iso(3500)
+    assert len(e.requests) == 1 and not c.requests
+
+
+def test_waits_grow_and_spread_out(monkeypatch):
+    busy, slow = (ProviderError(c, "x", billing="none") for c in ("BUSY", "SERVER"))
+    monkeypatch.setattr(harness.random, "uniform", lambda a, b: a)
+    assert [harness.retry_wait(busy, n) for n in (1, 2, 3, 4, 5, 24)] == [2, 3, 4.5, 6.75, 10, 10]
+    assert [harness.retry_wait(slow, n) for n in (1, 2)] == [10, 20]
+    # 서버가 알려 준 시간이 먼저다
+    assert harness.retry_wait(ProviderError("BUSY", "x", billing="none", retry_after=40), 1) == 40
+    monkeypatch.undo()
+    assert len({harness.retry_wait(busy, 5) for _ in range(20)}) > 10
 
 
 async def test_busy_server_is_retried_often_but_not_forever(exaone):
-    """붐벼서 거절당한 것은 0.1초 만에 돌아온다. 오래 쉬지 않고 짧게 여러 번 부르되 끝은 있다."""
+    """붐벼서 거절당한 것은 0.1초 만에 돌아온다. 짧게 여러 번 부르되 끝은 있고, 끝나면 모두 잠깐 쉰다."""
     tid = chat()
-    e, _, w = team([ProviderError("BUSY", "붐빔", billing="none")] * (harness.MAX_BUSY_RETRY + 1))
+    e, _, w = team([ProviderError("BUSY", "붐빔", billing="none")] * (harness.MAX_BUSY_RETRY + 1) + ["됐다"])
     await drain(w)
-    for _ in range(harness.MAX_BUSY_RETRY):
-        assert get(tid).status == "RETRY_WAIT" and get(tid).not_before <= now_iso(harness.BUSY_WAIT)
+    for n in range(1, harness.MAX_BUSY_RETRY + 1):
+        t = get(tid)
+        assert t.status == "RETRY_WAIT" and t.not_before <= now_iso(harness.BUSY_WAIT_MOST * 1.3)
+        assert f"({n}/{harness.MAX_BUSY_RETRY})" in t.status_detail
         await _wake(w, tid)
     assert get(tid).status == "WAITING_USER" and len(e.requests) == harness.MAX_BUSY_RETRY + 1
-    assert 60 / harness.BUSY_WAIT <= 30  # 1분에 60번인 호출 한도의 절반을 넘지 않는다
+    assert get(tid).checkpoint["refused"] == harness.MAX_BUSY_RETRY + 1
+    other = chat()  # 쉬는 동안에는 다른 작업도 부르지 않고, 끝나면 저절로 이어 간다
+    await drain(w)
+    assert (get(other).status, get(other).error_code) == ("RETRY_WAIT", "COOLDOWN")
+    assert len(e.requests) == harness.MAX_BUSY_RETRY + 1
+    exaone_policy.update(cooldown_until="")
+    await _wake(w, other)
+    assert get(other).status == "COMPLETED"
 
 
 async def test_no_endless_retry_without_claude(exaone):
@@ -227,29 +320,29 @@ async def test_manual_exaone_never_spends_on_claude(both):
     assert get(tid).status == "WAITING_USER" and not c.requests
 
 
-async def test_switch_still_obeys_budget(both, setenv):
+async def test_chosen_claude_still_obeys_budget(both, setenv):
     setenv(BUDGET_TASK_USD="0")
-    tid = chat()
-    _, c, w = team([limited(3600)])
+    tid = chat(model_choice="claude-haiku-5-5")
+    _, c, w = team([])
     await drain(w)
     assert (get(tid).status, get(tid).error_code) == ("PAUSED_BUDGET", "BUDGET_TASK") and not c.requests
 
 
 async def test_budget_stop_leaves_free_model_working(both, setenv):
     setenv(BUDGET_STOP_USD="0")
-    a, b = chat(escalated=True), make_task(caps=("gui",))
+    a, b = chat(escalated=True), chat(model_choice="claude-haiku-5-5")
     _, c, w = team(["무료로 답"])
     await drain(w)
     assert get(a).status == "COMPLETED" and not c.requests
-    assert (get(b).status, get(b).error_code) == ("PAUSED_POLICY", "NEEDS_CLAUDE")
+    assert (get(b).status, get(b).error_code) == ("PAUSED_POLICY", "BUDGET_STOP")
 
 
-async def test_loop_on_exaone_hands_over_once(both):
+async def test_loop_on_exaone_stops_without_claude(both):
     tid = make_task()
     same = [use("files_read", name="없음.txt")]
     e, c, w = team([same] * 4, [[use("ask_user", question="?")]])
     await drain(w)
-    assert get(tid).error_code == "QUESTION" and len(e.requests) == 4 and len(c.requests) == 1
+    assert get(tid).error_code == "LOOP_DETECTED" and len(e.requests) == 4 and not c.requests
 
 
 # ── 도구 호출 검증 ──────────────────────────────────────────────
@@ -313,6 +406,30 @@ def test_personal_data_never_leaves(secret):
 def test_names_next_to_titles():
     out = sent("김민수 씨와 이영희 부장에게 보낼 글. 고객님, 이용자님, 사용자님께 안내")
     assert "김민수" not in out and "이영희" not in out and "고객님, 이용자님, 사용자님" in out
+
+
+@pytest.mark.parametrize("tail", ["에게", "한테", "께서", "이랑", "하고", "", "은"])
+def test_names_are_hidden_with_any_particle(tail):
+    assert "김민수" not in sent(f"김민수 씨{tail} 보낼 글")
+    assert "김민수" not in sent(f"김민수 님{tail} 보낼 글")
+
+
+def test_a_hidden_name_stays_hidden_in_later_turns():
+    """모델의 답에서 이름을 되돌려 저장하므로, 다음 차례에는 호칭 없이 이름만 남는다."""
+
+    def out(*texts):
+        roles = ("user", "assistant")
+        messages = [{"role": roles[i % 2], "content": [{"type": "text", "text": t}]} for i, t in enumerate(texts)]
+        r = outbound.prepare(ModelRequest(EXAONE, "", messages)).request.messages
+        return [m["content"][0]["text"] for m in r]
+
+    turns = ["받는 사람: 이영희", "이영희에게 보낼 글입니다.", "이영희가 좋아할까?"]
+    assert "이영희" not in str(out(*turns))
+    assert out(*turns)[0] == out(turns[0])[0]
+    # 이미 보낸 글은 나중에 고치지 않는다. 고치면 Claude 가 이력이 바뀌었다고 거절한다
+    late = ["박민수가 온대", "네", "받는 사람: 박민수", "박민수에게 전할까요?"]
+    assert out(*late)[0] == late[0] and "박민수" not in str(out(*late)[2:])
+    assert out("이름: 이유", "이유는 모르지만 자유이유식")[1].endswith("자유이유식")  # 다른 낱말 속은 건드리지 않는다
 
 
 @pytest.mark.parametrize(
@@ -392,22 +509,24 @@ async def test_masked_values_come_back_only_locally(both):
     assert calls()[0].masked == {"이메일": 1, "비밀 값": 1}
 
 
-async def test_blocked_text_goes_to_claude_or_waits(both, setenv):
-    chat("엄마가 암에 걸려 투병 중이야. 위로 편지를 써 줘")
+async def test_blocked_text_waits_for_the_user(both):
+    text = "엄마가 암에 걸려 투병 중이야. 위로 편지를 써 줘"
+    tid = chat(text)
     e, c, w = team([], ["편지"])
     await drain(w)
-    assert not e.requests and len(c.requests) == 1 and "PRIVACY_BLOCKED" in calls()[0].error
-    setenv(ALLOW_LIVE_API="false")
-    tid = chat("엄마가 암에 걸려 투병 중이야. 위로 편지를 써 줘")
+    assert (get(tid).status, get(tid).error_code) == ("WAITING_USER", "PRIVACY_BLOCKED")
+    assert not e.requests and not c.requests and "PRIVACY_BLOCKED" in calls()[0].error
+    chat(text, model_choice="claude-haiku-5-5")  # 사용자가 직접 고르면 보낼 수 있다
     await drain(w)
-    assert (get(tid).status, get(tid).error_code) == ("WAITING_USER", "PRIVACY_BLOCKED") and not e.requests
+    assert len(c.requests) == 1
 
 
-async def test_claude_path_is_not_masked(both):
-    chat("kim@example.com 기억나?", model_choice="claude-haiku-5-5")
-    _, c, w = team([], ["네"])
+async def test_claude_path_is_masked_too(both):
+    tid = chat("kim@example.com 기억나?", model_choice="claude-haiku-5-5")
+    _, c, w = team([], ["[이메일 1] 기억나요"])
     await drain(w)
-    assert "kim@example.com" in str(c.requests[0].messages) and calls()[0].masked is None
+    assert "kim@example.com" not in str(c.requests[0].messages) and calls()[0].masked == {"이메일": 1}
+    assert get(tid).result["text"] == "kim@example.com 기억나요"
 
 
 # ── 사용 조건: 비상업 · 키 만료 · 무료 여부 ───────────────────────────
@@ -741,11 +860,10 @@ async def test_answer_from_signed_in_site_stays_away_from_exaone(both):
     await drain(w)
     with session.write() as s:
         session.put_setting(s, "login_sites", [])
-    chat("고마워", conversation_id=conv)
-    make_task("정리해 줘", caps=(), conversation_id=conv)
-    e, c, w = team([], ["네", "네", "네"])
+    stay = [chat("고마워", conversation_id=conv), make_task("정리해 줘", caps=(), conversation_id=conv)]
+    e, c, w = team([])
     await drain(w)
-    assert not e.requests and len(c.requests) >= 2
+    assert not e.requests and not c.requests and {get(t).error_code for t in stay} == {"PRIVACY_BLOCKED"}
     new = chat("안녕")  # 다른 대화는 그대로 K-EXAONE 이 맡는다
     e, c, w = team(["네"])
     await drain(w)

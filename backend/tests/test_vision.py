@@ -1,8 +1,11 @@
 """화면 그림 방식(Claude)의 승인. 좌표만 받아도 그 자리에 실제로 무엇이 있는지 보고 글 방식과 같은 규칙을 쓴다."""
 
+import asyncio
+import io
 import json
 
 import pytest
+from PIL import Image, ImageChops
 
 from app.core import policy
 from app.db import session
@@ -10,6 +13,7 @@ from app.db.models import Task
 from app.providers.fake import FakeProvider, use
 from app.tools import desktop, files, gui, registry
 from app.tools.base import ToolContext, ToolResult
+from app.tools.ui_driver import AtspiDriver, UiError
 from app.worker import Worker
 from tests.test_desktop import CHANGED, CLOSING, FILES, OPENING, REPLACING, SAVING, Hand, info
 from tests.test_engine import drain, get, make_task, pending
@@ -382,3 +386,72 @@ async def test_input_is_dropped_when_the_screen_changed_after_the_check(eye):
     r = await e("type", text="x", between="xdotool key ctrl+shift+s; sleep 1")
     assert r.error_code == "STALE_SCREEN" and await e.title() == "Save As"
     assert (await e("left_click", coordinate=[2000, 10])).error_code == "OUT_OF_SCREEN"
+
+
+# ── 그림에서 개인정보 가리기 ─────────────────────────────────
+
+
+async def hidden(d, spots, keep=None):
+    """그 자리들이 검게 칠해졌는지, 남겨야 할 줄(keep)은 그대로인지. 줄 맨 앞의 깜박이는 커서는 빼고 본다."""
+    raw, sent = (Image.open(io.BytesIO(b)).convert("RGB") for b in (await d.screenshot(), await gui.picture(d)))
+    same = True
+    if keep:
+        x, y, w, h = keep
+        line = (x + 6, y, x + w, y + h - 3)  # 바로 아랫줄을 칠할 때 2픽셀 넉넉히 덮는다
+        same = ImageChops.difference(raw.crop(line), sent.crop(line)).getbbox() is None
+    return [sent.getpixel(p) == (0, 0, 0) for p in spots], same
+
+
+@needs_docker
+@pytest.mark.gui
+async def test_private_lines_are_painted_over_before_leaving(eye):
+    e, d = eye, eye.rt._desktop or await eye.rt.desktop()
+    await d.start()
+    body = "회의는 화요일입니다.\n연락처 010-1234-5678\n주민번호 900101-1234567\n장소는 3층입니다.\n"
+    await d.exec("tee", "/work/명단.txt", stdin=body.encode())
+    await d.exec("tee", "/work/page.html", stdin="""<meta charset=utf-8><title>표</title><p>kim@example.com</p>
+        <p>평범한 문장</p><p><input type=password value=hunter2 aria-label=암호></p>""".encode())  # fmt: skip
+    assert ok(await e("desktop_open_app", app="editor"))
+    for step in (("key", "ctrl+o"), ("key", "ctrl+l"), ("type", "/work/명단.txt"), ("key", "Return")):
+        assert ok(await e(step[0], text=step[1]))
+    assert ok(await e("wait", duration=1))
+    rows = {r["text"]: r["box"] for r in await AtspiDriver(d).texts()}
+    mid = lambda text: (rows[text][0] + 3, rows[text][1] + rows[text][3] // 2)  # noqa: E731
+    black, same = await hidden(d, [mid(line) for line in body.splitlines()], rows["회의는 화요일입니다."])
+    assert black == [False, True, True, False] and same
+
+    await d.exec("sh", "-c", "pkill mousepad; true")
+    await asyncio.sleep(1)
+    assert ok(await e("desktop_open_app", app="browser"))
+    await asyncio.sleep(4)
+    for args in (("key", "ctrl+l"), ("type", "--delay", "15", "file:///work/page.html"), ("key", "Return")):
+        await d.xdo(*args)
+        await asyncio.sleep(1)
+    await asyncio.sleep(2)
+    all_rows = await AtspiDriver(d).texts()
+    rows = {r["text"]: r["box"] for r in all_rows}
+    secret = next(r["box"] for r in all_rows if r.get("secret"))
+    black, _ = await hidden(d, [mid("kim@example.com"), mid("평범한 문장"), (secret[0] + 4, secret[1] + 4)])
+    assert black == [True, False, True]
+
+
+async def test_picture_is_not_sent_when_it_cannot_be_checked(monkeypatch):
+    class D(gui.Desktop):
+        async def screenshot(self):
+            return b"png"
+
+    async def broken(self):
+        raise UiError("UI_NO_ANSWER", "x")
+
+    monkeypatch.setattr(AtspiDriver, "texts", broken)
+    with pytest.raises(gui.SandboxError) as err:
+        await gui.picture(D("t"))
+    assert err.value.code == "MASK_FAILED"
+    n = iter(range(99))
+
+    async def moving(self):
+        return [{"text": str(next(n)), "box": [0, 0, 9, 9]}]
+
+    monkeypatch.setattr(AtspiDriver, "texts", moving)
+    with pytest.raises(gui.SandboxError, match="계속 바뀌어"):
+        await gui.picture(D("t"))

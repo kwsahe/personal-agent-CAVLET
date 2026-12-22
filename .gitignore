@@ -33,5 +33,6 @@ next-env.d.ts
 /demo/windows/shorts/
 /demo/windows/logs/
 /demo/windows/studio*/
+/demo/benchmark/logs/
 *.mp4
 *.mkv

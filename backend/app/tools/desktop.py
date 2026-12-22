@@ -4,6 +4,7 @@
 조작하기 전에 요소가 무엇인지 컨테이너에 물어보고(look), 그 답으로 위험을 판정한 뒤에만 움직인다.
 """
 
+import asyncio
 import contextlib
 import hashlib
 import io
@@ -481,6 +482,10 @@ class Empty(Args):
     pass
 
 
+class RefreshArgs(Args):
+    wait_seconds: int = Field(default=0, ge=0, le=10, description="읽기 전에 기다릴 시간(초)")
+
+
 class LaunchArgs(Args):
     application: Literal["editor", "files", "calculator", "browser"]
 
@@ -562,7 +567,8 @@ async def _tree(a: TreeArgs, c: ToolContext, d: UiDriver) -> ToolResult:
     return _snapshot(await d.state(c.turn, menus=a.include_menus, detail=a.include_boxes))
 
 
-async def _refresh(_a: Empty, c: ToolContext, d: UiDriver) -> ToolResult:
+async def _refresh(a: RefreshArgs, c: ToolContext, d: UiDriver) -> ToolResult:
+    await asyncio.sleep(a.wait_seconds)
     return _snapshot(await d.state(c.turn))
 
 
@@ -698,7 +704,13 @@ TOOLS = [
         "MEDIUM",
         assess=_assess_window,
     ),
-    Tool("desktop_refresh_state", "지금 화면 상태를 다시 읽는다.", Empty, _tool(_refresh), "gui"),
+    Tool(
+        "desktop_refresh_state",
+        "지금 화면 상태를 다시 읽는다. 아직 불러오는 화면이면 wait_seconds 만큼 기다렸다가 읽는다.",
+        RefreshArgs,
+        _tool(_refresh),
+        "gui",
+    ),
 ]
 
 

@@ -266,7 +266,7 @@ def elements(o, hidden=False, path=""):
         text, size = text_of(o, 0, PREVIEW + 1), text_len(o)
         extra = {"text": text[:PREVIEW]}
         if size > PREVIEW:
-            extra |= {"text_length": size, "more": True}
+            extra |= {"text_length": size, "more": f"앞 {PREVIEW}자만 보임. 나머지는 desktop_read_text 로 읽는다"}
         acts = [a for a in action_names(o) if a == "activate"]
         if has(o, S.EDITABLE):
             extra["editable"] = True
@@ -283,7 +283,10 @@ def elements(o, hidden=False, path=""):
             yield item(o, role, label, actions=["select"])
         return
     if role == "label" and related(o, Atspi.RelationType.LABEL_FOR):
-        return  # 이름표가 가리키는 칸의 이름으로 보여 준다
+        for c in kids(o):  # 이름표는 가리키는 칸의 이름으로 보여 준다. 웹 양식은 그 칸이 이름표 안에 있기도 하다
+            if kind(c) not in PLAIN:
+                yield from elements(c, hidden, path)
+        return
     if role in PLAIN:
         said = squash(text_of(o, 0, 400)) or name
         if said:
@@ -303,7 +306,8 @@ def elements(o, hidden=False, path=""):
         if role in ("slider", "progress bar") and (v := o.get_value_iface()):
             extra["value"] = Atspi.Value.get_current_value(v)
         if name or acts:
-            yield item(o, role, name, **extra, actions=[a for a in acts if a in PREFER][:2])
+            # Firefox 확인란의 행동 이름은 check, uncheck 다. 비워 두면 모델이 누를 수 없는 칸으로 안다
+            yield item(o, role, name, **extra, actions=([a for a in acts if a in PREFER] or acts)[:2])
         return
     for c in kids(o):
         yield from elements(c, hidden, path)
@@ -695,6 +699,19 @@ def spot():
     return out
 
 
+def after_act(q, before, at):
+    """행동한 뒤의 화면. 창이 닫히는 사이에는 사라진 요소를 읽다 실패하거나, 아직 그대로인 화면을 읽을 수 있다."""
+    for last in (False,) * 4 + (True,):
+        time.sleep(0.1)
+        try:
+            now, where = settle(q), spot()
+            if last or now[3] != before or where != at:
+                return now, where, state(q, now)
+        except GLib.Error:  # 행동은 이미 했다. 읽지 못한 것을 못 한 일로 알리지 않는다
+            if last:
+                raise
+
+
 def op_act(q):
     before, at = observe()[3], spot()
     if q["verb"] == "key":
@@ -717,10 +734,8 @@ def op_act(q):
             ready(o, role, name)
             uncover(o, role)
         done = ACTS[q["verb"]](o, role, name, q)
-    time.sleep(0.1)
-    now = settle(q)
-    after = spot()
-    return {**done, "changed": now[3] != before or after != at, "spot": after, "state": state(q, now)}
+    now, after, seen = after_act(q, before, at)
+    return {**done, "changed": now[3] != before or after != at, "spot": after, "state": seen}
 
 
 def op_read(q):
@@ -872,6 +887,43 @@ def op_look(q):
     return out
 
 
+def lines(o):
+    """지금 보이는 줄마다 글과 자리. 긴 문서라도 화면에 나온 만큼만 본다."""
+    b, t = box(o), o.get_text_iface()
+    if not b or t is None:
+        return
+    at = lambda x, y: Atspi.Text.get_offset_at_point(t, x, y, Atspi.CoordType.SCREEN)  # noqa: E731
+    size = text_len(o)
+    first, last = at(b[0] + 2, b[1] + 2), at(b[0] + b[2] - 2, b[1] + b[3] - 2)
+    first, last = max(first, 0), last if last > 0 else size
+    text = text_of(o, 0, size)
+    first = text.rfind("\n", 0, first) + 1  # 줄 가운데서 시작하지 않게 줄 앞으로 물린다
+    end = text.find("\n", last)
+    for line in text[first : end if end >= 0 else size].split("\n"):
+        if line.strip():
+            r = Atspi.Text.get_range_extents(t, first, first + len(line), Atspi.CoordType.SCREEN)
+            yield {"text": line, "box": [r.x, r.y, r.width, r.height] if r and r.width > 0 and r.height > 0 else b}
+        first += len(line) + 1
+
+
+def op_texts(_q):
+    """보이는 모든 창의 글과 자리. 화면 그림에서 개인정보를 가릴 때 쓴다."""
+    out = []
+    for _, w in windows()[0]:
+        if b := box(w):
+            out.append({"text": w.get_name() or "", "box": [b[0] - 4, b[1] - 32, b[2] + 8, 34]})  # 제목 줄
+        for o in walk(w):
+            if not has(o, S.SHOWING) or not (b := box(o)):
+                continue
+            if protected(o):
+                out.append({"text": "", "box": b, "secret": True})
+            elif kind(o) in TEXTS:
+                out += lines(o)
+            elif said := (text_of(o, 0, MAX_PATH) or name_of(o)).replace("\ufffc", "").strip():
+                out.append({"text": said, "box": b})
+    return {"rows": out}
+
+
 def op_xdo(q):
     """판정한 화면 그대로일 때만 입력한다. 그사이 뜬 대화상자에 엉뚱한 답을 하지 않는다. 인자는 컨테이너 밖에서 만든다."""
     if observe()[3] != q["expect"]:
@@ -892,14 +944,14 @@ def main():
     q = json.load(sys.stdin)
     Atspi.init()
     Atspi.set_timeout(3000, 5000)
-    ops = {"state": lambda q: state(q, settle(q)), "find": op_find, "look": op_look, "read": op_read, "act": op_act, "forget": op_forget, "xdo": op_xdo}
+    ops = {"state": lambda q: state(q, settle(q)), "find": op_find, "look": op_look, "read": op_read, "act": op_act, "forget": op_forget, "xdo": op_xdo, "texts": op_texts}
     try:
         out = ops[q["op"]](q)
     except Fail as e:
         out = {"error": e.code, "message": e.message}
     except GLib.Error as e:
         out = {"error": "UI_NO_ANSWER", "message": f"프로그램이 답하지 않습니다: {e.message[:120]}"}
-    if "error" in out and q["op"] not in ("look", "xdo"):
+    if "error" in out and q["op"] not in ("look", "xdo", "texts"):
         # 실패했으면 추측하지 않도록 지금 화면을 함께 돌려준다.
         try:
             out["state"] = state(q, settle(q))

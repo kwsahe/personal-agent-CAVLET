@@ -188,6 +188,7 @@ def test_korean_text_goes_into_a_field(ui):
     text = "CAVLET은 개인용 AI 비서입니다. 100% 한글!\r\n둘째 줄 (특수문자: ~!@#$%^&*)"
     out = ui.act(2, "set_text", by_name(ui.state(1), "본문")["id"], text=text)
     assert by_name(out["state"], "본문")["text"].splitlines() == text.splitlines()
+    assert "more" not in by_name(out["state"], "본문")
     out = ui.act(3, "set_text", by_name(out["state"], "본문")["id"], text="세 번째", find="둘째")
     assert "세 번째 줄 (특수" in by_name(out["state"], "본문")["text"]
     got = ui.read(4, by_name(out["state"], "본문")["id"], 0, 6)

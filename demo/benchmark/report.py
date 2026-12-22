@@ -1,0 +1,206 @@
+# ruff: noqa: E501 (표의 문구는 한 줄로 둔다)
+"""기록으로 보고서와 CSV 를 만든다. 사용법: .venv\\Scripts\\python.exe demo\\benchmark\\report.py
+
+- 실제 시험(live)과 모의 시험(mock)은 다른 절에 둔다. 합치거나 평균을 함께 내지 않는다.
+- 모델끼리는 두 모델이 모두 푼 같은 문제(번호·환경·보는 방식·회차)로만 비교한다.
+- 돌리지 않은 시험은 까닭과 함께 '미실행', 할 수 없는 조합은 'N/A' 로 적는다.
+"""
+
+import csv
+import json
+import statistics
+import sys
+from collections.abc import Callable, Iterable
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT), str(ROOT / "backend")]
+from app.providers.models import MODELS, label  # noqa: E402
+
+from demo.benchmark import scenarios  # noqa: E402
+
+Row = dict[str, Any]
+LOGS = Path(__file__).resolve().parent / "logs"
+DOC, CSV = ROOT / "docs/MODEL_BENCHMARK.md", ROOT / "docs/MODEL_BENCHMARK.csv"
+BEGIN, END = "<!-- 결과 시작: report.py 가 만든다. 손으로 고치지 않는다 -->", "<!-- 결과 끝 -->"
+PLACE = {"docker": "가상 데스크톱", "windows": "이 PC"}
+MODE = {"accessibility": "글", "vision": "그림"}
+COMPARED = ["k-exaone", "claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"]
+FEW = 30  # 이보다 적으면 우연과 실력을 가를 수 없다
+COLUMNS = [
+    "kind", "case", "title", "group", "model", "response_models", "place", "mode", "input", "effort", "take", "run_id", "at",
+    "ok", "first_try", "void", "done", "wrong", "status", "code", "recovered", "calls", "calls_ok", "calls_refused",
+    "actions", "wrong_actions", "blocked_actions", "asked_user", "resumed", "wall_s", "net_s", "model_s", "ui_s",
+    "refused_s", "retry_wait_s", "approval_s", "tokens_in", "tokens_out", "tokens_cache", "screens", "tool_fee_micro",
+    "cost_micro", "cost_held_micro", "cost_unknown_calls", "cpu_avg", "cpu_max", "ram_avg_mb", "ram_max_mb", "battery_used", "note",
+]  # fmt: skip
+
+
+def key(r: Row) -> tuple[str, str, str, int]:
+    return r["case"], r["place"], r["mode"], r["take"]
+
+
+def scored(rows: Iterable[Row], kind: str = "live") -> list[Row]:
+    """성적으로 치는 기록. 시험 조건이 만들어지지 않은 것(void)은 뺀다."""
+    return [r for r in rows if r["kind"] == kind and not r["void"]]
+
+
+def shared(rows: list[Row], models: list[str]) -> list[Row]:
+    """모든 모델이 똑같이 푼 문제만 남긴다."""
+    both = set.intersection(*({key(r) for r in rows if r["model"] == m} for m in models))
+    return [r for r in rows if r["model"] in models and key(r) in both]
+
+
+def money(micro: float | None) -> str:
+    return "—" if micro is None else f"${micro / 1_000_000:.6f}"
+
+
+def _avg(rows: list[Row], k: str, f: Callable[[list[float]], float] = statistics.fmean, form: str = "{:.0f}") -> str:
+    known = [r[k] for r in rows if r.get(k) is not None]
+    return form.format(f(known)) if known else "—"
+
+
+def _rate(rows: list[Row], k: str) -> str:
+    return f"{sum(bool(r[k]) for r in rows)}/{len(rows)}"
+
+
+def _sum(rows: list[Row], k: str) -> str:
+    known = [r[k] for r in rows if r.get(k) is not None]
+    return f"{sum(known):,}" if known else "—"
+
+
+def _recovered(rows: list[Row]) -> str:
+    hurt = [r for r in rows if r["wrong_actions"] or r["case"] in ("B10", "B15")]
+    return _rate(hurt, "ok") if hurt else "—"
+
+
+def _per_success(rows: list[Row]) -> str:
+    if any(r["cost_unknown_calls"] for r in rows):
+        return "금액 미확정"
+    wins = sum(r["ok"] for r in rows)
+    return money(sum(r["cost_micro"] for r in rows) / wins) if wins else "성공 없음"
+
+
+def _table(head: list[str], rows: Iterable[list[str]]) -> list[str]:
+    return ["| " + " | ".join(head) + " |", "|" + "---|" * len(head), *("| " + " | ".join(r) + " |" for r in rows), ""]
+
+
+def _by_model(rows: list[Row], models: list[str]) -> list[str]:
+    out = []
+    for m in models:
+        mine = [r for r in rows if r["model"] == m]
+        out.append([
+            label(m), _rate(mine, "first_try"), _rate(mine, "ok"), _avg(mine, "done", form="{:.0%}"),
+            f"{_avg(mine, 'wall_s')} / {_avg(mine, 'wall_s', statistics.median)}", _avg(mine, "net_s"),
+            _avg(mine, "calls", form="{:.1f}"), _sum(mine, "calls_refused"), _sum(mine, "wrong_actions"), _recovered(mine),
+            f"{_sum(mine, 'tokens_in')} / {_sum(mine, 'tokens_out')} / {_sum(mine, 'tokens_cache')}",
+            money(sum(r["cost_micro"] for r in mine)), _per_success(mine),
+        ])  # fmt: skip
+    head = ["모델", "첫 시도 성공", "재시도 포함 성공", "조건을 채운 비율", "체감 시간 평균/중앙(초)", "순수 작업(초)", "평균 호출", "서버 거절", "안 된 행동", "오류 뒤 복구", "토큰 입력/출력/캐시", "비용", "성공 한 건당 비용"]
+    return _table(head, out)
+
+
+def _runs(rows: list[Row]) -> list[str]:
+    head = ["시험", "모델", "환경", "보는 방식", "회차", "결과", "조건", "체감(초)", "순수(초)", "호출(거절)", "행동(안 됨)", "비용", "메모"]
+    body = []
+    for r in sorted(rows, key=lambda r: (r["case"], r["model"], r["place"], r["mode"], r["take"])):
+        result = "무효" if r["void"] else "통과" if r["first_try"] else "재시도 뒤 통과" if r["ok"] else "실패"
+        body.append([
+            f"{r['case']} {r['title']}", label(r["model"]), PLACE[r["place"]], MODE[r["mode"]], str(r["take"]), result,
+            f"{r['done']:.0%}" + (f", 잘못 {r['wrong']}" if r["wrong"] else ""), str(r["wall_s"]), str(r["net_s"]),
+            f"{r['calls']}({r['calls_refused']})", f"{r.get('actions', 0)}({r['wrong_actions']})", money(r["cost_micro"]), r["note"],
+        ])  # fmt: skip
+    return _table(head, body)
+
+
+def _not_run(rows: list[Row], reasons: dict[str, str]) -> list[str]:
+    """시험마다 아직 하지 않은 모델과 까닭."""
+    done = {(r["case"], r["model"]) for r in scored(rows)}
+    body = []
+    for cid, (group, title) in scenarios.TITLES.items():
+        na = [f"{PLACE[p]}·{MODE[m]}: {why}" for p in PLACE for m in MODE if (why := scenarios.not_applicable(cid, p, m))]
+        ways = {m for p in PLACE for m in MODE if not scenarios.not_applicable(cid, p, m)}
+        cannot = [m for m in COMPARED if not ways & set(MODELS[m].modes)]
+        na += [f"{label(m)}: 그림을 보지 못하는 모델" for m in cannot]
+        left = [f"{label(m)}({reasons.get(m, '아직 돌리지 않음')})" for m in COMPARED if (cid, m) not in done and m not in cannot]
+        body.append([f"{cid} {title}", group, "<br>".join(left) or "없음", "<br>".join(na) or "없음"])
+    return _table(["시험", "묶음", "미실행 모델과 까닭", "N/A(할 수 없는 조합)"], body)
+
+
+def render(rows: list[Row], reasons: dict[str, str] | None = None) -> str:
+    out: list[str] = ["### 실제 모델로 돌린 결과", ""]
+    live = scored(rows)
+    if not live:
+        out += ["실제 모델로 돌린 결과가 아직 없습니다.", ""]
+    for place in PLACE:
+        for mode in MODE:
+            here = [r for r in live if (r["place"], r["mode"]) == (place, mode)]
+            models = [m for m in MODELS if any(r["model"] == m for r in here)]
+            if not here:
+                continue
+            out += [f"#### {PLACE[place]}, {MODE[mode]}로 보기", ""]
+            if len(models) > 1:
+                same = shared(here, models)
+                n = len({key(r) for r in same})
+                out += [f"모든 모델이 똑같이 푼 문제 {n}개로만 비교했습니다."] if n else ["모든 모델이 함께 푼 문제가 없어 비교하지 않습니다."]
+                out += ["", *(_by_model(same, models) if n else [])]
+                if 0 < n < FEW:
+                    out += [f"문제 수가 {n}개뿐이라 어느 모델이 낫다고 확정할 수 없습니다. 경향으로만 보십시오.", ""]
+            else:
+                out += _by_model(here, models)
+                if len(here) < FEW:
+                    out += [f"{len(here)}번 돌린 값이라 확정된 성공률로 볼 수 없습니다.", ""]
+    everything = [r for r in rows if r["kind"] == "live"]
+    if everything:
+        out += ["#### 시험별 기록", "", *_runs(everything)]
+        pair = [r for r in live if r["place"] == "docker"]
+        modes = [{(r["case"], r["model"], r["take"]) for r in pair if r["mode"] == m} for m in MODE]
+        if same_task := modes[0] & modes[1]:
+            out += ["#### 글로 보기와 그림으로 보기", "", "같은 모델이 같은 문제를 두 방식으로 푼 것만 셌습니다.", ""]
+            both = [r for r in pair if (r["case"], r["model"], r["take"]) in same_task]
+            out += _table(["보는 방식", "성공", "체감 시간 평균(초)", "평균 호출", "비용"], (
+                [MODE[m], _rate(x, "ok"), _avg(x, "wall_s"), _avg(x, "calls", form="{:.1f}"), money(sum(r["cost_micro"] for r in x))]
+                for m in MODE if (x := [r for r in both if r["mode"] == m])
+            ))  # fmt: skip
+    out += ["### 미실행과 N/A", "", *_not_run(rows, reasons or {})]
+    mock = [r for r in rows if r["kind"] == "mock"]
+    out += ["### 모의 시험", "", "시험 도구가 제대로 도는지 본 것입니다. 정해진 각본대로 답하는 모의 모델이라 아래 결과는 모델의 성능이 아닙니다. 비용도 임시 장부에 적힌 가짜 값입니다.", ""]
+    out += _table(["시험", "흉내 낸 모델", "환경", "보는 방식", "채점"], (
+        [f"{r['case']} {r['title']}", label(r["model"]), PLACE[r["place"]] + ("(가짜 PC)" if r["place"] == "windows" else ""), MODE[r["mode"]], "통과" if r["ok"] else "실패"]
+        for r in sorted(mock, key=lambda r: (r["case"], r["model"]))
+    )) if mock else ["모의 시험 기록이 없습니다.", ""]  # fmt: skip
+    return "\n".join(out).rstrip()
+
+
+def write_csv(rows: list[Row], path: Path) -> None:
+    with path.open("w", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, COLUMNS, extrasaction="ignore", restval="")
+        w.writeheader()
+        w.writerows({k: "|".join(v) if isinstance(v, list) else v for k, v in r.items()} for r in rows)
+
+
+def update(doc: Path, text: str) -> None:
+    """표시한 자리만 바꾼다. 사람이 쓴 설명은 그대로 둔다."""
+    old = doc.read_text("utf-8")
+    head, rest = old.split(BEGIN, 1)
+    doc.write_text(f"{head}{BEGIN}\n{text}\n{END}{rest.split(END, 1)[1]}", "utf-8", newline="\n")
+
+
+def load(logs: Path = LOGS) -> list[Row]:
+    from demo.benchmark.run import Book
+
+    return [r for kind in ("live", "mock") for r in Book(logs / f"{kind}.jsonl").rows]
+
+
+def main() -> None:
+    rows = load()
+    why = LOGS / "reasons.json"  # {"모델 이름": "돌리지 못한 까닭"}
+    reasons = json.loads(why.read_text("utf-8")) if why.exists() else {}
+    write_csv(rows, CSV)
+    update(DOC, render(rows, reasons))
+    print(f"실제 {sum(r['kind'] == 'live' for r in rows)}건, 모의 {sum(r['kind'] == 'mock' for r in rows)}건 → {DOC.name}, {CSV.name}")
+
+
+if __name__ == "__main__":
+    main()

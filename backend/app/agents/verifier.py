@@ -17,8 +17,9 @@ _NUMBER = re.compile(r"[-−]?\d[\d,]*(?:\.\d+)?")
 _POWER = re.compile(r"([-−]?\d[\d,]*(?:\.\d+)?)\s*[×x*]\s*10(?:\^([-−]?\d+)|([⁻⁰¹²³⁴⁵⁶⁷⁸⁹]+))")  # 1.5×10¹⁵
 _SMALL = str.maketrans("⁻⁰¹²³⁴⁵⁶⁷⁸⁹−", "-0123456789-")
 # ponytail: 무엇을 해야 했는지는 목표의 낱말로 어림한다. 그래서 저장 안 한 글과 계산 값은 낱말과 상관없이 본다.
-_NO_SAVE = re.compile(r"저장(은|을|도)?\s*(하지|안|않)\s*(말|마|고|은)?")
-_MAKES_FILE = re.compile(r"(저장|작성)(?!된|한 |돼|되어|했|해\s?(둔|놓|놨))|문서로|파일로|문서를? 만들")
+_NO_SAVE = re.compile(r"(파일로\s*)?저장(은|을|도)?\s*(하지|안|않)\s*(말|마|고|은)?")
+_SAVES = re.compile(r"저장(?!된|한 |돼|되어|했|해\s?(둔|놓|놨))|문서로|파일로")
+_MAKES_FILE = re.compile(rf"{_SAVES.pattern}|작성(?!된|한 |돼|되어|했|해\s?(둔|놓|놨))|문서를? 만들")
 _EDITS = re.compile(
     r"수정|고쳐|고치|바꿔|바꾸|추가|덧붙|업데이트|갱신|변경|입력|넣어|빼\s?줘|지워|지우|삭제|없애|옮겨|복사"
     r"|에(다|다가)?\s.{0,40}?(적어|써|쓰고|적고)"
@@ -30,7 +31,7 @@ _CALCULATES = re.compile(r"계산(?!기)|더하|더한|빼|뺀|곱|나누|나눈
 
 
 def _key(url: str) -> str:
-    p = urlsplit(url.rstrip(".。,;:!?"))
+    p = urlsplit(url.rstrip(".。,;:!?*"))
     return f"{(p.hostname or '').removeprefix('www.')}{unquote(p.path).rstrip('/')}".lower()
 
 
@@ -95,7 +96,7 @@ def _verify_desktop(
     named = wanted_files(asked, [*made, *given])
     new = [f for f in named if f.lower() not in {g.lower() for g in given}]
     edits = _EDITS.search(asked) and (named or _DOCUMENT.search(asked))
-    no_save = asked != goal and not _MAKES_FILE.search(asked)  # 저장하지 말라고 한 일
+    no_save = asked != goal and not _SAVES.search(asked)  # 저장하지 말라고 한 일. "작성해 줘"는 저장하라는 말이 아니다
     here = final.get("environment") == "windows"  # 가상 데스크톱은 사라지지만 이 PC 의 창은 남는다
     to_file = not here or bool(named) or bool(re.search(r"저장|파일", asked))
     if here and not to_file and not no_save and (edits or _MAKES_FILE.search(asked)):

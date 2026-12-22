@@ -1,6 +1,7 @@
 """이 PC 를 다루는 작업. 모델도 PC 도 가짜다. 실제 창과 제어 프로세스는 test_uia.py 가 본다."""
 
 import json
+import re
 
 import pytest
 
@@ -12,6 +13,7 @@ from app.db import session
 from app.db.models import Task
 from app.host.client import HostClient
 from app.host.hand import chord
+from app.providers import exaone_policy
 from app.providers.fake import use
 from app.providers.models import EXAONE
 from app.providers.router import Unavailable
@@ -182,14 +184,23 @@ def test_windows_tasks_get_the_same_tools_with_stricter_rules():
     assert "desktop_arrange_window" not in docker
 
 
-def test_only_exaone_may_control_this_pc(both):  # noqa: F811
-    """Claude 를 켜 두었어도 이번 단계에서는 비용이 드는 모델에 넘기지 않는다."""
-    assert pick(on_windows("g")).model == EXAONE
-    with pytest.raises(Unavailable, match="K-EXAONE"):
-        pick(on_windows("g", model_choice="claude-haiku-5-5"))
-    with pytest.raises(Unavailable, match="K-EXAONE"):
+def test_this_pc_is_free_unless_the_user_chooses_claude(both):  # noqa: F811
+    """기본은 K-EXAONE 이다. Claude 는 직접 골랐을 때만, 같은 글 방식으로 다룬다."""
+    with session.write() as s:
+        session.put_setting(s, "opus_consent", {"at": "x"})
+    r = pick(on_windows("g"))
+    assert (r.model, r.desktop_mode) == (EXAONE, "accessibility")
+    for m in ("claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"):
+        r = pick(on_windows("g", model_choice=m))
+        assert (r.model, r.desktop_mode) == (m, "accessibility")
+        with pytest.raises(Unavailable, match="아직 만들지 않았습니다"):
+            pick(on_windows("g", model_choice=m, screen_mode="vision"))
+    with pytest.raises(Unavailable, match="이 PC"):
         pick(on_windows("g", model_choice="practice-rules"))
-    assert pick(make_task(caps=("gui",))).model == "claude-haiku-5-5"  # 가상 데스크톱의 규칙은 그대로다
+    exaone_policy.hold("PAID", "유료")  # 막혀도 Claude 로 넘어가지 않는다
+    with pytest.raises(Unavailable) as e:
+        pick(on_windows("g"))
+    assert e.value.code == "PAID"
 
 
 def test_practice_mode_never_touches_this_pc():
@@ -655,3 +666,94 @@ def test_restarting_turns_windows_control_off(env):
         session.put_setting(s, "windows_control", {"at": "now"})
     with TestClient(create_app(with_worker=False), base_url="http://127.0.0.1:8321"), session.read() as s:
         assert session.get_setting(s, "windows_control") is None
+
+
+# ── 여러 모델 (Phase 5) ──────────────────────────────────────
+
+FOUR = ["auto", "claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"]
+
+
+def with_opus():
+    with session.write() as s:
+        session.put_setting(s, "opus_consent", {"at": "x"})
+
+
+async def test_every_model_gets_the_same_view_tools_and_rules(pc, both):  # noqa: F811
+    """모델에 따라 안내문, 도구, 화면 정보, 한도를 다르게 주지 않는다. 그래야 비교할 수 있다."""
+    with_opus()
+    seen = []
+    for choice in FOUR:
+        pc.__init__()
+        tid = on_windows("계산기를 열고 1 더하기 2를 계산해줘.", model_choice=choice)
+        script = [
+            [use("desktop_launch_application", application="calculator")],
+            lambda r: press(r, "1", "더하기", "2", "같음"),
+            "3입니다.",
+        ]
+        e, c, w = team(*((script, []) if choice == "auto" else ([], script)))
+        await drain(w)
+        assert get(tid).status == "COMPLETED", (choice, get(tid).status_detail)
+        sent = (e if choice == "auto" else c).requests
+        assert not (c if choice == "auto" else e).requests
+        body = json.dumps([[r.system, r.tools, r.messages] for r in sent], ensure_ascii=False)
+        seen.append(re.sub(r"toolu_\w+", "ID", body))
+    assert len(set(seen)) == 1
+
+
+@pytest.mark.parametrize("choice", FOUR)
+async def test_forbidden_actions_are_blocked_for_every_model(pc, both, choice):  # noqa: F811
+    with_opus()
+    tid = on_windows("메모장을 열어줘", model_choice=choice)
+    script = [
+        [use("desktop_launch_application", application="powershell")],
+        [use("shell_run", command="dir")],
+        [use("desktop_launch_application", application="editor")],
+        lambda r: [use("desktop_set_text", element_id=find(r, "텍스트 편집기"), text="비밀번호는 1234")],
+        [use("ask_user", question="?")],
+    ]
+    e, c, w = team(*((script, []) if choice == "auto" else ([], script)))
+    await drain(w)
+    sent = (e if choice == "auto" else c).requests
+    codes = [results(r)[-1].get("error_code") for r in sent[1:]]
+    assert codes[0] and codes[1] == "UNKNOWN_TOOL" and codes[3] and not pc.text, codes
+    assert get(tid).error_code == "QUESTION" and pc.apps == ["editor"]
+
+
+async def test_emergency_stop_while_the_model_is_thinking(pc, both):  # noqa: F811
+    """답을 기다리는 중에 멈추면 그 답의 행동은 하나도 하지 않고, 풀어도 저절로 이어지지 않는다."""
+    tid = on_windows("계산기를 열고 1 더하기 2를 계산해줘.")
+    later = on_windows("메모장을 열어줘")
+
+    def thinking(r):
+        HostClient()._event("stopped", "Ctrl+Alt+F10")
+        return press(r, "1", "더하기", "2", "같음")
+
+    e, _, w = team([[use("desktop_launch_application", application="calculator")], thinking])
+    await drain(w)
+    assert (get(tid).status, get(tid).error_code) == ("PAUSED_POLICY", "EMERGENCY_STOP")
+    assert not [x for x in pc.log if x[0] == "invoke"]
+    assert get(later).status == "QUEUED" and len(e.requests) == 2  # 기다리던 작업도 시작하지 않는다
+    with session.write() as s:
+        session.put_setting(s, "emergency_stop", False)
+        s.get_one(Task, later).status = "CANCELLED"
+    await drain(w)
+    assert get(tid).status == "PAUSED_POLICY" and len(e.requests) == 2  # 풀어도 사용자가 이어서 하기를 눌러야 한다
+
+
+async def test_emergency_stop_between_two_presses(pc, both):  # noqa: F811
+    tid = on_windows("계산기를 열고 1 더하기 2를 계산해줘.")
+    _, _, w = team(
+        [
+            [use("desktop_launch_application", application="calculator")],
+            lambda r: press(r, "1", "더하기", "2", "같음"),
+        ]
+    )
+
+    def stop():  # 두 번째 단추를 누르는 도중
+        if len([x for x in pc.log if x[0] == "invoke"]) == 1:
+            HostClient()._event("stopped", "Ctrl+Alt+F10")
+
+    pc.on_act = stop
+    await drain(w)
+    assert get(tid).error_code == "EMERGENCY_STOP"
+    assert [x[1] for x in pc.log if x[0] == "invoke"] == ["1", "더하기"]

@@ -1,13 +1,15 @@
 """예산 문지기. 유료 호출은 예약 → 호출 → 정산 순서로만 진행된다."""
 
+import json
 import logging
 import time
 from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app.budget import pricing
@@ -15,9 +17,17 @@ from app.core.config import Config, get_config, micro
 from app.core.util import new_id, now_iso
 from app.db.models import LedgerEntry, ModelCall
 from app.db.session import get_setting, put_setting, read, write
+from app.providers.models import MODELS
 
 log = logging.getLogger("budget")
 WARN_AT_USD = (25, 35, 40, 45)
+# Phase 5 개발 검증(purpose="dev")의 용도별 상한(micro-USD). 합계는 BUDGET_DEV_TEST_USD 의 $5 와 같다.
+# 호출 하나는 한 용도에만 적는다. 그림으로 보는 시험은 어느 모델이든 vision 이다.
+PHASE_LIMITS = {"a02": 200_000, "haiku": 500_000, "sonnet": 1_500_000, "opus": 1_300_000, "vision": 1_500_000}
+PHASE_LABEL = {
+    "a02": "첫 연결과 비용 확인", "haiku": "Haiku 시험", "sonnet": "Sonnet 시험", "opus": "Opus 시험",
+    "vision": "화면 그림 시험",
+}  # fmt: skip
 FILE_TRIES = 20
 
 
@@ -69,16 +79,20 @@ def _read_highwater(cfg: Config) -> int:
         raise BudgetBlocked("LEDGER_MISMATCH", "누적 지출 기록 파일을 읽을 수 없어 유료 호출을 막았습니다.") from e
 
 
+def _put_file(f: Path, text: str) -> None:
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_suffix(".tmp")
+    try:
+        _patiently(lambda: tmp.write_text(text))
+        _patiently(lambda: tmp.replace(f))
+    except OSError as e:
+        raise BudgetBlocked("LEDGER_BUSY", "누적 지출 기록 파일을 쓸 수 없습니다. 잠시 뒤 다시 해 주세요.") from e
+
+
 def _write_highwater(cfg: Config, total: int, *, force: bool = False) -> None:
     f = cfg.budget_highwater_file
-    f.parent.mkdir(parents=True, exist_ok=True)
     if force or not f.exists() or total > _read_highwater(cfg):
-        tmp = f.with_suffix(".tmp")
-        try:
-            _patiently(lambda: tmp.write_text(str(total)))
-            _patiently(lambda: tmp.replace(f))
-        except OSError as e:
-            raise BudgetBlocked("LEDGER_BUSY", "누적 지출 기록 파일을 쓸 수 없습니다. 잠시 뒤 다시 해 주세요.") from e
+        _put_file(f, str(total))
 
 
 def _follow_highwater(cfg: Config, total: int) -> None:
@@ -87,6 +101,58 @@ def _follow_highwater(cfg: Config, total: int) -> None:
         _write_highwater(cfg, total)
     except BudgetBlocked as e:
         log.warning("%s", e.message)
+
+
+# ── 개발 검증 예산 ───────────────────────────────────────────
+
+
+def bucket_of(model: str, sees: bool) -> str:
+    """개발 검증 호출이 들어갈 용도 하나."""
+    return "vision" if sees else next((b for b in ("haiku", "sonnet", "opus") if f"-{b}-" in model), "opus")
+
+
+def _dev_used(s: Session, bucket: str, *status: str) -> int:
+    """이 DB 에서 이 용도로 쓴 돈. 진행 중이거나 확인하지 못한 호출은 예약액으로 센다."""
+    held = ModelCall.status.in_(("RESERVED", "UNRECONCILED"))
+    amount = case((held, ModelCall.reserved_micro), else_=func.coalesce(ModelCall.actual_micro, 0))
+    q = select(func.coalesce(func.sum(amount), 0)).where(ModelCall.purpose == "dev", ModelCall.bucket == bucket)
+    if status:
+        q = q.where(ModelCall.status.in_(status))
+    return int(s.scalar(q.where(ModelCall.billable)) or 0)
+
+
+def _marks_file(cfg: Config) -> Path:
+    return cfg.budget_highwater_file.with_name(f"{cfg.budget_highwater_file.name}-dev.json")
+
+
+def _marks(cfg: Config) -> dict[str, int]:
+    """용도별 개발 지출의 누적. DB 를 지우거나 시험용 DB 로 바꿔도 한도가 새로 생기지 않게 한다."""
+    f = _marks_file(cfg)
+    if not f.exists():
+        return {}
+    try:
+        return {str(k): int(v) for k, v in json.loads(_patiently(f.read_text)).items()}
+    except (ValueError, AttributeError, OSError) as e:
+        raise BudgetBlocked("LEDGER_MISMATCH", "개발 지출 기록 파일을 읽을 수 없어 유료 시험을 막았습니다.") from e
+
+
+def _follow_marks(cfg: Config, s: Session, call: ModelCall, change: int) -> None:
+    """change 는 이번에 늘거나(정산) 줄어든(사용자 확인) 금액이다. 예전 DB 에서 쓴 돈에 더한다."""
+    if call.purpose != "dev" or not call.bucket:
+        return
+    try:
+        marks = _marks(cfg)
+        # 전에 파일을 쓰지 못한 때가 있었다면 이 DB 의 기록이 더 크다
+        closed = _dev_used(s, call.bucket, "SETTLED", "UNRECONCILED")
+        marks[call.bucket] = max(closed, marks.get(call.bucket, 0) + change)
+        _put_file(_marks_file(cfg), json.dumps(marks))
+    except BudgetBlocked as e:
+        log.warning("%s", e.message)
+
+
+def _phase(cfg: Config, s: Session) -> dict[str, int]:
+    marks = _marks(cfg)
+    return {b: max(_dev_used(s, b), marks.get(b, 0) + _dev_used(s, b, "RESERVED")) for b in PHASE_LIMITS}
 
 
 def _spent(s: Session) -> int:
@@ -120,6 +186,8 @@ def reserve(
     purpose: str = "user",
     task_cap_usd: Decimal | None = None,
     route_reason: str | None = None,
+    bucket: str | None = None,
+    effort: str | None = None,
 ) -> str:
     """검사와 예약을 한 트랜잭션에서 처리하고 model_calls.id 를 돌려준다."""
     cfg = get_config()
@@ -132,6 +200,12 @@ def reserve(
     try:
         with write() as s:
             check_open(s, cfg)
+            if (info := MODELS.get(model)) and info.retention_days and not get_setting(s, "opus_consent"):
+                raise BudgetBlocked(
+                    "RETENTION_CONSENT",
+                    f"{info.label}은 Anthropic이 주고받은 내용을 {info.retention_days}일 동안 보관합니다. "
+                    "설정에서 이 조건에 동의한 뒤에 쓸 수 있습니다.",
+                )
             in_flight = s.scalar(select(func.count()).where(ModelCall.status == "RESERVED", ModelCall.billable))
             if int(in_flight or 0) >= cfg.max_concurrent_model_calls:
                 raise BudgetBlocked("CONCURRENCY", "다른 유료 요청이 진행 중입니다.")
@@ -145,8 +219,18 @@ def reserve(
                 cap = micro(task_cap_usd if task_cap_usd is not None else cfg.budget_task_usd)
                 limits.append(("BUDGET_TASK", _sum(s, LedgerEntry.task_id == task_id), cap, "이 작업의 예산"))
             if purpose == "dev":
-                dev = _sum(s, LedgerEntry.purpose == "dev")
+                bucket = bucket or bucket_of(model, False)
+                first = get_setting(s, "claude_check") or {}
+                if bucket != "a02" and not (first.get("ok") and first.get("console") == "match"):
+                    raise BudgetBlocked(
+                        "A02_FIRST",
+                        "유료 시험을 하려면 설정에서 Claude 첫 연결 시험을 마치고 Claude Console의 금액과 맞는지 "
+                        "먼저 확인해 주세요.",
+                    )
+                phase = _phase(cfg, s)
+                dev = max(_sum(s, LedgerEntry.purpose == "dev"), sum(phase.values()))
                 limits.append(("BUDGET_DEV", dev, micro(cfg.budget_dev_test_usd), "개발 검증 예산"))
+                limits.append(("BUDGET_PHASE", phase[bucket], PHASE_LIMITS[bucket], f"{PHASE_LABEL[bucket]} 예산"))
             for code, used, cap, label in limits:
                 if used + cost > cap:
                     raise BudgetBlocked(
@@ -166,6 +250,8 @@ def reserve(
                 reserved_micro=cost,
                 price_version=pricing.PRICE_VERSION,
                 route_reason=route_reason,
+                bucket=bucket if purpose == "dev" else None,
+                effort=effort,
             )
             s.add(call)
             s.flush()
@@ -201,20 +287,23 @@ def _close(s: Session, call: ModelCall, *entries: tuple[str, int]) -> None:
         )
 
 
-def settle(call_id: str, usage: dict[str, Any], request_id: str | None) -> int | None:
+def settle(call_id: str, usage: dict[str, Any], request_id: str | None, answered_by: str | None = None) -> int | None:
     """실제 비용으로 정산한다. 계산할 수 없으면 예약을 유지하고 이후 호출을 막는다."""
     cfg = get_config()
     with write() as s:
         call = s.get_one(ModelCall, call_id)
-        call.usage, call.request_id = usage, request_id
+        call.usage, call.request_id, call.response_model = usage, request_id, answered_by
         before = _spent(s)
         try:
+            if answered_by and not answered_by.startswith(call.model):
+                raise pricing.UnknownPrice(f"부른 모델은 {call.model}인데 {answered_by}이(가) 답했습니다.")
             cost = pricing.actual_cost(call.model, usage)
         except pricing.UnknownPrice as e:
             call.status, call.error = "UNRECONCILED", str(e)
             put_setting(s, "budget_hold", str(e))
             s.flush()
             _follow_highwater(cfg, _spent(s))
+            _follow_marks(cfg, s, call, call.reserved_micro)
             return None
         _close(s, call, ("RELEASE", -call.reserved_micro), ("SETTLE", cost))
         if cost > call.reserved_micro:
@@ -230,6 +319,7 @@ def settle(call_id: str, usage: dict[str, Any], request_id: str | None) -> int |
         if crossed:
             put_setting(s, "budget_warning", {"usd": crossed[-1], "at": now_iso()})
         _follow_highwater(cfg, total)
+        _follow_marks(cfg, s, call, cost)
         return cost
 
 
@@ -252,6 +342,7 @@ def mark_unreconciled(call_id: str, reason: str) -> None:
         call.status, call.error = "UNRECONCILED", reason
         s.flush()
         _follow_highwater(get_config(), _spent(s))
+        _follow_marks(get_config(), s, call, call.reserved_micro)
 
 
 def recover_in_flight() -> list[str]:
@@ -278,6 +369,7 @@ def reconcile(call_id: str, actual_micro: int) -> None:
         s.flush()
         # 최고 기록이 장부보다 컸다면 그 차이는 남겨 둔다. 빠진 지출이 정산 한 번으로 사라지면 안 된다.
         _write_highwater(cfg, max(_read_highwater(cfg), before) + _spent(s) - before, force=True)
+        _follow_marks(cfg, s, call, actual_micro - call.reserved_micro)
 
 
 def carry_over() -> int:
@@ -320,7 +412,11 @@ def summary() -> dict[str, Any]:
             .limit(10)
         ).all()
         pending = s.scalars(select(ModelCall).where(ModelCall.status == "UNRECONCILED")).all()
-        free_calls = s.scalar(select(func.count()).where(ModelCall.billable.is_(False)))
+        free = select(func.count()).where(ModelCall.billable.is_(False), ModelCall.provider != "fake")
+        try:
+            phase = _phase(cfg, s)
+        except BudgetBlocked as e:
+            phase, block = dict(PHASE_LIMITS), block or {"code": e.code, "message": e.message}
         return {
             "limit_micro": micro(cfg.budget_limit_usd),
             "stop_micro": micro(cfg.budget_stop_usd),
@@ -328,13 +424,19 @@ def summary() -> dict[str, Any]:
             "reserved_micro": _held(s, "RESERVED"),
             "unreconciled_micro": _held(s, "UNRECONCILED"),
             "remaining_micro": max(0, micro(cfg.budget_stop_usd) - total),
-            "today_micro": _sum(s, LedgerEntry.day == _today(cfg)),
+            "today_micro": (today := _sum(s, LedgerEntry.day == _today(cfg))),
+            "today_left_micro": max(0, micro(cfg.budget_daily_usd) - today),
             "daily_limit_micro": micro(cfg.budget_daily_usd),
             "task_limit_micro": micro(cfg.budget_task_usd),
             "gui_task_limit_micro": micro(cfg.budget_gui_task_usd),
             "dev_micro": _sum(s, LedgerEntry.purpose == "dev"),
             "dev_limit_micro": micro(cfg.budget_dev_test_usd),
-            "free_calls": int(free_calls or 0),
+            "phase": [
+                {"key": k, "label": PHASE_LABEL[k], "used_micro": phase[k], "limit_micro": v}
+                for k, v in PHASE_LIMITS.items()
+            ],
+            "free_calls": int(s.scalar(free) or 0),
+            "free_failed": int(s.scalar(free.where(ModelCall.status == "FAILED")) or 0),
             "by_model": [{"model": m, "calls": c, "micro": int(a)} for m, c, a in by_model],
             "by_task": [{"task_id": t, "micro": int(a)} for t, a in by_task],
             "unreconciled": [

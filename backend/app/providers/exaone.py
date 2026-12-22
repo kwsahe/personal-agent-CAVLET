@@ -69,7 +69,7 @@ def to_body(request: ModelRequest) -> dict[str, Any]:
         "max_tokens": request.max_tokens,
         "temperature": 1.0,
         "top_p": 0.95,
-        "reasoning_effort": EFFORT.get(request.use, "high"),
+        "reasoning_effort": request.effort or EFFORT.get(request.use, "high"),
         "chat_template_kwargs": {"preserve_thinking": True},
         "stream": False,
     }

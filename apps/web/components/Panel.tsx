@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { messageOf, type TaskBrief } from "@/lib/api";
-import { sentence, useTask } from "@/lib/task";
-import { INPUT, span, statusWord, usd, when } from "@/lib/words";
+import { nowWord, sentence, useTask } from "@/lib/task";
+import { EFFORT, INPUT, span, usd, WAY, when } from "@/lib/words";
 import { costWord, Elapsed } from "./TaskCard";
 
 const KEYS = [
@@ -96,12 +96,16 @@ export function Panel({ brief, close }: { brief: TaskBrief; close: () => void })
                 />
               )}
               <figcaption>
-                {control ? "직접 조작하는 중입니다. 화면을 눌러 보세요." : `${here ? "비서가 연 창" : "비서가 쓰는 격리된 화면"}, ${when(task.screen.at)}`}
+                {control
+                  ? "직접 조작하는 중입니다. 화면을 눌러 보세요."
+                  : `${here ? "비서가 연 창" : "비서가 쓰는 격리된 화면"}, ${when(task.screen.at)}`}
               </figcaption>
             </figure>
           ) : (
             <p className="empty">
-              {here ? "이 PC의 창은 그림으로 남기지 않습니다. 설정에서 켜면 비서가 연 창만 보여 줍니다." : "아직 연 화면이 없습니다."}
+              {here
+                ? "이 PC의 창은 그림으로 남기지 않습니다. 설정에서 켜면 비서가 연 창만 보여 줍니다."
+                : "아직 연 화면이 없습니다."}
             </p>
           )}
 
@@ -145,7 +149,7 @@ export function Panel({ brief, close }: { brief: TaskBrief; close: () => void })
           <dl className="facts">
             <div>
               <dt>상태</dt>
-              <dd>{statusWord(task.status)}</dd>
+              <dd>{nowWord(task, events)}</dd>
             </div>
             <div>
               <dt>일하는 곳</dt>
@@ -160,7 +164,16 @@ export function Panel({ brief, close }: { brief: TaskBrief; close: () => void })
             {task.calls.length > 0 && (
               <div>
                 <dt>모델</dt>
-                <dd>{task.calls.at(-1)!.model}</dd>
+                <dd>
+                  {task.calls.at(-1)!.model}
+                  {task.effort && `, 사고 수준 ${EFFORT[task.effort]}`}
+                </dd>
+              </div>
+            )}
+            {task.capabilities.includes("gui") && task.screen_mode && (
+              <div>
+                <dt>화면을 보는 방식</dt>
+                <dd>{WAY[task.screen_mode].label}</dd>
               </div>
             )}
             <div>
@@ -184,7 +197,11 @@ export function Panel({ brief, close }: { brief: TaskBrief; close: () => void })
             <div>
               <dt>비용</dt>
               <dd>
-                {costWord(task)}, 한도 {usd(task.cost.limit_micro)}
+                {costWord(task)}
+                <small>
+                  한도 {usd(task.cost.limit_micro)}, 더 쓸 수 있는 돈{" "}
+                  {usd(Math.max(0, task.cost.limit_micro - task.cost.settled_micro - task.cost.held_micro))}
+                </small>
               </dd>
             </div>
           </dl>

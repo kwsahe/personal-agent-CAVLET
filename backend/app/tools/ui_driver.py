@@ -74,6 +74,10 @@ class AtspiDriver:
         """화면의 그 자리(비우면 마우스가 있는 자리)를 누르면 실제로 눌릴 것. 그림 방식의 판정에 쓴다."""
         return await self._ask("look", 0, at=spot)
 
+    async def texts(self) -> list[dict[str, Any]]:
+        """보이는 모든 창의 글과 자리. 그림에서 개인정보를 가릴 때 쓴다."""
+        return list((await self._ask("texts", 0))["rows"])
+
     async def xdo(self, expect: str, *args: str) -> None:
         """화면이 판정할 때와 같으면 마우스와 키보드를 움직인다."""
         await self._ask("xdo", 0, expect=expect, args=args)

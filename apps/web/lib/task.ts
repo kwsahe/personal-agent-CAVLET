@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, messageOf, type Task, type TaskEvent } from "./api";
+import { statusWord } from "./words";
 
 /** 작업 하나를 지켜본다. 서버가 보낸 이벤트가 있을 때만 다시 읽는다. */
 export function useTask(id: string, live: boolean) {
@@ -41,6 +42,18 @@ export function useTask(id: string, live: boolean) {
   }, [id, live, reload]);
 
   return { task, events, error, reload };
+}
+
+const LOOKING = /state|read|find|list|get_|screenshot|scroll/;
+
+/** 지금 무엇을 하는 중인지. 마지막 기록만 보고 정하고, 얼마나 남았는지는 알 수 없으므로 꾸미지 않는다. */
+export function nowWord(task: Task, events: TaskEvent[]): string {
+  if (task.status === "PLANNING" || task.status === "RUNNING") {
+    const last = events.findLast((e) => ["model_call", "action", "action_failed"].includes(e.type));
+    if (last?.type === "model_call") return last.payload.call === 1 ? "요청 분석 중" : "서버 응답 대기 중";
+    if (last?.type === "action" && LOOKING.test(String(last.payload.tool))) return "화면 확인 중";
+  }
+  return statusWord(task.status);
 }
 
 /** 사용자에게 보여 줄 만한 기록만 문장으로 바꾼다. */

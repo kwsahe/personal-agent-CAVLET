@@ -305,6 +305,7 @@ class Uia:
             d["text"] = text[:PREVIEW]
             if len(text) > PREVIEW:
                 d["text_length"] = len(text)
+                d["more"] = f"앞 {PREVIEW}자만 보임. 나머지는 desktop_read_text 로 읽는다"
             d["editable"] = not (p["value"] and p["readonly"])
             d["actions"] = ["set_text"] if d["editable"] else []
         else:
