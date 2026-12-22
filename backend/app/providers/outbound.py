@@ -1,10 +1,13 @@
-"""K-EXAONE 으로 나가는 글을 검사한다. 약관 7.8(타인의 개인정보 입력 금지)과 사용자의 지시를 코드로 지킨다.
+"""외부 모델로 나가는 글을 검사한다. K-EXAONE 약관 7.8(타인의 개인정보 입력 금지)과 사용자의 지시를 코드로 지킨다.
 
 1) 가리기: 비밀 값·신분증·카드·계좌는 지우고, 연락처·주소·이름은 [전화번호 1] 같은 이름표로 바꾼다.
 2) 확인: 보낼 내용 전체를 다시 훑어 하나라도 남아 있으면 보내지 않는다.
 3) 되돌리기: 이름표로 바꾼 값은 답을 받은 뒤 이 PC 안에서만 원래대로 되돌린다.
 
-ponytail: 정규식 어림. 호칭 없이 적힌 사람 이름은 알아보지 못한다. 놓치면 안 되는 자료라면 Claude 를 골라야 한다.
+Claude 에도 같은 가리기를 쓴다(strict=False). 다른 점은 로그인한 사이트의 내용, 민감한 주제, 화면 그림을 막지 않고,
+비밀 값이나 신분증·카드 번호가 남았을 때만 보내지 않는다는 것이다.
+
+ponytail: 정규식 어림. 호칭 없이 적힌 사람 이름과 그림 속의 글은 알아보지 못한다.
 """
 
 import json
@@ -43,6 +46,8 @@ _ACCOUNT = re.compile(rf"((?:계좌|account\s*(?:no|number))[^\d\n]{{0,20}})(\d[
 _PASSPORT = re.compile(r"((?:여권|passport)[^\n]{0,15}?)([A-Z]\d{3}[A-Z0-9]\d{4})(?!\d)", re.I)
 _LICENSE = re.compile(rf"(?<!\d)\d{{2}}{_GAP}\d{{2}}{_GAP}\d{{6}}{_GAP}\d{{2}}(?!\d)")
 
+# 사용자 이름이 든 홈 폴더. 공용 폴더는 아니다.
+_HOME = re.compile(r"[A-Z]:[\\/]+Users[\\/]+(?!(?:Public|Default|All)\b)[^\\/:*?\"<>|\s]+", re.I)
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+\s?(?:@|[(\[]at[)\]])\s?[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", re.I)
 _PHONE = re.compile(
     rf"(?<![\d.])(?:\(?(?:\+?82{_SEP}\(?0?\)?|0)1[016789]{_SEP}\d{{3,4}}{_SEP}\d{{4}}"
@@ -59,11 +64,13 @@ _SURNAME = (
 )
 _NAME = re.compile(
     rf"(?<![가-힣])(?:[{_SURNAME}][가-힣]{{2}}|남궁[가-힣]{{1,2}}|황보[가-힣]{{1,2}}|선우[가-힣]{{1,2}})"
-    r"(?=\s?(?:씨|님|군|양)(?![가-힣]{2})|\s(?:선생님|교수|대표|부장|과장|차장|대리|사원|팀장|이사|원장|박사|변호사|기자))"
+    r"(?=\s?(?:씨|님|군|양)(?:(?![가-힣]{2})|(?:에게|한테|께서|께는|께도|이랑|하고|보다|처럼|까지|부터|마다|으로))|\s(?:선생님|교수|대표|부장|과장|차장|대리|사원|팀장|이사|원장|박사|변호사|기자))"
 )
 _NAME_LABEL = re.compile(
     r"((?:이름|성명|수신자|받는\s?(?:사람|분)|보호자|환자명?)\s*[:：]\s*)([가-힣]{2,4})(?![가-힣])"
 )
+# 두 글자 이름은 다른 낱말의 앞부분일 수 있어 뒤에 조사나 빈칸이 올 때만 이름으로 본다
+_AFTER_NAME = r"(?=(?:은|는|이|가|을|를|의|께|와|과|도|에게|한테|이랑|하고)?(?![가-힣]))"
 _NOT_NAME = {
     "이용자",
     "고객사",
@@ -107,6 +114,7 @@ _RULES: list[tuple[str, re.Pattern[str], int, Callable[[str], bool] | None, bool
     ("계좌번호", _ACCOUNT, 2, None, False),
     ("여권번호", _PASSPORT, 2, None, False),
     ("면허번호", _LICENSE, 0, None, False),
+    ("사용자 폴더", _HOME, 0, None, True),
     ("이메일", _EMAIL, 0, None, True),
     ("전화번호", _PHONE, 0, None, True),
     ("주소", _ADDRESS, 0, None, True),
@@ -114,6 +122,10 @@ _RULES: list[tuple[str, re.Pattern[str], int, Callable[[str], bool] | None, bool
     ("이름", _NAME_LABEL, 2, _is_name, True),
     ("이름", _NAME, 0, _is_name, True),
 ]
+
+
+_THOUGHTS = ("reasoning", "thinking", "redacted_thinking")  # 받은 그대로 돌려보내야 하는 기록
+_SIGNED = ("thinking", "redacted_thinking", "image")  # 서명과 그림. 글로 읽지 않는다
 
 
 @dataclass
@@ -132,7 +144,7 @@ class Outbound:
                 return {k: walk(v) for k, v in o.items()}
             return [walk(v) for v in o] if isinstance(o, list) else o
 
-        return [b if b["type"] == "reasoning" else walk(b) for b in blocks]
+        return [b if b["type"] in _THOUGHTS else walk(b) for b in blocks]
 
 
 def _site(host: str) -> str:
@@ -159,8 +171,8 @@ def _parsed(text: str) -> Any:
     return data if isinstance(data, dict) else None
 
 
-def _blocked(what: str) -> ProviderError:
-    return ProviderError("PRIVACY_BLOCKED", f"{what} K-EXAONE으로 보내지 않았습니다.", billing="none")
+def _blocked(what: str, to: str = "K-EXAONE으로") -> ProviderError:
+    return ProviderError("PRIVACY_BLOCKED", f"{what} {to} 보내지 않았습니다.", billing="none")
 
 
 class _Masker:
@@ -175,6 +187,12 @@ class _Masker:
             self._count("비밀 값", clean.count(REMOVED) - t.count(REMOVED))
         for kind, pattern, group, test, reversible in _RULES:
             clean = pattern.sub(lambda m, a=(kind, group, test, reversible): self._one(m, *a), clean)  # type: ignore[misc]
+        # 이름은 호칭이 있어야 알아본다. 한 번 가린 이름은 그 뒤로 호칭이 없어도 가린다. 앞서 보낸 글은 고치지 않는다.
+        for (kind, value), tag in self.tags.items():
+            if kind == "이름" and value in clean:
+                end = "" if len(value) > 2 else _AFTER_NAME
+                clean, n = re.subn(rf"(?<![가-힣]){value}{end}", tag, clean)
+                self._count(kind, n)
         return clean
 
     def _count(self, kind: str, n: int = 1) -> None:
@@ -196,10 +214,12 @@ class _Masker:
         return whole[:start] + tag + whole[start + len(value) :]
 
 
-def _leftovers(text: str) -> str | None:
+def _leftovers(text: str, strict: bool = True) -> str | None:
     if redact(text) != text:
         return "비밀 값"
-    for kind, pattern, group, test, _ in _RULES:
+    for kind, pattern, group, test, reversible in _RULES:
+        if reversible and not strict:
+            continue
         for m in pattern.finditer(text):
             value = m.group(group)
             if not value.startswith("[") and (test is None or test(value)):
@@ -207,9 +227,18 @@ def _leftovers(text: str) -> str | None:
     return None
 
 
+def private(text: str) -> bool:
+    """가려야 할 개인정보가 든 글인지. 화면 그림에서 그 자리를 칠할 때 쓴다."""
+    m = _Masker()
+    m.text(text)
+    return bool(m.masked)
+
+
 def _strings(o: Any) -> list[str]:
     if isinstance(o, str):
         return [o]
+    if isinstance(o, dict) and o.get("type") in _SIGNED:
+        return []
     if isinstance(o, dict) and o.get("type") == "tool_result" and isinstance(o.get("content"), list):
         inner = [_parsed(b["text"]) if b.get("type") == "text" else None for b in o["content"]]
         return [s for b, data in zip(o["content"], inner, strict=True) for s in _strings(b if data is None else data)]
@@ -227,9 +256,13 @@ def _own_words(messages: list[dict[str, Any]]) -> list[str]:
     return out
 
 
-def prepare(request: ModelRequest) -> Outbound:
-    """보내도 되는 모양으로 바꾼다. 안전하다고 확인하지 못하면 ProviderError 로 막는다."""
-    if request.private:
+def prepare(request: ModelRequest, *, strict: bool = True) -> Outbound:
+    """보내도 되는 모양으로 바꾼다. 안전하다고 확인하지 못하면 ProviderError 로 막는다.
+
+    strict 는 K-EXAONE 의 약관을 지키는 검사다. 끄면 Claude 로 보낼 때의 검사만 한다.
+    """
+    to = "K-EXAONE으로" if strict else "Claude로"
+    if strict and request.private:
         raise _blocked("로그인한 사이트에서 읽은 내용이 이 대화에 있어")
     masker = _Masker()
 
@@ -237,8 +270,8 @@ def prepare(request: ModelRequest) -> Outbound:
         if isinstance(o, str):
             return masker.text(o)
         if isinstance(o, dict):
-            if o.get("type") == "image":
-                return {"type": "text", "text": NO_IMAGE}
+            if o.get("type") in _SIGNED:
+                return {"type": "text", "text": NO_IMAGE} if strict and o["type"] == "image" else o
             if in_result and o.get("type") == "text" and (data := _parsed(o["text"])) is not None:
                 return {"type": "text", "text": json.dumps(walk(data), ensure_ascii=False)}
             if o.get("type") == "tool_result" and isinstance(o.get("content"), list):
@@ -248,23 +281,27 @@ def prepare(request: ModelRequest) -> Outbound:
             return {k: v if k in keep else walk(v) for k, v in o.items()}
         return [walk(v) for v in o] if isinstance(o, list) else o
 
+    # 지시문에는 시험 폴더의 경로가 들어간다. 번호가 늘 같도록 글보다 먼저 가린다.
+    system = _HOME.sub(lambda m: masker._one(m, "사용자 폴더", 0, None, True), request.system)
     messages = walk(request.messages)
-    if any(_SENSITIVE.search(t) for t in _own_words(messages)):
+    if strict and any(_SENSITIVE.search(t) for t in _own_words(messages)):
         raise _blocked("건강·신념 같은 민감한 개인 정보가 들어 있어")
     for text in _strings(messages):
-        if kind := _leftovers(text):
-            raise _blocked(f"{kind}를 완전히 가리지 못해")
+        if kind := _leftovers(text, strict):
+            raise _blocked(f"{kind}를 완전히 가리지 못해", to)
     body = "\n".join([request.system, *_strings(request.messages)])
     cfg = get_config()
     for key in (cfg.exaone_api_key, cfg.anthropic_api_key):
         if (v := key.get_secret_value().strip()) and any(v in t for t in _strings(messages)):
-            raise _blocked("API 키가 들어 있어")
+            raise _blocked("API 키가 들어 있어", to)
     with read() as s:
         shared = sum(c in body for c in s.scalars(select(Memory.content)))
-    if found := signed_in_site(request.messages):
+    if strict and (found := signed_in_site(request.messages)):
         raise _blocked(f"로그인해 둔 사이트({found})가 들어 있어")
     if shared > MAX_RECALL:
-        raise _blocked(f"저장된 기억 {shared}개가 한꺼번에 들어 있어")
+        raise _blocked(f"저장된 기억 {shared}개가 한꺼번에 들어 있어", to)
     return Outbound(
-        replace(request, messages=messages), masker.masked, {tag: value for (_, value), tag in masker.tags.items()}
+        replace(request, system=system, messages=messages),
+        masker.masked,
+        {tag: value for (_, value), tag in masker.tags.items()},
     )

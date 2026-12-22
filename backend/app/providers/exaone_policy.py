@@ -140,6 +140,11 @@ def cool_down(seconds: float) -> None:
         update(cooldown_until=now_iso(seconds))
 
 
+def rest(seconds: float) -> None:
+    """잇달아 거절당한 뒤 모든 작업이 잠깐 쉰다."""
+    update(cooldown_until=max(state().get("cooldown_until") or "", now_iso(seconds)))
+
+
 # ── 무료·약관 확인 ─────────────────────────────────────────────
 
 
@@ -217,7 +222,7 @@ def blocker() -> Blocker | None:
     if (st.get("docs") or {}).get("at", "") < now_iso(-DOCS_MAX_AGE_DAYS * 86_400):
         return Blocker("DOCS_STALE", f"무료 제공 여부를 {DOCS_MAX_AGE_DAYS}일 넘게 확인하지 못했습니다.")
     if st.get("cooldown_until", "") > now_iso():
-        return Blocker("COOLDOWN", "K-EXAONE 호출 한도를 다 써서 잠시 쉬고 있습니다.")
+        return Blocker("COOLDOWN", "K-EXAONE이 붐비거나 호출 한도를 다 써서 잠시 쉬고 있습니다.")
     return None
 
 

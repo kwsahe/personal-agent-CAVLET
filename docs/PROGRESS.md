@@ -1,6 +1,6 @@
 # 진행 상황
 
-마지막 갱신: 2026-12-21
+마지막 갱신: 2026-12-22
 
 ## 요약
 
@@ -11,6 +11,7 @@
 - 2026-12-21에 K-EXAONE이 가상 데스크톱을 글로 다루는 기능을 더했다. 실제 모델에게 시나리오 14개를 맡겨 12개를 끝냈다. 프로그램 세 개를 오가는 일(6)과 자료를 읽고 문서로 쓰는 일(8b)은 호출 한도 12번을 다 써서 끝내지 못했다.
 - 2026-12-21에 시연 영상을 만들었다. 실제 K-EXAONE에게 다섯 가지 일을 아홉 번 맡겨 아홉 번 모두 끝냈다. 쉬운 일로 골랐으므로 위의 성공률과 합치지 않는다. 결과와 다시 찍는 방법은 [시연 보고서](../demo/exaone/CAVLET_EXAONE_Demo_Report.md)에 있다.
 - 2026-12-21에 K-EXAONE이 이 PC의 계산기, 메모장, 탐색기, 시험용 Chrome을 실제 마우스와 키보드로 다루는 기능을 더했다. 인수 시험 W01~W12를 모두 통과했다. 한 번에 통과한 것은 아니고, 실패와 고친 것은 [WINDOWS_COMPUTER_USE.md](WINDOWS_COMPUTER_USE.md#시험-결과)에 있다.
+- 2026-12-22에 Claude 5.6에 맞추고, 네 모델 가운데 하나를 직접 고르게 하고, 모델 비교 시험을 만들었다. "자동"은 무료인 K-EXAONE만 쓴다. 비교 시험은 K-EXAONE만 실제로 돌렸다. 가상 데스크톱에서 19개를 세 번씩, 모두 56번 가운데 50번 통과했다(첫 시도 49번). 도중에 앱을 고쳤으므로 같은 조건의 56번은 아니다. Claude 세 모델은 모의로만 돌렸다. 결과는 [MODEL_BENCHMARK.md](MODEL_BENCHMARK.md)에 있다.
 - Claude는 한 번도 부르지 않았다. 쓴 돈은 $0이다.
 
 ## 단계별 현황
@@ -25,6 +26,7 @@
 | 5 통합, 실측, 설치·백업 | 연습 모드로 완료 | 실제 비용·성공률·시간, Haiku와 Sonnet 비교, 배터리 |
 | 추가 K-EXAONE | 완료. 실제 연결과 실제 작업 확인 | |
 | 추가 이 PC 다루기 | 구현 완료. 실제 모델로 W01~W11 시험 | 실제 키보드로 비상 정지, 여러 모니터 |
+| 추가 여러 모델과 비교 시험 (Phase 5) | 구현과 모의 시험 완료. K-EXAONE은 실제 시험 | 실제 Claude 호출(A02)과 Claude 비교 시험, 이 PC에서의 비교 시험 |
 | 추가 K-EXAONE 가상 데스크톱 | 구현 완료. 실제 모델로 시나리오 8가지 시험 | 호출 한도 12번 안에 끝나지 않는 긴 일 |
 
 ## 인수 시험
@@ -67,8 +69,8 @@
 | E01 라우팅 | 통과 | `test_auto_policy`, `test_calls_are_recorded_with_reason_and_time` |
 | E02 수동 선택 | 통과 | `test_manual_choice_is_never_replaced`, `test_manual_exaone_never_spends_on_claude` |
 | E03 도구 호출 확인 | 통과 | `test_auto_waits_for_tool_check`, `test_compat_check_rejects_imitations`, `test_written_json_is_not_a_tool_call` |
-| E04 장애 처리 | 통과 | `test_short_limit_retries_twice_then_claude`, `test_long_limit_switches_at_once`, `test_no_endless_retry_without_claude` |
-| E05 전환 비용 | 통과 | `test_switch_still_obeys_budget`, `test_budget_stop_leaves_free_model_working` |
+| E04 장애 처리 | 통과. 2026-12-22부터 유료로 넘기지 않고 기다렸다가 멈춘다 | `test_trouble_never_moves_the_task_to_a_paid_model`, `test_long_limit_waits_until_the_server_allows`, `test_no_endless_retry_without_claude` |
+| E05 유료 모델의 예산 | 통과 | `test_chosen_claude_still_obeys_budget`, `test_budget_stop_leaves_free_model_working` |
 | E06 개인정보 | 통과 | `test_personal_data_never_leaves`, `test_sensitive_topic_about_a_person_is_blocked`, `test_whole_site_counts_as_signed_in`, `test_answer_from_signed_in_site_stays_away_from_exaone` |
 | E07 사용 조건 | 통과 | `test_every_condition_fails_closed` |
 | E08 요금·약관 변화 | 통과 | `test_docs_watch_stops_on_paid_or_new_terms`, `test_price_in_response_stops_next_call` |
@@ -81,9 +83,33 @@ E01~E09는 공식 문서의 모양대로 만든 모의 응답으로 확인했다
 
 W01~W11의 결과, 걸린 시간, 호출 수는 [WINDOWS_COMPUTER_USE.md](WINDOWS_COMPUTER_USE.md#시험-결과)에 있다. W12(기존 기능)는 바로 아래의 전체 검사다.
 
+### 비상 정지 (`Ctrl+Alt+F10`)
+
+"흉내 낸 입력"은 시험 도구가 비서의 표식 없이 보낸 키다. 사람이 누른 것과 같은 길로 들어가지만 사람이 누른 것은 아니다.
+
+| 언제 누르나 | 자동 시험(가짜 PC) | 실제 모델, 흉내 낸 입력 | 사람이 누른 실제 키보드 |
+|---|---|---|---|
+| 모델의 답을 기다릴 때 | `test_emergency_stop_while_the_model_is_thinking` | 미실행 | **미실행** |
+| 마우스가 움직일 때 | `test_mouse_stops_midway_on_the_emergency_stop` | 미실행 | **미실행** |
+| 단추를 누를 때 | `test_stop_during_a_click_still_lets_the_button_go`, `test_emergency_stop_between_two_presses` | 2026-12-21 W09, 0.22초 만에 멈춤 | **미실행** |
+| 글자를 칠 때 | `test_typing_checks_the_guard_for_every_letter` | 미실행 | **미실행** |
+
+| 확인한 것 | 시험 |
+|---|---|
+| 기다리던 다른 작업도 시작하지 않는다 | `test_emergency_stop_while_the_model_is_thinking`, `test_emergency_stop_halts_running_and_queued` |
+| 눌린 키와 마우스 단추를 놓는다 | `test_stop_during_a_click_still_lets_the_button_go`, `test_typing_checks_the_guard_for_every_letter` |
+| 풀어도 저절로 이어지지 않는다 | `test_emergency_stop_while_the_model_is_thinking`, `test_emergency_stop_cannot_be_undone_by_the_app` |
+
+직접 확인하는 방법은 [RUNBOOK](RUNBOOK.md#비상-정지를-직접-확인하기)에 있다.
+
 ## 마지막 전체 검사
 
 `scripts\check.ps1` (화면 빌드, ruff, mypy, 시험 전부)
+
+2026-12-22, 여러 모델과 비교 시험까지 넣은 뒤: 859개. 브라우저와 웹 43개, 가상 데스크톱 39개, 전체 흐름 8개, 나머지 769개로 나눠 동시에 돌렸다. `check.ps1 -Quick`도 끝까지 통과했다(화면 빌드, ruff, mypy 60개 파일, 시험 768개 통과, 1개 건너뜀). 한 번에 모두 통과한 것은 아니다.
+
+- 전체 흐름 시험 하나는 "자동"의 이름을 "자동 (무료)"와 "자동 (연습 모드)"로 나눈 것을 시험이 따라가지 못해 떨어졌다. 시험을 고치고 8개를 다시 돌려 모두 통과했다.
+- `test_uia.py`는 이 PC의 바탕화면에 시험용 창을 띄운다. 사용자가 PC를 쓰는 동안 돌려서 여덟 번 가운데 세 번은 서로 다른 시험이 하나씩 떨어지고(글 앞에 `a`가 끼어듦, 다른 창이 앞으로 나옴, 다른 창이 덮음) 두 번은 하나씩 건너뛰었다. 건너뛴 것은 제어 프로세스가 사용자가 쓰는 중이라고 판정한 때다(`check.ps1`에서 건너뛴 하나는 이름이 남지 않아 이 파일의 시험으로 짐작한다). 떨어진 셋도 같은 까닭으로 보이지만 확정하지는 못했다. 나머지 세 번은 25개 모두 통과했다. PC를 쓰지 않을 때 돌리는 편이 좋다.
 
 2026-12-21, 이 PC 다루기까지 넣은 뒤: 700개 모두 통과. 화면 형식 검사와 빌드, ruff, mypy(60개 파일)도 문제없음. `check.ps1`과 같은 항목을 묶음으로 나눠 돌렸다(가장 긴 묶음 3분 25초). 기본 묶음에서 `test_host.py`의 단축키 시험 하나는 실제 시험을 하던 비서가 `Ctrl+Alt+F10`을 쓰고 있어 건너뛰었고, 비서를 끈 뒤 다시 돌려 통과했다.
 
@@ -124,6 +150,8 @@ W01~W11의 결과, 걸린 시간, 호출 수는 [WINDOWS_COMPUTER_USE.md](WINDOW
 
 위 표는 평소 쓰는 비서의 기록이다. 이 PC 다루기의 시험과 녹화는 따로 세어 378회(성공 221, 실패 157. 실패의 150번은 서버가 붐빈다는 답)이고 역시 $0이다.
 
+2026-12-22의 모델 비교 시험도 따로 세어 K-EXAONE 424회(성공 385, 실패 39), Claude 0회, $0이다. 개발 검증 예산 $5는 그대로 남아 있다.
+
 2026-12-21까지의 값이다. 이 가운데 가상 데스크톱 시나리오가 390회(성공 267, 실패 123)이고, 실패의 대부분은 서버가 붐빈다는 답이다.
 
 프롬프트 캐시는 넣지 않았다. 실제 호출로 절약을 확인한 뒤 정한다.
@@ -151,7 +179,7 @@ W01~W11의 결과, 걸린 시간, 호출 수는 [WINDOWS_COMPUTER_USE.md](WINDOW
 |---|---|---|---|
 | 세 번째 호출에서 429로 거절됨 | K-EXAONE은 1초에 1번만 받는데 앞 호출이 0.7초 만에 끝나자 바로 이어 보냄. 한도를 기록만 하고 간격은 지키지 않았음 | 보내기 직전에 차례를 기다림(1.2초 간격). 서버와 일꾼이 차례를 DB로 나눔 | `test_check_keeps_the_pace_the_server_allows`, `test_turns_are_shared_and_survive_clock_change` |
 | "도구 결과 이해"가 부족으로 나옴 | 모델은 결과를 바르게 읽었지만, 확인용 결과에 본문이 없어 답하기 전에 본문을 더 읽으려 함 | 확인용 결과를 실제 `browser_open_url`과 같은 모양으로 바꿈. 합격 기준은 그대로 | `test_check_shows_a_page_like_the_real_tool` |
-| 첫 호출이 30초 뒤 500으로 실패 (한 번) | K-EXAONE 서버 쪽 오류로 보임. 1분 뒤 같은 요청은 성공 | 고칠 것 없음. 작업 중이라면 두 번까지 다시 해 본다 | `test_short_limit_retries_twice_then_claude` |
+| 첫 호출이 30초 뒤 500으로 실패 (한 번) | K-EXAONE 서버 쪽 오류로 보임. 1분 뒤 같은 요청은 성공 | 고칠 것 없음. 작업 중이라면 두 번까지 다시 해 본다 | `test_rate_limit_waits_then_retries` |
 | 남은 호출이 늘 "1초에 1번 중 0번"으로 보임 | 방금 부른 직후의 값이라 항상 0 | 1분과 하루 한도만 보여 줌 | 없음 |
 
 응답 시간은 짧은 답 0.7~3초, 생각이 길어지면 7~12초였다(성공한 16번 기준).
@@ -292,12 +320,51 @@ K-EXAONE의 429는 우리 호출 한도가 아니라 서버가 붐벼서(`servic
 | 완성한 영상에서 저장 창이 닫히는 0.25초 동안 개인 폴더 목록이 비침. README에 넣을 GIF를 보다가 찾음. 영상은 이 PC에만 있었고 올린 적이 없음 | 창은 사라졌다고 기록된 뒤에도 화면에 0.4초쯤 남는다. 가림막을 0.6초 늦게 걷고, 검사가 모든 프레임에서 "걷은 뒤 같은 그림이 보이는지, 아직 지워지는 중인지"까지 보게 함. 영상 두 편을 다시 만듦 | `check`가 고치기 전 영상을 62.63초에서 막는 것을 확인함 |
 | 시험 도구가 끝날 때 새로 생긴 탐색기와 Windows 앱 창을 모두 닫음. 그사이 사용자가 연 창도 닫힐 수 있었음 | 비서가 연 창의 번호를 기록에 남기고 그 창만 닫음 | 실제 시험 |
 
+### 2026-12-22 여러 모델을 붙이고 비교 시험을 만들며 나온 것
+
+설계는 [ADR 0008](adr/0008-여러-모델.md)과 [0009](adr/0009-붐비는-서버와-호출-한도.md), 결과는 [MODEL_BENCHMARK.md](MODEL_BENCHMARK.md)에 있다.
+
+| 문제 | 해결 | 확인 |
+|---|---|---|
+| "저장하지 마"라고 시켰는데 모델이 답한 뒤 다시 돌아가 파일을 저장함. 완료 점검이 "작성해줘"라는 낱말만 보고 저장된 파일을 요구함. 실제 시험(B03)에서 나옴 | 저장하지 말라고 했으면 저장·파일로·문서로 같은 말이 따로 있을 때만 파일을 요구함 | `test_nobody_is_sent_back_to_save_what_should_not_be_saved` |
+| 저장·열기 창이 Return으로 닫히는 순간 화면을 읽으면, 된 일을 실패했다고 모델에게 알림. 모델이 같은 저장을 되풀이함. 모의 시험에서 나옴 | 화면이 자리 잡을 때까지 0.1초 간격으로 다섯 번까지 다시 읽음 | `test_closing_a_dialog_is_not_reported_as_a_failure` |
+| 웹 양식에서 이름표 안에 든 확인란과 입력 칸이 목록에서 빠져 K-EXAONE이 누를 수 없음. 모의 시험에서 나옴 | 이름표 안도 훑음 | `test_fields_inside_a_label_are_listed` |
+| 유료 사용을 한 번 허락하면 K-EXAONE이 막힐 때마다 묻지 않고 Claude로 넘어감 | 자동은 무료만 쓰고, 막히면 멈춤 | `test_trouble_never_moves_the_task_to_a_paid_model`, `test_loop_on_exaone_stops_without_claude` |
+| Claude로 가는 글에서 연락처와 이름을 가리지 않음 | K-EXAONE과 같은 이름표를 씀. 화면 그림은 개인정보 줄을 검게 칠함 | `test_claude_path_is_masked_too`, `test_private_lines_are_painted_over_before_leaving` |
+| 채점기가 "저장하지 마"를 어기고 저장한 것을 통과로 침 | 파일이 없어야 통과로 고치고, 이미 적은 기록도 실패로 고쳐 적음 | `test_saving_against_the_order_is_a_failure` |
+| 그림 가리기 시험이 편집기의 깜박이는 커서 때문에 가끔 실패함 | 시험이 커서 자리를 빼고 줄의 글자만 견줌 | 같은 시험 3번 통과 |
+| 웹 양식의 확인란이 "할 수 있는 동작 없음"으로 보여 K-EXAONE이 누를 수 없다고 보고 포기함. Firefox가 붙인 동작 이름(`check`)을 앱이 모름. 실제 시험(B15)에서 나옴 | 아는 이름이 없으면 프로그램이 알려 준 이름을 그대로 보여 줌 | `test_fields_inside_a_label_are_listed` |
+| 긴 글이 160자에서 잘려 보이는데 모델이 전체로 여기고 "끝까지 읽었다"고 답함. 잘렸다는 표시가 `more: true`뿐이었음. 실제 시험(B13)에서 나옴 | 앞부분만 보인다는 말과 나머지를 읽는 도구 이름을 함께 적음 | `test_write_save_edit_and_overwrite_a_korean_document` |
+| 3~5초 뒤에 뜨는 화면을 기다리지 못하고 새로고침만 하다 포기함. 그림 방식에는 기다리는 도구(`wait`)가 있는데 글 방식에는 없었음. 실제 시험(B15)에서 두 번 나옴 | 화면 다시 읽기에 기다릴 시간을 적을 수 있게 함 | `test_a_page_that_loads_late_can_be_waited_for` |
+| 답에 굵게 적은 주소(`**https://…**`)를 별표까지 주소로 읽어, 열어 본 페이지를 열어 보지 않았다고 되돌려 보냄. 실제 시험(B07)에서 나옴 | 주소 끝의 별표를 뺌 | `test_bold_marks_are_not_part_of_an_address` |
+| 비교 시험의 채점기가 번호 항목 아래에 적은 주소와 설명 줄을 항목으로 세어, 맞게 한 B16을 두 번 실패로 매김 | 번호가 있으면 번호 붙은 줄만 항목으로 셈. 1·2회차를 다시 매기고 메모에 남김 | `test_benchmark.py` |
+| 비교 보고서가 그림을 못 보는 모델의 그림 시험을 "아직 돌리지 않음"으로 적음 | 할 수 없는 조합으로 적음 | `test_a_test_the_model_cannot_do_is_not_called_not_run` |
+
+다른 검토자(별도 에이전트)가 코드를 읽고 찾은 것이다. 하나씩 실패하는 시험으로 재현한 뒤 고쳤다.
+
+| 문제 | 해결 | 다시 막는 시험 |
+|---|---|---|
+| 무료로 시작한 일이 쉬는 사이 K-EXAONE을 끄면 "자동"의 뜻이 Claude로 바뀌어 유료로 이어짐 | 무료로 시작한 일은 멈추고 모델을 고르게 함 | `test_a_free_task_never_turns_paid_when_the_free_model_goes_away` |
+| Claude만 허락한 사람에게도 화면이 "자동 (무료)"라고 적음 | 자동이 지금 무엇을 뜻하는지 API가 알려 주고 화면이 그대로 적음 | `test_the_screen_is_told_which_model_auto_means` |
+| 금액을 알 수 없는 답을 받고도 그 답으로 다음 행동을 함 | 그 답을 쓰지 않고 멈춤 | `test_an_answer_without_a_known_price_is_not_used` |
+| DB를 새로 만들면 용도별 상한의 사용액이 0에서 다시 시작함 | DB 밖의 최고 기록에 용도별 금액을 더해 가며 적음 | `test_a_new_database_does_not_refill_a_bucket` |
+| "김철수에게"처럼 조사가 두 글자면 이름을 가리지 못하고, 한 번 가린 이름이 다음 말에서 그대로 나감 | 조사를 넓히고, 한 번 가린 이름은 뒤에서도 가림 | `test_names_are_hidden_with_any_particle`, `test_a_hidden_name_stays_hidden_in_later_turns` |
+| 웹 화면 그림을 보내기 전 검사가 본문 글만 봄. 입력칸에 적힌 전화번호와 안쪽 틀의 글을 놓침 | 입력칸의 값과 모든 틀의 글도 봄. 읽지 못하면 보내지 않음 | `test_picture_of_a_page_with_personal_data_is_not_sent` |
+| 토큰을 미리 셀 때 받은 400을 다른 오류로 적음 | 본 호출과 같은 오류로 적음 | `test_counting_tokens_reports_a_rejected_history_the_same_way` |
+| 멈춘 작업의 화면을 사용자가 직접 볼 때도 모델용 가리기를 거쳐, 가리지 못하면 볼 수 없음 | 사용자가 보는 그림은 가리기를 거치지 않음. 모델에게는 가지 않음 | `test_the_user_sees_the_screen_even_when_it_cannot_be_masked` |
+| 채점기가 "1. …입니다."를 두 문장으로, 주소만 적은 줄을 항목으로, 들여 쓴 설명을 따로 짚은 것으로 셈. 맞게 한 B16을 실패로 적음 | 고치고 지난 답을 모두 다시 매김 | `test_numbered_sentences_are_counted_once`, `test_addresses_and_side_notes_are_not_list_items`, `test_reasons_under_a_finding_belong_to_it` |
+| 비교 시험 도구가 금액이 정해지지 않은 호출을 $0으로 세고, 도중에 멈추면 "이 PC 다루기"를 켠 채로 둠 | 묶인 금액을 쓴 돈으로 셈. 어떻게 끝나든 원래 설정으로 되돌림 | `test_money_that_may_have_been_spent_counts`, `test_this_pc_switch_is_put_back_even_when_the_run_breaks` |
+
+- 가상 데스크톱 이미지가 `personal-agent-sandbox:5`로 바뀌었다. 다른 PC에서는 `scripts\setup.ps1`을 다시 실행해야 한다.
+- DB에 칸이 늘었다(0004). 다음에 비서를 켤 때 저절로 바뀐다.
+
 ## 확인하지 못한 것
 
-- 실제 Claude 호출 (A02, A18 일부)
+- 실제 Claude 호출 (A02, A18 일부). 응답 모양, 종료 사유, 요금 계산은 공식 문서대로 만든 모의 응답으로만 확인했다
+- 이 PC에서의 모델 비교. 실제 마우스가 움직이므로 다시 허락을 받아야 한다. 가짜 PC로만 돌렸다
 - 이 PC 다루기: 실제 키보드로 누른 비상 정지, 탐색기와 Chrome에서 마우스를 움직이지 않는 방식, 모니터 여러 개와 배율 125%·175%(좌표 계산 시험만 함)
 - K-EXAONE이 500을 내는 이유
-- Claude가 화면 그림으로 가상 데스크톱을 다루는 것. 이번에도 부르지 않았다
+- Claude가 화면 그림으로 가상 데스크톱을 다루는 것
 - K-EXAONE 키의 실제 만료일. `.env`에 발급일이 비어 있어 처음 본 날부터 센다
 - 노트북을 실제로 덮었다 여는 경우. 프로세스를 25초 얼리는 방식으로만 확인했다.
 - 배터리로 쓸 때의 소모량
@@ -316,7 +383,7 @@ K-EXAONE의 429는 우리 호출 한도가 아니라 서버가 붐벼서(`servic
 
 그 밖에:
 
-1. Claude 키를 넣고 한 번 호출해 사용량 기록을 Console과 맞춰 본다 (A02). 개발 검증에는 $5까지만 쓴다.
-2. 같은 일을 Haiku와 Sonnet으로 해 보고 비용, 시간, 성공률을 여기에 적는다.
+1. Claude 키를 넣고 한 번 호출해 사용량 기록을 Console과 맞춰 본다 (A02). 순서는 [CLAUDE_LIVE_REPORT.md](CLAUDE_LIVE_REPORT.md)에 있다. 개발 검증에는 $5까지만 쓴다.
+2. 금액이 맞으면 Haiku 5.5부터 같은 비교 시험을 돌린다. Sonnet 5.6과 Opus 5.6은 그다음이고, Opus는 30일 보관에 동의한 뒤에만 한다.
 3. 가상 데스크톱을 K-EXAONE이 다룰 때 호출 한도 12번을 늘릴지 사용자가 정한다. 늘리면 시나리오 6과 8b를 다시 돌려 본다.
 4. P2(예약 실행, 이메일·일정)는 사용자와 정한다.

@@ -12,15 +12,16 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from PIL import Image
+from PIL import Image, ImageDraw
 from pydantic import Field
 
 from app.core.config import get_config
 from app.core.policy import Decision
+from app.providers import outbound
 from app.tools import files
 from app.tools.base import Args, Tool, ToolContext, ToolResult, fail
 
-IMAGE = "personal-agent-sandbox:3"
+IMAGE = "personal-agent-sandbox:5"
 SCREEN = (1024, 768)
 MAX_EXPORT = 10
 EXPORT_LIMIT = 5 * 1024 * 1024
@@ -328,6 +329,40 @@ def _check(p: Point) -> tuple[str, str]:
     return str(p[0]), str(p[1])
 
 
+async def picture(d: Desktop) -> bytes:
+    """모델에게 보낼 화면 그림. 개인정보가 적힌 자리는 검게 칠한다. 확인하지 못하면 보내지 않는다.
+
+    ponytail: 접근성으로 읽히는 글만 본다. 그림이나 캔버스에 그려진 글자는 알아보지 못한다. 가상 데스크톱에는 사용자가
+    건넨 파일만 있어 그대로 두었다. 이 PC의 화면을 그림으로 보내려면 글자 인식을 더해야 한다(docs/adr/0008).
+    """
+    from app.tools.ui_driver import AtspiDriver, UiError
+
+    ui = AtspiDriver(d)
+    try:
+        rows = await ui.texts()
+        for _ in range(3):
+            png = await d.screenshot()
+            again = await ui.texts()
+            if again == rows:
+                break
+            rows = again  # 찍는 사이에 화면이 바뀌었다. 가릴 자리가 어긋날 수 있어 다시 찍는다
+        else:
+            raise SandboxError("MASK_FAILED", "화면이 계속 바뀌어 개인정보를 가리지 못했습니다. 잠시 뒤 다시 보세요.")
+    except UiError as e:
+        raise SandboxError("MASK_FAILED", "화면에 개인정보가 있는지 확인하지 못해 그림을 보내지 않았습니다.") from e
+    hide = [r["box"] for r in rows if r.get("secret") or outbound.private(r["text"])]
+    if not hide:
+        return png
+    with Image.open(io.BytesIO(png)) as shot:
+        im = shot.convert("RGB")
+        pen = ImageDraw.Draw(im)
+        for x, y, w, h in hide:
+            pen.rectangle((x - 2, y - 2, x + w + 2, y + h + 2), fill="black")
+        out = io.BytesIO()
+        im.save(out, "PNG")
+    return out.getvalue()
+
+
 async def act(d: Desktop, name: str, a: Any, xdo: Xdo | None = None) -> ToolResult:
     """한 가지 동작. 작업 실행기와 사용자의 직접 조작이 같은 함수를 쓴다.
 
@@ -336,7 +371,7 @@ async def act(d: Desktop, name: str, a: Any, xdo: Xdo | None = None) -> ToolResu
     await d.start()
     xdo = xdo or d.xdo
     if name == "screenshot":
-        png = await d.screenshot()
+        png = await picture(d)
         return ToolResult(
             True, {"sha256": hashlib.sha256(png).hexdigest()}, image=(base64.b64encode(png).decode(), *SCREEN)
         )

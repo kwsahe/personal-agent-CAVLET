@@ -32,6 +32,7 @@ from app.core.config import get_config
 from app.core.policy import ALLOW, Decision
 from app.core.util import now_iso, redact, whole_characters
 from app.db.session import get_setting, read
+from app.providers import outbound
 from app.tools import files
 from app.tools.base import Args, Tool, ToolContext, ToolResult, fail
 from app.tools.net import EgressProxy
@@ -676,10 +677,33 @@ async def _scroll(a: ScrollArgs, c: ToolContext) -> ToolResult:
     return ToolResult(True, {"y": pos[0], "max": pos[1]})
 
 
+# 화면에 보일 수 있는 글. 본문 글에는 입력칸의 값이 없어 이름표와 함께 따로 모은다.
+# 비밀번호는 점으로만 보이므로 읽지 않는다.
+_VISIBLE_TEXT = """() => [document.body ? document.body.innerText : '',
+  ...[...document.querySelectorAll('input, textarea, select')].filter(e => !['hidden', 'password'].includes(e.type))
+    .map(e => `${e.labels?.[0]?.textContent || e.ariaLabel || e.placeholder || ''}: ${e.value}`)
+].join('\\n').slice(0, 200000)"""
+
+
+async def _personal(page: Page) -> bool:
+    """개인정보로 보이는 글이 화면에 있는지. 읽지 못한 틀이 있으면 있다고 본다.
+
+    ponytail: 사진과 캔버스에 그려진 글자는 알아보지 못한다(docs/adr/0008).
+    """
+    try:
+        return any([outbound.private(await f.evaluate(_VISIBLE_TEXT)) for f in page.frames])
+    except PlaywrightError:
+        return True
+
+
 async def _screenshot(_a: NoArgs, c: ToolContext) -> ToolResult:
     b = await _ready(c)
     if isinstance(b, ToolResult):
         return b
+    assert b.page
+    # 그림 속 글자는 나가는 길에 가릴 수 없다. 개인정보가 보이는 페이지는 글로 읽게 한다(글은 가려서 나간다).
+    if await _personal(b.page):
+        return fail("PRIVATE_SCREEN", "개인정보로 보이는 글이 있어 화면 그림을 보내지 않았습니다. 본문 읽기를 쓰세요.")
     shot = await b.screenshot(png=True)
     return ToolResult(True, {"size": list(VIEW)}, image=(base64.b64encode(shot).decode(), *VIEW))
 

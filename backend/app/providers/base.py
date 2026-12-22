@@ -16,7 +16,8 @@ class ModelRequest:
     messages: list[dict[str, Any]]
     tools: list[dict[str, Any]] = field(default_factory=list)
     max_tokens: int = 2_048
-    use: str = "chat"  # chat | work. 생각의 깊이를 정할 때만 쓴다
+    use: str = "chat"  # chat | work. 생각의 깊이와 캐시를 정할 때만 쓴다
+    effort: str | None = None  # 사용자가 고른 사고 수준. 비우면 모델의 기본
     schema: dict[str, Any] | None = None  # 정해진 JSON 모양으로 답하게 할 때
     private: bool = False  # 로그인한 사이트의 내용이 섞여 있음. restricted 공급자에게 보내지 않는다
 

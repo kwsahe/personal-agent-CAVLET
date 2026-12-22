@@ -43,12 +43,10 @@ export default function BudgetPage() {
   return (
     <div className="page">
       <h1>비용</h1>
-      <p className="big">
-        지금까지 {usd(b.settled_micro)} 썼습니다
-      </p>
+      <p className="big">지금까지 {usd(b.settled_micro)} 썼습니다</p>
       <p className="lead">
-        Claude에 쓸 수 있는 돈은 한 번에 정한 {usd(b.limit_micro)}가 전부입니다. 합계가 {usd(b.stop_micro)}에 닿으면 유료 호출을 멈추고,
-        달이 바뀌어도 다시 채워지지 않습니다.
+        Claude에 쓸 수 있는 돈은 한 번에 정한 {usd(b.limit_micro)}가 전부입니다. 합계가 {usd(b.stop_micro)}에 닿으면 유료 호출을
+        멈추고, 달이 바뀌어도 다시 채워지지 않습니다.
       </p>
 
       <div
@@ -114,7 +112,21 @@ export default function BudgetPage() {
         <div>
           <dt>오늘 쓴 금액</dt>
           <dd>
-            {usd(b.today_micro)} (하루 한도 {usd(b.daily_limit_micro)})
+            {usd(b.today_micro)}
+            <small>
+              하루 한도 {usd(b.daily_limit_micro)}, 오늘 더 쓸 수 있는 돈 {usd(b.today_left_micro)}
+            </small>
+          </dd>
+        </div>
+        <div>
+          <dt>무료 모델 호출</dt>
+          <dd>
+            {num(b.free_calls)}번
+            <small>
+              {b.free_calls > 0
+                ? `그 가운데 ${num(b.free_failed)}번은 답을 받지 못했습니다(${Math.round((b.free_failed / b.free_calls) * 100)}%)`
+                : "아직 부르지 않았습니다"}
+            </small>
           </dd>
         </div>
         <div>
@@ -172,6 +184,39 @@ export default function BudgetPage() {
         )}
       </section>
 
+      <section>
+        <h2>개발 검증에 쓴 돈</h2>
+        <p>
+          기능을 시험하느라 쓴 돈입니다. 위의 합계에 들어 있고, 모두 {usd(b.dev_limit_micro)}까지만 씁니다. 지금까지{" "}
+          {usd(b.dev_micro)} 썼고 {usd(Math.max(0, b.dev_limit_micro - b.dev_micro))} 남았습니다.
+        </p>
+        <div className="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">용도</th>
+                <th scope="col">쓴 돈</th>
+                <th scope="col">상한</th>
+                <th scope="col">남은 돈</th>
+              </tr>
+            </thead>
+            <tbody>
+              {b.phase.map((p) => (
+                <tr key={p.key}>
+                  <th scope="row">{p.label}</th>
+                  <td>{usd(p.used_micro)}</td>
+                  <td>{usd(p.limit_micro)}</td>
+                  <td>{usd(Math.max(0, p.limit_micro - p.used_micro))}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="hint">
+          이 앱이 Claude API를 부른 비용만 셉니다. 이 앱을 만드는 데 쓴 Claude Code 요금은 들어 있지 않습니다.
+        </p>
+      </section>
+
       {b.by_task.length > 0 && (
         <section>
           <h2>비용이 든 일</h2>
@@ -189,8 +234,9 @@ export default function BudgetPage() {
       )}
 
       <p className="hint">
-        단가표 기준일 {b.price_version}. 이 화면의 금액은 앱이 계산한 값이라 실제 청구서와 조금 다를 수 있습니다. 확실한 상한은 Claude
-        Console에서 선불 크레딧을 {usd(b.limit_micro)}만 넣고 자동 충전을 끄는 것입니다. <Link href="/settings/#models">모델 설정</Link>
+        단가표 기준일 {b.price_version}. 이 화면의 금액은 앱이 계산한 값이라 실제 청구서와 조금 다를 수 있습니다. 확실한 상한은
+        Claude Console에서 선불 크레딧을 {usd(b.limit_micro)}만 넣고 자동 충전을 끄는 것입니다.{" "}
+        <Link href="/settings/#models">모델 설정</Link>
       </p>
     </div>
   );

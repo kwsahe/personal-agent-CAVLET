@@ -6,10 +6,10 @@ export const PAUSED = ["WAITING_USER", "RETRY_WAIT", "PAUSED_BUDGET", "PAUSED_PO
 
 const STATUS: Record<string, string> = {
   QUEUED: "순서 기다리는 중",
-  PLANNING: "준비하는 중",
-  RUNNING: "하는 중",
-  VERIFYING: "결과 점검 중",
-  WAITING_APPROVAL: "승인 필요",
+  PLANNING: "요청 분석 중",
+  RUNNING: "작업 실행 중",
+  VERIFYING: "결과 검증 중",
+  WAITING_APPROVAL: "사용자 승인 대기 중",
   WAITING_USER: "멈춤, 답을 기다림",
   RETRY_WAIT: "잠시 뒤 다시 시도",
   COMPLETED: "끝냄",
@@ -32,6 +32,22 @@ export const INPUT = {
     note: "단추와 칸을 Windows 접근성 기능으로 바로 다룹니다. 더 빠르지만 움직임이 보이지 않습니다.",
   },
 };
+
+/** 화면을 보는 방식 */
+export const WAY = {
+  accessibility: {
+    label: "글로 보기",
+    how: "글로",
+    note: "단추와 칸의 이름을 목록으로 읽습니다. 싸고 정확하지만, 그림으로 된 단추는 보지 못합니다.",
+  },
+  vision: {
+    label: "그림으로 보기",
+    how: "그림으로",
+    note: "화면을 사진처럼 찍어 보고 좌표로 누릅니다. 그림으로 된 화면도 다루지만 비용이 더 듭니다.",
+  },
+};
+
+export const EFFORT: Record<string, string> = { low: "낮음", medium: "보통", high: "높음" };
 
 export const usd = (micro: number) => {
   return `$${(micro / 1_000_000).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
@@ -61,7 +77,11 @@ export function span(ms: number): string {
 }
 
 export const size = (bytes: number) =>
-  bytes < 1024 ? `${bytes}바이트` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)}KB` : `${(bytes / 1024 / 1024).toFixed(1)}MB`;
+  bytes < 1024
+    ? `${bytes}바이트`
+    : bytes < 1024 * 1024
+      ? `${Math.round(bytes / 1024)}KB`
+      : `${(bytes / 1024 / 1024).toFixed(1)}MB`;
 
 /** 받침에 따라 조사를 고른다. 예: josa("모리", "이", "가") → "모리가" */
 export function josa(word: string, withFinal: string, without: string): string {

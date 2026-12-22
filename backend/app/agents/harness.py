@@ -8,6 +8,7 @@ import base64
 import contextlib
 import hashlib
 import json
+import random
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -27,10 +28,9 @@ from app.core.util import awake_seconds, now_iso, redact
 from app.db.models import Approval, Artifact, Conversation, Memory, Message, Task, TaskStep, ToolRun
 from app.db.session import get_setting, read, write
 from app.memory import store
-from app.providers import outbound
+from app.providers import exaone_policy, outbound
 from app.providers.base import ModelRequest, ProviderError
-from app.providers.exaone_policy import SHORT_WAIT
-from app.providers.models import EXAONE, EXAONE_RELEASE, label
+from app.providers.models import label
 from app.providers.router import Route, Router, Unavailable
 from app.tools import desktop, files, gui, registry, windows
 from app.tools.base import Tool, ToolContext, ToolResult, fail
@@ -40,10 +40,19 @@ from app.tools.ui_driver import UiError
 SKIPPED = "Not executed: an earlier computer action in this turn failed."  # 공식 문서가 정한 문구
 HISTORY = 12
 MAX_RETRY = 2
-# 무료 서버가 붐벼 거절하는 일은 잦다(2026-12-21 실측 4번에 3번까지). 거절은 0.1초 만에 오고, 오래 쉰다고 덜 거절당하지
-# 않았다. 그래서 짧게 쉬고 여러 번 부른다. 1분에 20번이라 호출 한도(60번) 안이고, 모두 2분쯤 뒤에는 멈춘다.
-MAX_BUSY_RETRY, BUSY_WAIT = 40, 3
+MAX_SCHEMA_RETRY = 1  # 정해진 모양을 지키지 못한 응답도 요금이 든다. 한 번만 다시 부른다
+# 무료 서버가 붐벼 거절하는 일은 잦다. 2026-12 실제 기록 881번 가운데 261번이고, 잇달아서는 많아야 8번이었다. 거절은
+# 0.1초 만에 오고 오래 쉰다고 덜 거절당하지도 않았다. 그래서 2초부터 1.5배씩 늘리되 10초에서 멈추고, 모두 4분쯤 뒤에는
+# 그만둔다. 여러 작업이 한꺼번에 다시 부르지 않게 무작위로 조금씩 어긋나게 한다(docs/adr/0009).
+MAX_BUSY_RETRY, BUSY_WAIT, BUSY_WAIT_MOST = 24, 2.0, 10.0
+REST_AFTER_BUSY = 60  # 끝까지 거절당하면 모든 작업이 쉬는 시간(초)
 TRANSIENT = ("RATE_LIMIT", "BUSY", "CONNECTION", "TOKEN_COUNT_FAILED", "SERVER", "TIMEOUT")
+# 글로 다루는 방식이 화면을 읽지 못하고 끝났을 때만 그림 방식을 권한다. 유료라 저절로 바꾸지 않는다(docs/adr/0008).
+UNSEEN_LIMIT = 2
+UNSEEN_HERE = "화면에 글로 읽히지 않는 부분이 있었습니다. 이런 프로그램은 이 PC에서 아직 다루지 못합니다."
+TRY_PICTURE = (
+    "화면에 글로 읽히지 않는 부분이 있었습니다. 화면을 그림으로 보는 방식(유료 Claude)으로 새로 맡겨 볼 수 있습니다."
+)
 TERMINAL = ("COMPLETED", "FAILED", "CANCELLED")
 ACTIVE = ("PLANNING", "RUNNING", "VERIFYING")
 TOOL_SECONDS = 180  # 도구 하나가 쓸 수 있는 시간
@@ -89,6 +98,19 @@ ACTION_LABEL = {
     "mouse_move": "마우스 옮기기",
     "left_click_drag": "끌어서 옮기기",
 }
+
+
+def unseen(r: ToolResult) -> bool:
+    """글(요소 목록)로는 화면을 알 수 없다는 신호. 찾는 요소가 없거나, 창은 있는데 읽히는 요소가 없다."""
+    state = r.data.get("state") or r.data
+    empty = bool(state.get("active_window")) and state.get("elements") == []
+    return r.data.get("matches") == [] or empty
+
+
+def retry_wait(e: ProviderError, n: int) -> float:
+    """n 번째 다시 부르기 전에 쉴 시간(초). 서버가 알려 준 시간이 있으면 그보다 짧게 쉬지 않는다."""
+    base = min(BUSY_WAIT * 1.5 ** (n - 1), BUSY_WAIT_MOST) if e.code == "BUSY" else 10.0 * 2 ** (n - 1)
+    return max(e.retry_after or 0.0, base) * random.uniform(1.0, 1.3)  # noqa: S311 비밀 값이 아니다
 
 
 @dataclass(eq=False)
@@ -200,6 +222,8 @@ class Runner:
                 else:
                     await self._model_step()
         except Stop as e:
+            if e.status == "FAILED" and self.by_text and self.cp.get("unseen", 0) >= UNSEEN_LIMIT:
+                e.detail += f" {TRY_PICTURE if not self.host else UNSEEN_HERE}"
             self._save()
             if e.status == "FAILED":
                 await self._collect()
@@ -241,9 +265,10 @@ class Runner:
             "desktop_mode": None,  # vision(화면 그림) 또는 accessibility(글). 처음 고른 모델로 정해지고 바뀌지 않는다
             "gui_failed": False,
             "practice": None,  # 연습 모드로 시작한 작업인지. 도중에 바뀌지 않는다
-            "avoid": [],  # 이 작업에서 더 쓰지 않을 공급자
-            "last_provider": None,
+            "refused": 0,  # 공급자에게 거절당한 횟수
             "private": self._private_conversation(),  # 로그인한 사이트의 내용이 섞였는지
+            "cut": 0,  # 바로 앞의 답이 잇달아 잘린 횟수
+            "schema_fails": 0,
         }
         if self.host:
             self.cp |= {"desktop_mode": "accessibility", "before": windows.snapshot()}
@@ -302,14 +327,20 @@ class Runner:
                 return {k: walk(v) for k, v in o.items()}
             return [walk(v) for v in o] if isinstance(o, list) else o
 
-        # 앞 글을 고치면 거기에 묶인 생각 기록은 더 쓸 수 없다.
-        thoughts = ("thinking", "redacted_thinking", "reasoning")
         for m in self.cp["messages"]:
             m["content"] = walk(m["content"])
-            if m["role"] == "assistant" and isinstance(m["content"], list):
-                kept = [b for b in m["content"] if b["type"] not in thoughts]
-                m["content"] = kept or [{"type": "text", "text": "(생략)"}]
+        self._drop_thoughts()  # 앞 글을 고치면 거기에 묶인 생각 기록은 더 쓸 수 없다
         self.cp["memories"] = [{"id": i, "content": row.content} for i, row in now.items() if row is not None]
+
+    def _drop_thoughts(self) -> bool:
+        """지난 생각 기록을 모두 뺀다. 확인된 일(도구 요청과 결과, 글)은 그대로 남는다. 뺀 것이 있으면 True."""
+        found = False
+        for m in self.cp["messages"]:
+            if m["role"] == "assistant" and isinstance(m["content"], list):
+                kept = [b for b in m["content"] if b["type"] not in ("thinking", "redacted_thinking", "reasoning")]
+                found = found or len(kept) < len(m["content"])
+                m["content"] = kept or [{"type": "text", "text": "(생략)"}]
+        return found
 
     def _elapsed(self) -> int:
         return self.task.elapsed_ms + int((awake_seconds() - self._t0) * 1000)
@@ -364,16 +395,16 @@ class Runner:
             else prompts.work(self.cp.get("desktop_mode"), self.task.environment),
             messages=self._hydrate(self.cp["messages"]),
             tools=registry.definitions(self.tools),
-            max_tokens=cfg.exaone_max_output_tokens if route.provider.restricted else cfg.max_output_tokens,
+            max_tokens=cfg.exaone_max_output_tokens if route.provider.restricted else self._output_room(),
             use=self.task.kind,
+            effort=self.task.effort if self.task.effort in route.efforts else None,
             private=bool(self.cp.get("private")),
         )
         self.cp["model_calls"] += 1
-        self.cp["last_provider"] = route.provider.name
         self._save()
         name = label(route.model)
         if self.host:
-            self.host.model = EXAONE_RELEASE if route.model == EXAONE else name
+            self.host.model = name
             await self.host.tell("다음에 할 일을 생각하고 있습니다.")
         with write() as s:
             s.get_one(Task, self.task.id).model = name
@@ -395,7 +426,11 @@ class Runner:
             status = "PAUSED_POLICY" if e.code == "EMERGENCY_STOP" else "PAUSED_BUDGET"
             raise Stop(status, e.code, e.message) from e
         except ProviderError as e:
-            if self._switch(route, e):
+            if e.code == "HTTP_400" and self._drop_thoughts():
+                # 지시문이나 도구가 바뀐 뒤 이어서 하면 예전 생각 기록 때문에 거절당한다. 그것만 빼고 다시 보낸다.
+                self.cp["model_calls"] -= 1
+                self._step("model", None, "FAILED", e.code)
+                self._save()
                 return
             raise self._provider_stop(route, e) from e
         self.cp["retries"] = 0
@@ -403,35 +438,64 @@ class Runner:
         if r.stop_reason == "refusal":
             raise Stop("FAILED", "REFUSED", "모델이 이 요청은 도와드릴 수 없다고 답했습니다.")
 
+        if r.stop_reason == "schema_enforcement_failed":
+            # 요금은 들지만 믿을 수 없는 응답이다. 대화에 남기지 않고 도구 요청도 하나도 실행하지 않는다.
+            self.cp["schema_fails"] = self.cp.get("schema_fails", 0) + 1
+            emit(self.task.id, "action_failed", tool="model", code="SCHEMA_FAILED",
+                 text="모델이 정해진 모양을 지키지 못해 그 응답을 버렸습니다.")  # fmt: skip
+            if self.cp["schema_fails"] > MAX_SCHEMA_RETRY:
+                self.cp["schema_fails"] = 0
+                raise Stop(
+                    "WAITING_USER", "SCHEMA_FAILED",
+                    "모델이 정해진 모양의 답을 만들지 못했습니다. 다른 모델을 고르거나 이어서 하기를 눌러 주세요.",
+                )  # fmt: skip
+            self._save()
+            return
+
         uses = r.tool_uses
+        cut = r.stop_reason not in ("end_turn", "stop_sequence", "tool_use")
+        self.cp["cut"] = self.cp.get("cut", 0) + 1 if r.stop_reason == "max_tokens" else 0
         if r.content:
             self.cp["messages"].append({"role": "assistant", "content": r.content})
         if uses:
-            # 잘린 응답의 도구 요청은 내용이 불완전할 수 있어 실행하지 않는다.
-            cut = r.stop_reason == "max_tokens"
-            self.cp["pending"] = [{**b, "_cut": cut} for b in uses]
+            # 도구를 쓰려고 멈춘 응답만 실행한다. 잘렸거나 모르는 까닭으로 멈췄으면 내용이 불완전할 수 있다.
+            self.cp["pending"] = [{**b, "_cut": r.stop_reason != "tool_use"} for b in uses]
             self.cp["results"] = []
             self.cp["gui_failed"] = False
         elif _written_call(r.text, self.tools):
             # 글로 적은 JSON 은 도구 요청이 아니다. 실행하지 않고 제대로 요청하게 한다.
             self.cp["notes"].append("도구 이름과 입력을 글로 적으면 실행되지 않습니다. 도구 호출 기능으로 요청하세요.")
-        elif r.stop_reason == "max_tokens" or not r.text:
+        elif cut or not r.text:
             self.cp["notes"].append("답이 끊겼거나 비어 있습니다. 더 짧게, 결과를 글로 마무리해 주세요.")
         else:
             self.cp["answer"] = r.text
         self._save()
+
+    def _output_room(self) -> int:
+        """생각도 출력 한도에 들어간다. 처음부터 크게 잡지 않고, 답이 잘린 뒤에만 두 배씩 늘린다."""
+        cfg = get_config()
+        steps = int(self.cp.get("cut", 0)) + (self.task.effort == "high")
+        return min(cfg.max_output_tokens << steps, max(cfg.max_output_tokens, cfg.max_output_tokens_retry))
 
     def _pick(self) -> Route:
         practice = self.cp.get("practice")
         try:
             # 방식을 적어 두기 전(2026-12 이전)에 데스크톱을 켠 작업은 화면 그림으로 하던 일이다.
             mode = self.cp.get("desktop_mode") or ("vision" if self.cp.get("desktop") else None)
-            route = self.router.pick(self.task, self.cp["messages"], self.cp.get("avoid", []), mode)
+            route = self.router.pick(self.task, self.cp["messages"], mode)
             if practice is False and route.practice:
                 raise Unavailable("MODEL_UNAVAILABLE", "이 작업을 하던 AI 모델의 연결이 꺼졌습니다.")
+            started_free = practice is not None and not self.cp.get("paid")
+            if started_free and route.provider.billable and self.task.model_choice == "auto":
+                raise Unavailable(
+                    "PAID_SWITCH",
+                    "무료로 시작한 일이라 유료인 Claude로 저절로 바꾸지 않았습니다. 모델을 직접 골라 주세요.",
+                )
         except Unavailable as e:
+            if e.code == "COOLDOWN":  # 쉬는 시간이 정해져 있다. 끝나면 저절로 이어 간다
+                raise Stop("RETRY_WAIT", e.code, e.message, exaone_policy.state()["cooldown_until"]) from e
             raise Stop("PAUSED_POLICY", e.code, f"{e.message} 해결한 뒤 '이어서 하기'를 눌러 주세요.") from e
-        self.cp["practice"] = route.practice
+        self.cp["practice"], self.cp["paid"] = route.practice, route.provider.billable
         if self.gui and mode is None:
             self.cp["desktop_mode"] = route.desktop_mode
             self.tools = registry.for_task(self.task.kind, self.task.capabilities, route.desktop_mode)
@@ -441,36 +505,6 @@ class Runner:
     def by_text(self) -> bool:
         """가상 데스크톱을 글로 다루는 작업인지."""
         return self.cp.get("desktop_mode") == "accessibility"
-
-    def _can_switch(self) -> bool:
-        """막히면 Claude 로 이어 갈 수 있는지. 글로 다루던 가상 데스크톱은 자동으로 넘기지 않는다.
-
-        넘기는 방식(Hybrid)은 enable_hybrid_desktop 자리만 있고 켤 수 없다. 켜려면 여기서 desktop_mode 를
-        vision 으로 바꾸고 화면을 한 장 찍어 이어 주어야 한다.
-        """
-        if self.by_text and not get_config().enable_hybrid_desktop:
-            return False
-        return self.router.can_switch(self.task)
-
-    def _switch(self, route: Route, e: ProviderError) -> bool:
-        """K-EXAONE 이 막히면 이 작업은 Claude 로 이어 간다. 예산 한도는 그대로 적용된다."""
-        if route.provider.name != "exaone" or e.code == "EMERGENCY_STOP" or not self._can_switch():
-            return False
-        if self._may_retry(e) and (e.retry_after or 0) <= SHORT_WAIT:
-            return False  # 먼저 잠깐 기다렸다 다시 해 본다
-        self._give_up_exaone(e.message)
-        self._step("model", None, "FAILED", e.code)
-        self.cp["model_calls"] -= 1
-        self._save()
-        return True
-
-    def _give_up_exaone(self, why: str) -> None:
-        self.cp["avoid"] = ["exaone"]
-        self.cp["retries"] = 0
-        emit(self.task.id, "model_switched", text=f"{why} 이 작업은 Claude로 이어 갑니다.")
-
-    def _may_retry(self, e: ProviderError) -> bool:
-        return e.code in TRANSIENT and self.cp["retries"] < (MAX_BUSY_RETRY if e.code == "BUSY" else MAX_RETRY)
 
     def _provider_stop(self, route: Route, e: ProviderError) -> Stop:
         self._step("model", None, "FAILED", e.code)
@@ -482,13 +516,22 @@ class Runner:
                 "계속하려면 '이어서 하기'를 눌러 주세요.",
             )
         self.cp["model_calls"] -= 1
+        self.cp["refused"] = self.cp.get("refused", 0) + 1
         if e.code in TRANSIENT:
-            if self._may_retry(e):
+            most = MAX_BUSY_RETRY if e.code == "BUSY" else MAX_RETRY
+            if self.cp["retries"] < most:
                 self.cp["retries"] += 1
-                wait = e.retry_after or (BUSY_WAIT if e.code == "BUSY" else 10 * self.cp["retries"])
-                return Stop("RETRY_WAIT", e.code, f"{e.message} 잠시 뒤 다시 해 봅니다.", now_iso(wait))
+                n = self.cp["retries"]
+                wait = retry_wait(e, n)
+                return Stop("RETRY_WAIT", e.code, f"{e.message} 약 {wait:.0f}초 뒤 다시 해 봅니다({n}/{most}).",
+                            now_iso(wait))  # fmt: skip
             self.cp["retries"] = 0
-            return Stop("WAITING_USER", e.code, f"{e.message} 잠시 뒤 '이어서 하기'를 눌러 주세요.")
+            if e.code == "BUSY":  # 잇달아 거절당했다. 다른 작업도 잠깐 쉬게 한다
+                exaone_policy.rest(REST_AFTER_BUSY)
+            return Stop(
+                "WAITING_USER", e.code,
+                f"{e.message} {most}번 다시 해도 풀리지 않았습니다. 잠시 뒤 이어서 하거나 다른 모델을 골라 주세요.",
+            )  # fmt: skip
         if e.code == "EMERGENCY_STOP":
             return Stop("PAUSED_POLICY", e.code, "비상 정지로 멈췄습니다.")
         if e.code == "AUTH":
@@ -730,6 +773,8 @@ class Runner:
         if r.ok and tool and tool.capability == "web" and r.data.get("url"):
             self.cp["last_url"] = r.data["url"]
         self.cp["evidence"] += r.evidence
+        if self.by_text and unseen(r):
+            self.cp["unseen"] = self.cp.get("unseen", 0) + 1
 
         content: list[dict[str, Any]] = []
         if tool and tool.toolset:
@@ -801,14 +846,6 @@ class Runner:
         body = json.dumps(same, ensure_ascii=False, sort_keys=True, default=str)
         recent = self.cp["recent"] = [*self.cp["recent"], hashlib.sha256(body.encode()).hexdigest()[:16]][-8:]
         if (len(recent) >= 4 and len(set(recent[-4:])) == 1) or (len(recent) == 8 and len(set(recent)) <= 2):
-            if self.cp.get("last_provider") == "exaone" and self._can_switch():
-                self.cp["recent"] = []
-                self.cp["notes"].append(
-                    "[안내] 같은 행동이 되풀이되었습니다. 지금까지의 결과를 보고 다른 방법을 쓰세요."
-                )
-                self._give_up_exaone("같은 행동을 되풀이하고 있습니다.")
-                self._save()
-                return
             raise Stop("FAILED", "LOOP_DETECTED", "같은 행동이 되풀이되고 진전이 없어 멈췄습니다.")
 
     def _step(self, kind: str, ref: str | None, status: str, summary: str) -> None:
@@ -862,7 +899,7 @@ class Runner:
                 if why := self.cp.get("last_error"):
                     reason += f" / 마지막 오류: {why}"
                 raise Stop("FAILED", "VERIFY_FAILED", f"결과 점검을 통과하지 못했습니다. {reason}")
-            # 한 번만 더 나은 모델로 다시 맡긴다.
+            # 같은 모델에게 한 번만 다시 맡긴다. 더 비싼 모델로 바꾸는 것은 사용자가 정한다.
             self.cp["verify_fails"] = 1
             self.cp["answer"] = None
             self.cp["notes"].append(f"[점검 결과] 아직 끝나지 않았습니다. 부족한 점: {reason}")

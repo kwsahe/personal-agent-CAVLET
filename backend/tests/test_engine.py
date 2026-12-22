@@ -112,7 +112,8 @@ async def test_claiming_success_without_work_fails():
     t, p = await play(["다 했습니다!", "정말 다 했습니다!"], tid)
     assert (t.status, t.error_code) == ("FAILED", "VERIFY_FAILED") and t.escalated
     cfg = get_config()
-    assert [r.model for r in p.requests] == [cfg.claude_model_default, cfg.claude_model_complex]  # 승격은 한 번뿐
+    # 한 번만 다시 맡기고 더 비싼 모델로 바꾸지 않는다
+    assert [r.model for r in p.requests] == [cfg.claude_model_default] * 2
     assert "부족한 점" in json.dumps(p.requests[1].messages, ensure_ascii=False)
 
 

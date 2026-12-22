@@ -19,6 +19,8 @@ from app.providers.base import ModelProvider, ModelRequest, ModelResponse, Provi
 
 TOOL_PROMPT_TOKENS = 300  # 도구를 하나라도 쓰면 붙는 안내문 (공식 286)
 TOOLSET_TOKENS = 4_600  # computer_toolset 정의 (공식 약 4,520~4,590)
+# 어림한 크기 때문에 막혔을 수 있는 한도. 정확히 세어 한 번 더 본다
+FITTING = ("BUDGET_STOP", "BUDGET_DAILY", "BUDGET_TASK", "BUDGET_DEV", "BUDGET_PHASE")
 
 
 def estimate_tokens(r: ModelRequest) -> int:
@@ -48,6 +50,20 @@ def _wire(o: Any) -> Any:
     return [_wire(v) for v in o] if isinstance(o, list) else o
 
 
+def _sees(r: ModelRequest) -> bool:
+    """화면 그림을 보거나 볼 수 있는 요청인지."""
+    return any("computer_toolset" in str(t.get("type", "")) for t in r.tools) or '"type": "image"' in json.dumps(
+        r.messages
+    )
+
+
+def _note(call_id: str, **fields: Any) -> None:
+    with write() as s:
+        call = s.get_one(ModelCall, call_id)
+        for k, v in fields.items():
+            setattr(call, k, v)
+
+
 async def invoke(
     provider: ModelProvider,
     request: ModelRequest,
@@ -56,12 +72,13 @@ async def invoke(
     purpose: str = "user",
     task_cap_usd: Decimal | None = None,
     reason: str = "",
+    bucket: str | None = None,
 ) -> tuple[str, ModelResponse]:
+    """bucket 은 개발 검증(purpose="dev")의 용도다. 비우면 모델과 그림 사용 여부로 정한다."""
     cfg = get_config()
-    estimate = estimate_tokens(request)
-    wire = replace(request, messages=_wire(request.messages))
-
     if not provider.billable:
+        estimate = estimate_tokens(request)
+        wire = replace(request, messages=_wire(request.messages))
         return await _invoke_free(provider, wire, estimate, task_id=task_id, purpose=purpose, reason=reason)
 
     try:
@@ -72,24 +89,44 @@ async def invoke(
     except Exception as e:
         raise BudgetBlocked("BUDGET_DB_ERROR", "예산 기록에 문제가 있어 유료 호출을 막았습니다.") from e
 
-    if estimate > cfg.max_input_tokens:
-        # 바이트 상한은 실제보다 크다. 한도를 넘겨 보일 때만 무료 계산 API 로 정확히 센다.
+    # 크기를 세는 무료 API 도 외부 전송이다. 먼저 개인정보를 가린다.
+    out = outbound.prepare(request, strict=False)
+    estimate, exact = estimate_tokens(out.request), False
+    wire = replace(out.request, messages=_wire(out.request.messages))
+
+    async def count() -> int:
+        # 바이트 상한은 실제보다 크다. 한도에 걸려 보일 때만 무료 계산 API 로 정확히 센다.
         counted = await provider.count_tokens(wire)
-        if counted is not None:
-            estimate = min(estimate, counted + counted // 10)
+        return estimate if counted is None else min(estimate, counted + counted // 10)
+
+    def reserve() -> str:
+        return guard.reserve(
+            task_id=task_id,
+            model=request.model,
+            provider=provider.name,
+            est_input=estimate,
+            max_output=request.max_tokens,
+            purpose=purpose,
+            task_cap_usd=task_cap_usd,
+            route_reason=reason,
+            bucket=bucket or (guard.bucket_of(request.model, _sees(request)) if purpose == "dev" else None),
+            effort=request.effort,
+        )
+
+    if estimate > cfg.max_input_tokens:
+        estimate, exact = await count(), True
         if estimate > cfg.max_input_tokens:
             raise BudgetBlocked("INPUT_TOO_LARGE", f"입력이 너무 깁니다(약 {estimate:,} 토큰).")
-
-    call_id = guard.reserve(
-        task_id=task_id,
-        model=request.model,
-        provider=provider.name,
-        est_input=estimate,
-        max_output=request.max_tokens,
-        purpose=purpose,
-        task_cap_usd=task_cap_usd,
-        route_reason=reason,
-    )
+    try:
+        call_id = reserve()
+    except BudgetBlocked as e:
+        if exact or e.code not in FITTING:
+            raise
+        try:
+            estimate = await count()
+        except ProviderError:
+            raise e from None
+        call_id = reserve()
     started = time.monotonic()
     try:
         response = await provider.invoke(wire)
@@ -103,10 +140,14 @@ async def invoke(
         guard.mark_unreconciled(call_id, f"호출이 중단되어 과금 여부를 알 수 없습니다: {type(e).__name__}")
         raise
     finally:
-        with write() as s:
-            s.get_one(ModelCall, call_id).latency_ms = int((time.monotonic() - started) * 1000)
-    guard.settle(call_id, response.usage, response.request_id)
-    response.content = whole_characters(response.content)
+        _note(call_id, latency_ms=int((time.monotonic() - started) * 1000), masked=out.masked or None)
+    cost = guard.settle(call_id, response.usage, response.request_id, response.model)
+    _note(call_id, stop_reason=response.stop_reason[:40])
+    if cost is None:  # 누가 답했는지, 얼마인지 모르는 답이다. 그 안의 도구 요청도 실행하지 않는다
+        raise BudgetBlocked(
+            "BUDGET_HOLD", "요금을 확인할 수 없는 답이라 쓰지 않고 멈췄습니다. 비용 화면을 확인해 주세요."
+        )
+    response.content = whole_characters(out.restore(response.content))
     return call_id, response
 
 
@@ -126,6 +167,7 @@ async def _invoke_free(
         max_output_tokens=wire.max_tokens,
         actual_micro=0,
         route_reason=reason,
+        effort=wire.effort,
     )
     started = time.monotonic()
     out = None
@@ -145,6 +187,7 @@ async def _invoke_free(
             wire, call.masked = out.request, out.masked or None
         response = await provider.invoke(wire)
         call.status, call.usage, call.request_id = "SETTLED", response.usage, response.request_id
+        call.response_model, call.stop_reason = response.model[:64], response.stop_reason[:40]
         response.content = whole_characters(out.restore(response.content) if out else response.content)
         return call.id, response
     except ProviderError as e:

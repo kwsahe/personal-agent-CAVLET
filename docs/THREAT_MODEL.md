@@ -47,7 +47,7 @@
 
 | 위협 | 방어 | 확인한 시험 |
 |---|---|---|
-| 켠 줄 모르는 사이에 움직임 | `.env`와 설정 화면에서 모두 켜야 하고 다시 시작하면 꺼진다. 켜져 있으면 왼쪽 칸에 늘 보인다. 연습 모드와 Claude는 쓸 수 없다 | `test_windows_control_is_off_until_the_user_turns_it_on`, `test_restarting_turns_windows_control_off`, `test_only_exaone_may_control_this_pc`, `test_practice_mode_never_touches_this_pc` |
+| 켠 줄 모르는 사이에 움직임 | `.env`와 설정 화면에서 모두 켜야 하고 다시 시작하면 꺼진다. 켜져 있으면 왼쪽 칸에 늘 보인다. 연습 모드는 쓸 수 없고, 어느 AI 모델이든 같은 판정을 거친다 | `test_windows_control_is_off_until_the_user_turns_it_on`, `test_restarting_turns_windows_control_off`, `test_practice_mode_never_touches_this_pc`, `test_every_model_gets_the_same_view_tools_and_rules`, `test_practice_mode_never_touches_this_pc` |
 | 멈출 수 없음 | `Ctrl+Alt+F10`은 모델의 답을 기다리는 동안에도 따로 도는 프로세스가 듣는다. 누른 키와 단추를 놓고 비상 정지를 건다. 등록하지 못하면 시작하지 않는다 | `test_the_hotkey_stops_the_whole_app`, `test_stop_during_a_click_still_lets_the_button_go`, `test_the_control_process_does_not_start_when_the_hotkey_is_taken` |
 | 사용자와 마우스를 다툼 | 비서의 입력에는 표식을 붙인다. 표식이 없는 입력이 오면 바로 멈추고, 사용자가 이어서 하기를 눌러야 다시 움직인다 | `test_our_input_carries_a_mark_and_everything_else_is_the_user`, `test_mouse_stops_midway_when_the_user_grabs_it`, `test_touching_the_mouse_pauses_and_resumes` |
 | 사용자의 창이나 파일을 읽고 고침 | 비서가 연 창만 다룬다. 이미 열려 있던 창은 허용한 프로그램이라도 목록에 나오지 않는다. 탐색기가 시험 폴더를 벗어나면 내용을 읽지 않는다 | `test_only_windows_the_assistant_opened_exist`, `test_programs_are_known_by_their_file_not_their_title` |
@@ -76,11 +76,13 @@
 - **가상 데스크톱의 위험 판정은 프로그램에 적힌 이름에 기댄다.** 영어 화면의 Save, Replace, Remove 같은 이름을 본다. 프로그램을 바꾸면 규칙을 다시 확인해야 한다.
 - **이 PC를 다룰 때는 격리가 없다.** 판정이 틀리면 실제 PC에서 일이 벌어진다. 판정은 한국어 Windows 11의 단추 이름에 기댄다. 프로그램이 바뀌어 이름이 달라지면 대개 막히지만, 규칙을 다시 확인해야 한다.
 - **비서가 연 창의 글은 K-EXAONE으로 나간다.** 메모장을 켜면 지난번에 저장하지 않은 글이 함께 뜰 수 있다. 그런 창은 비서의 창으로 치지 않아 읽지 않고, 빈 창을 하나 더 열어 그 창만 다룬다.
-- **호칭 없는 이름은 가리지 못한다.** "김철수 씨"는 알아보지만 "철수가 그러는데"는 놓친다. 정규식 어림이기 때문이다. 다른 사람 이야기가 많은 일은 Claude를 고르는 편이 낫다.
+- **호칭도 이름표도 없이 처음 나온 이름은 가리지 못한다.** "김철수 씨"나 "김철수에게"는 알아보고 그 뒤로는 "김철수"만 나와도 가리지만, 처음부터 "철수가 그러는데"라고 하면 놓친다. 정규식 어림이기 때문이다. 두 모델 모두 그렇다.
 - **사용자가 확인한 기억은 출처를 따지지 않는다.** 로그인한 사이트에서 읽은 내용을 기억으로 확인하면 다른 대화에서 K-EXAONE으로 갈 수 있다.
 - **지운 기억을 모델이 풀어서 다시 쓴 말은 찾아내지 못한다.** 멈춰 둔 작업에서는 기억 문장과 똑같은 곳만 바꾼다.
 - **위험한 주소는 이름으로만 짐작한다.** `delete`나 `로그아웃` 같은 말이 없는 주소가 열기만 해도 자료를 바꾸는 사이트라면 막지 못한다.
-- **Claude로 가는 글은 가리지 않는다.** 키 모양만 지운다. 공급자의 데이터 정책을 따른다.
+- **Claude에는 K-EXAONE보다 많은 내용이 갈 수 있다.** 연락처·주소·이름을 이름표로 바꾸고 비밀번호·주민등록번호·카드번호를 지우는 것은 두 모델이 같다. 가리지 못했거나 API 키가 들어 있으면 보내지 않는 것도 같다. 다만 건강·신념 같은 내용과 로그인한 사이트의 글을 통째로 막는 검사는 K-EXAONE 약관 때문에 둔 것이라 Claude에는 하지 않는다.
+- **Opus 5.6에 보낸 내용은 Anthropic이 30일 보관한다.** 따로 동의해야 쓸 수 있다.
+- **그림 속 글자는 가리지 못한다.** 화면 그림을 보낼 때 개인정보 줄은 검게 칠하지만, 사진이나 캔버스에 그려진 글자는 접근성 정보에 없어 알아보지 못한다. 그래서 그림은 가상 데스크톱과 비서 전용 브라우저의 것만 보내고 이 PC의 것은 보내지 않는다. 브라우저의 그림은 본문, 입력칸, 안쪽 틀의 글에 개인정보가 있으면 아예 보내지 않는다.
 - **로그인한 사이트를 읽히면** 그 내용은 Claude로 간다. 비서 전용 브라우저에는 필요한 사이트만 로그인한다.
 - **허용한 사이트로는 주소를 통해 정보가 나갈 수 있다.** 검색어처럼 주소에 붙는 글은 승인 없이 보낸다. 사이트 허용은 그 사이트를 믿는다는 뜻이다.
 - **`.env`와 DB는 암호화하지 않는다.** PC를 잃어버릴 위험은 Windows의 BitLocker로 막아야 한다. 브라우저 쿠키는 Chromium이 Windows 계정 키로 암호화한다.

@@ -109,6 +109,8 @@ async def test_task_and_dev_caps(monkeypatch):
         tid = t.id
     # Sonnet 30,000 출력 = $0.30 > 작업당 $0.25
     await blocked("BUDGET_TASK", request=req(SONNET, max_tokens=30_000), task_id=tid)
+    with session.write() as s:  # 첫 연결 시험을 마친 뒤에만 개발 검증 호출을 할 수 있다
+        session.put_setting(s, "claude_check", {"ok": True, "console": "match"})
     monkeypatch.setattr(get_config(), "budget_dev_test_usd", 0)
     await blocked("BUDGET_DEV", purpose="dev")
 
@@ -227,7 +229,8 @@ async def test_ledger_is_append_only():
 
 async def test_unexpected_charge_holds_future_calls():
     odd = {"input_tokens": 1, "output_tokens": 1, "server_tool_use": {"web_search_requests": 1}}
-    await gateway.invoke(Paid(usage=odd), req(), task_id=None)
+    with pytest.raises(BudgetBlocked):
+        await gateway.invoke(Paid(usage=odd), req(), task_id=None)
     await blocked("BUDGET_HOLD")
 
 

@@ -65,6 +65,9 @@ class Task(Stamped, Base):
     model_choice: Mapped[str] = mapped_column(String(64), default="auto")  # auto | practice-rules | 모델 이름
     environment: Mapped[str] = mapped_column(String(8), default="docker")  # docker(가상 데스크톱) | windows(이 PC)
     input_mode: Mapped[str] = mapped_column(String(16), default="visible")  # 이 PC 에서만: visible | accessibility
+    # 데스크톱을 보는 방식: ""(모델의 기본) | accessibility(글) | vision(그림)
+    screen_mode: Mapped[str] = mapped_column(String(16), default="")
+    effort: Mapped[str] = mapped_column(String(8), default="")  # ""(모델의 기본) | low | medium | high
     escalated: Mapped[bool] = mapped_column(default=False)
     purpose: Mapped[str] = mapped_column(String(8), default="user")  # user | dev
     elapsed_ms: Mapped[int] = mapped_column(Integer, default=0)
@@ -171,6 +174,10 @@ class ModelCall(Stamped, Base):
     usage: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     price_version: Mapped[str | None] = mapped_column(String(32))
     request_id: Mapped[str | None] = mapped_column(String(100))
+    response_model: Mapped[str | None] = mapped_column(String(64))  # 실제로 답한 모델
+    stop_reason: Mapped[str | None] = mapped_column(String(40))
+    effort: Mapped[str | None] = mapped_column(String(8))
+    bucket: Mapped[str | None] = mapped_column(String(16))  # 개발 검증의 용도(guard.PHASE_LIMITS)
     error: Mapped[str | None] = mapped_column(Text)
     latency_ms: Mapped[int | None]
     route_reason: Mapped[str | None] = mapped_column(Text)

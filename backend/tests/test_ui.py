@@ -164,7 +164,7 @@ def test_this_pc_needs_to_be_switched_on(unlocked, page, tmp_path):
     page.get_by_role("button", name="이 PC에서 시작하기").click()
     card = page.get_by_role("article")
     expect(card.get_by_text("이 PC에서, 마우스를 움직여 누르기")).to_be_visible()
-    expect(card.get_by_text("K-EXAONE만 맡을 수 있습니다")).to_be_visible()  # 다른 모델로 넘기지 않고 멈춘다
+    expect(card.get_by_text("K-EXAONE을 쓰지 않도록")).to_be_visible()  # 다른 모델로 넘기지 않고 멈춘다
     expect(card.get_by_role("button", name="이어서 하기")).to_be_visible()
     card.get_by_role("button", name="자세히 보기").click()
     page.screenshot(path=tmp_path / "card.png")
@@ -172,6 +172,64 @@ def test_this_pc_needs_to_be_switched_on(unlocked, page, tmp_path):
     expect(band).to_be_in_viewport()  # 대화를 아래로 내려도 늘 보인다
     page.get_by_role("button", name="이 PC 다루기 끄기").click()
     expect(band).to_have_count(0)
+
+
+def test_only_possible_combinations_can_be_chosen(page, tmp_path):
+    """모델마다 할 수 있는 것만 고르게 하고, 못 하는 것은 이유를 보여 준다. 유료면 한도와 보내는 곳을 적는다."""
+
+    def connected(route):
+        """모든 모델이 연결된 것처럼 보이게 한다. 나머지는 서버가 준 그대로다."""
+        r = route.fetch()
+        body = r.json()
+        for m in body["models"]:
+            m["blocker"] = None
+        body["auto"] = "k-exaone"  # 무료 모델이 연결되면 서버가 이렇게 알려 준다
+        body["claude"]["first_check"] = {
+            "at": "2026-12-22T01:00:00.000000Z", "ok": True, "console": "waiting", "requested": "claude-haiku-5-5",
+            "answered": "claude-haiku-5-5", "text": "서울", "input_tokens": 26, "output_tokens": 5, "cache_tokens": 0,
+            "latency_ms": 900, "micro": 6,
+        }  # fmt: skip
+        route.fulfill(response=r, json=body)
+
+    def form():
+        page.get_by_role("link", name="맡긴 일", exact=True).click()
+        page.get_by_text("일을 직접 적어 맡기기").click()
+
+    form()
+    page.get_by_text("모델과 방식: 자동").click()
+    picker = page.locator(".pick")
+    assert picker.get_by_role("radio", name=re.compile("Opus 5.6")).is_disabled()  # 연결하기 전에는 이유와 함께 막힌다
+    expect(picker.get_by_text("지금 고를 수 없음").first).to_be_visible()
+    expect(picker.get_by_text("Sonnet 5.5")).to_have_count(0)
+
+    page.route("**/api/models", connected)
+    page.reload()
+    form()
+    page.get_by_label("할 일").fill("계산기를 열어 줘")
+    page.get_by_label("가상 데스크톱").check()
+    page.get_by_text("모델과 방식: 자동 (무료), 글로 보기").click()
+    assert picker.get_by_role("radio", name=re.compile("^그림으로 보기")).is_disabled()  # 무료 모델은 그림을 못 본다
+    picker.get_by_role("radio", name=re.compile("Sonnet 5.6")).check()
+    expect(page.get_by_text("모델과 방식: Claude Sonnet 5.6 (유료), 그림으로 보기")).to_be_visible()
+    expect(picker.get_by_text("많아야 $0.50까지 쓰고")).to_be_visible()
+    expect(picker.get_by_text("그림을 Anthropic에 보냅니다")).to_be_visible()
+    picker.get_by_role("radio", name=re.compile("^글로 보기")).check()
+    picker.get_by_label("사고 수준").select_option(label="낮음")
+    page.locator("form.slip").screenshot(path=tmp_path / "picker.png")
+    with page.expect_request(lambda r: r.url.endswith("/api/tasks") and r.method == "POST") as sent:
+        page.get_by_role("button", name="시작하기", exact=True).click()
+    assert {k: sent.value.post_data_json[k] for k in ("model", "screen_mode", "effort")} == {
+        "model": "claude-sonnet-5-6", "screen_mode": "accessibility", "effort": "low",
+    }  # fmt: skip
+    # 화면에서만 연결된 것처럼 꾸몄다. 서버는 허락이 없는 유료 모델을 부르지 않고 멈춘다
+    expect(page.get_by_role("article").get_by_text("고른 모델 Claude Sonnet 5.6을 쓸 수 없습니다")).to_be_visible()
+    page.get_by_role("link", name="설정", exact=True).click()
+    expect(page.get_by_text("앱이 계산한 요금")).to_be_visible()
+    page.locator(".provider").nth(1).screenshot(path=tmp_path / "claude.png")
+    page.get_by_role("link", name="비용", exact=True).click()
+    expect(page.get_by_text("이 앱을 만드는 데 쓴 Claude Code 요금은 들어 있지 않습니다")).to_be_visible()
+    page.screenshot(path=tmp_path / "budget.png", full_page=True)
+    page.unroute_all()
 
 
 @pytest.mark.web

@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { useId, useRef, useState } from "react";
-import { api, messageOf, useApi, type Proposal, type Settings } from "@/lib/api";
+import { api, messageOf, useApi, type Models, type Proposal, type Settings } from "@/lib/api";
 import { ABILITY, INPUT } from "@/lib/words";
+import { DEFAULT, ModelPicker, type Pick } from "./ModelPicker";
 
 /** 일을 시작하기 전에 내용을 확인하고 고치는 카드. 비서의 제안과 직접 맡기기가 함께 쓴다. */
 export function TaskForm({
@@ -22,10 +23,16 @@ export function TaskForm({
   const [caps, setCaps] = useState<("web" | "gui")[]>(initial?.capabilities ?? ["web"]);
   const [sites, setSites] = useState((initial?.domains ?? []).join(", "));
   const { data: settings } = useApi<Settings>("/api/settings");
+  const { data: models } = useApi<Models>("/api/models");
   const pc = settings?.windows;
   const [chosen, setChosen] = useState(false);
   const [input, setInput] = useState<keyof typeof INPUT>("visible");
   const here = chosen && !!pc?.on; // 이 PC 에서 하기
+  const screen = here || caps.includes("gui");
+  const [pick, setPick] = useState<Pick | null>(null);
+  // 평소 모델로 골라 둔 것에서 시작하되, 이 PC 는 늘 무료 모델에서 시작한다
+  const now = pick ?? { ...DEFAULT, model: here ? "auto" : (models?.choice ?? "auto") };
+  const model = models?.models.find((m) => m.id === now.model);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const key = useRef("");
@@ -42,6 +49,9 @@ export function TaskForm({
         domains: !here && caps.includes("web") ? sites.split(/[\s,]+/).filter(Boolean) : [],
         environment: here ? "windows" : "docker",
         input_mode: input,
+        model: now.model,
+        screen_mode: screen ? now.way : "",
+        effort: now.effort,
         conversation_id: conversation,
       };
       started(await api("/api/tasks", "POST", body, key.current));
@@ -75,11 +85,29 @@ export function TaskForm({
       <fieldset>
         <legend>일할 곳</legend>
         <label className="check">
-          <input type="radio" name={`${id}e`} checked={!here} onChange={() => setChosen(false)} />
+          <input
+            type="radio"
+            name={`${id}e`}
+            checked={!here}
+            onChange={() => {
+              setChosen(false);
+              setPick(null);
+            }}
+          />
           격리된 화면
         </label>
         <label className="check">
-          <input type="radio" name={`${id}e`} checked={here} disabled={!pc?.on} onChange={() => setChosen(true)} />이 PC
+          <input
+            type="radio"
+            name={`${id}e`}
+            checked={here}
+            disabled={!pc?.on}
+            onChange={() => {
+              setChosen(true);
+              setPick(null);
+            }}
+          />
+          이 PC
         </label>
         {pc && !pc.on && (
           <p className="hint">
@@ -107,8 +135,8 @@ export function TaskForm({
               멈추고, {pc?.hotkey}을 누르면 모두 중단합니다.
             </p>
             <p>
-              계산기, 메모장, 파일 탐색기, 시험용 Chrome만 새 창으로 열어 씁니다. 파일은 {pc?.folder} 안에서만 다루고, 화면의
-              글은 K-EXAONE에 보냅니다.
+              계산기, 메모장, 파일 탐색기, 시험용 Chrome만 새 창으로 열어 씁니다. 파일은 {pc?.folder} 안에서만 다루고, 화면의 글은{" "}
+              {model?.paid ? "Anthropic(Claude)" : "LG AI연구원(K-EXAONE)"}에 보냅니다.
             </p>
           </div>
         </>
@@ -142,6 +170,7 @@ export function TaskForm({
           </p>
         </>
       )}
+      {models && <ModelPicker value={now} set={setPick} models={models} screen={screen} here={here} />}
       {error && (
         <p className="field-error" role="alert">
           {error}

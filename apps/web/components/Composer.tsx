@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { api, messageOf, useApi, type Models } from "@/lib/api";
+import { autoOf } from "./ModelPicker";
 import { useStatus } from "./Shell";
 
 type Sent = { conversation_id: string; task_id: string };
@@ -80,13 +81,15 @@ export function Composer({
         <label>
           <span className="hidden">답할 모델</span>
           <select value={model || models?.choice || "auto"} onChange={(e) => setModel(e.target.value)}>
-            <option value="auto">모델 자동 선택</option>
-            {models?.models.map((m) => (
-              <option key={m.id} value={m.id} disabled={!!m.blocker}>
-                {m.label}
-                {m.blocker ? " (지금 쓸 수 없음)" : m.paid ? " (유료)" : ""}
-              </option>
-            ))}
+            <option value="auto">{models ? autoOf(models).label : "자동"}</option>
+            {models?.models
+              .filter((m) => !m.legacy || m.id === models.choice)
+              .map((m) => (
+                <option key={m.id} value={m.id} disabled={!!m.blocker}>
+                  {m.label}
+                  {m.blocker ? " (지금 쓸 수 없음)" : m.paid ? " (유료)" : ""}
+                </option>
+              ))}
           </select>
         </label>
         <span className="hint">Shift+Enter로 줄 바꾸기</span>

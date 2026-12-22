@@ -20,9 +20,10 @@ from app.db.models import Artifact, Memory, Message, ModelCall, Task
 from app.db.session import get_setting, put_setting, read, write
 from app.memory import store
 from app.providers import check, exaone_policy
+from app.providers.base import ModelProvider
 from app.providers.exaone import ExaoneProvider
-from app.providers.models import MODELS, label
-from app.providers.router import claude_blocker, claude_conditions
+from app.providers.models import MODELS, ModelInfo, label
+from app.providers.router import auto_model, claude_blocker, claude_conditions, retention_agreed, unsuitable
 from app.tools import gui, login, windows
 from app.tools.browser import normalize_domain
 
@@ -166,11 +167,22 @@ def _stop(b: exaone_policy.Blocker | None) -> dict[str, Any] | None:
 @router.get("/models", summary="모델 목록과 사용 가능 여부")
 def models() -> dict[str, Any]:
     st = exaone_policy.state()
-    stops = {"claude": _stop(claude_blocker()), "exaone": _stop(exaone_policy.blocker()), "fake": None}
+    stops = {"claude": claude_blocker(), "exaone": exaone_policy.blocker(), "fake": None}
     with read() as s:
         choice = get_setting(s, "model_choice", "auto")
+        first = get_setting(s, "claude_check")
+    agreed = retention_agreed()
+
+    def stop(m: ModelInfo) -> dict[str, Any] | None:
+        b = stops[m.provider]
+        if b is None and m.retention_days and not agreed:
+            why = f"{m.retention_days}일 보관 조건에 아직 동의하지 않았습니다."
+            b = exaone_policy.Blocker("RETENTION_CONSENT", why, True)
+        return _stop(b)
+
     return {
         "choice": choice,
+        "auto": auto_model(),
         "models": [
             {
                 "id": m.id,
@@ -183,12 +195,18 @@ def models() -> dict[str, Any]:
                 "tools": m.tools,
                 "structured_output": m.structured_output,
                 "computer_use": m.computer_use,
-                "desktop_mode": m.desktop_mode,
-                "blocker": stops[m.provider],
+                "best_for": m.best_for,
+                "modes": m.modes,
+                "efforts": m.efforts,
+                "effort": m.effort,
+                "retention_days": m.retention_days,
+                "legacy": m.legacy,
+                "this_pc": {way: unsuitable(m, "windows", way) for way in ("accessibility", "vision")},
+                "blocker": stop(m),
             }
             for m in MODELS.values()
         ],
-        "claude": claude_conditions(),
+        "claude": {**claude_conditions(), "opus_consent": agreed, "first_check": first},
         "exaone": {
             "usage_mode": get_config().usage_mode,
             "consent": st.get("consent"),
@@ -235,6 +253,43 @@ async def exaone_check() -> dict[str, Any]:
     return models()
 
 
+def claude_provider() -> ModelProvider:
+    from app.providers.claude import ClaudeProvider
+
+    return ClaudeProvider()
+
+
+class ConsoleIn(BaseModel):
+    result: Literal["match", "mismatch", "waiting"] = Field(description="Claude Console 의 금액과 맞춰 본 결과")
+
+
+@router.post("/models/claude/check", summary="Claude 첫 연결과 비용 확인(유료 호출 1번)")
+async def claude_check() -> dict[str, Any]:
+    if _checking.locked():
+        raise problem(409, "BUSY", "이미 확인하고 있습니다.")
+    async with _checking:
+        if b := claude_blocker():
+            raise problem(409, b.code, b.message)
+        with read() as s:
+            last = get_setting(s, "claude_check") or {}
+        if last.get("ok") and last["console"] == "waiting":
+            raise problem(409, "CHECK_WAITING", "이미 불러 봤습니다. Claude Console의 금액과 맞는지 먼저 알려 주세요.")
+        await check.first_claude_call(claude_provider())
+    return models()
+
+
+@router.post("/models/claude/console", summary="첫 연결 시험의 금액을 Console 과 맞춰 본 결과")
+def claude_console(body: ConsoleIn) -> dict[str, Any]:
+    with write() as s:
+        last = get_setting(s, "claude_check") or {}
+        if not last.get("ok"):
+            raise problem(409, "NO_CHECK", "먼저 첫 연결 시험을 해 주세요.")
+        put_setting(s, "claude_check", {**last, "console": body.result, "console_at": now_iso()})
+        if body.result == "mismatch":
+            put_setting(s, "budget_hold", "첫 연결 시험의 요금이 Claude Console과 다릅니다. 유료 호출을 멈췄습니다.")
+    return models()
+
+
 # ── 설정 ─────────────────────────────────────────────────────
 
 
@@ -245,6 +300,7 @@ class SettingsPatch(BaseModel):
     memory_suggest: bool | None = None
     model_choice: str | None = None
     live_consent: bool | None = Field(None, description="Claude 유료 사용 허락")
+    opus_consent: bool | None = Field(None, description="Opus 5.6 의 30일 보관 조건에 동의")
     windows_control: bool | None = Field(None, description="이 PC 를 직접 다루기. 앱을 다시 켜면 꺼진다")
     windows_capture: bool | None = Field(None, description="비서가 다루는 창의 그림을 작업 화면에 보여 주기")
 
@@ -316,6 +372,8 @@ def patch_settings(body: SettingsPatch) -> dict[str, Any]:
         c = claude_conditions()
         if not (c["api_key"] and c["allow_live_api"] and c["provider"]):
             raise problem(409, "CLAUDE_NOT_READY", "설정 파일에서 Claude API 키와 유료 호출을 먼저 켜야 합니다.")
+    if "opus_consent" in new:
+        new["opus_consent"] = {"at": now_iso()} if new["opus_consent"] else None
     if "windows_control" in new:
         new["windows_control"] = _switch_windows(new["windows_control"])
     with write() as s:

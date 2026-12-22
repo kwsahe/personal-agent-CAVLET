@@ -2,17 +2,18 @@
 
 import { useEffect, useState } from "react";
 import { Act, Confirm, Loading, Switch } from "@/components/bits";
+import { autoOf } from "@/components/ModelPicker";
 import { useStatus, useToast } from "@/components/Shell";
-import { api, useApi, type Models, type Settings } from "@/lib/api";
+import { api, useApi, type FirstCheck, type Models, type Settings } from "@/lib/api";
 import { num, when } from "@/lib/words";
 
 // 1초 한도는 앱이 간격을 두고 지키며, 부른 직후에는 늘 0으로 보이므로 화면에 적지 않는다
 const WINDOW: Record<string, string> = { minute: "1분", day: "하루" };
 
-function Step({ ok, children }: { ok: boolean; children: React.ReactNode }) {
+function Step({ ok, optional, children }: { ok: boolean; optional?: boolean; children: React.ReactNode }) {
   return (
     <li className={ok ? "step is-ok" : "step"}>
-      <b>{ok ? "됨" : "필요"}</b>
+      <b>{ok ? "됨" : optional ? "선택" : "필요"}</b>
       <div>{children}</div>
     </li>
   );
@@ -26,7 +27,11 @@ function Exaone({ m, set }: { m: Models; set: (m: Models) => void }) {
     <div className="provider">
       <h3>K-EXAONE (무료)</h3>
       <p>
-        {off ? off.message : x.verified ? "쓸 수 있습니다. 자동 선택일 때 글로 하는 일을 맡습니다." : "연결 확인만 마치면 쓸 수 있습니다."}
+        {off
+          ? off.message
+          : x.verified
+            ? "쓸 수 있습니다. 모델을 따로 고르지 않으면 이 모델이 맡습니다."
+            : "연결 확인만 마치면 쓸 수 있습니다."}
       </p>
       <ol className="steps">
         <Step ok={!!x.key && !x.key.expired && !x.key.invalid}>
@@ -52,7 +57,10 @@ function Exaone({ m, set }: { m: Models; set: (m: Models) => void }) {
               <ul className="terms">
                 <li>나 혼자 쓰는 비상업 용도로만 씁니다.</li>
                 <li>다른 사람의 개인정보는 보내지 않습니다. 앱이 걸러 내지만 호칭 없이 적힌 이름은 알아보지 못할 수 있습니다.</li>
-                <li>LG AI연구원이 입력과 결과를 학습에 쓸 수 있습니다. 원하지 않으면 EXAONE 사이트의 계정 설정에서 거부할 수 있습니다.</li>
+                <li>
+                  LG AI연구원이 입력과 결과를 학습에 쓸 수 있습니다. 원하지 않으면 EXAONE 사이트의 계정 설정에서 거부할 수
+                  있습니다.
+                </li>
                 <li>유료로 바뀐 것이 확인되면 앱이 스스로 호출을 멈춥니다.</li>
               </ul>
               <p>
@@ -99,13 +107,16 @@ function Exaone({ m, set }: { m: Models; set: (m: Models) => void }) {
         <p className="hint">
           남은 호출:{" "}
           {Object.entries(x.limits)
-            .flatMap(([k, v]) => (typeof v === "string" || !WINDOW[k] ? [] : [`${WINDOW[k]}에 ${num(v.limit)}번 중 ${num(v.remaining)}번`]))
+            .flatMap(([k, v]) =>
+              typeof v === "string" || !WINDOW[k] ? [] : [`${WINDOW[k]}에 ${num(v.limit)}번 중 ${num(v.remaining)}번`],
+            )
             .join(", ")}
         </p>
       )}
       {x.docs?.at && (
         <p className="hint">
-          {when(x.docs.at)}에 공식 페이지를 확인했습니다. {x.docs.free ? "무료 제공 중입니다." : "무료 제공 문구를 찾지 못했습니다."}{" "}
+          {when(x.docs.at)}에 공식 페이지를 확인했습니다.{" "}
+          {x.docs.free ? "무료 제공 중입니다." : "무료 제공 문구를 찾지 못했습니다."}{" "}
           <a href={x.pages.changelog} target="_blank" rel="noreferrer noopener">
             공지 보기
           </a>
@@ -126,14 +137,14 @@ function Exaone({ m, set }: { m: Models; set: (m: Models) => void }) {
   );
 }
 
-function Claude({ m, reload }: { m: Models; reload: () => Promise<void> }) {
+function Claude({ m, set, reload }: { m: Models; set: (m: Models) => void; reload: () => Promise<void> }) {
   const c = m.claude;
   const off = m.models.find((k) => k.provider === "claude")?.blocker;
   const ready = c.api_key && c.allow_live_api && c.provider;
   return (
     <div className="provider">
       <h3>Claude (유료)</h3>
-      <p>{off ? off.message : "쓸 수 있습니다. 자동 선택일 때 화면을 보는 일과 어려운 일을 맡습니다."}</p>
+      <p>{off ? off.message : "쓸 수 있습니다. 일을 맡길 때 직접 고르면 이 모델이 맡습니다."}</p>
       <ol className="steps">
         <Step ok={c.api_key}>
           API 키를 이 PC의 <code>.env</code> 파일에 직접 적습니다(<code>ANTHROPIC_API_KEY=</code>).
@@ -143,8 +154,8 @@ function Claude({ m, reload }: { m: Models; reload: () => Promise<void> }) {
           프로그램을 다시 시작합니다.
         </Step>
         <Step ok={c.consent}>
-          유료 사용을 허락합니다. 앱은 누적 $45에서 멈추지만 실제 청구까지 보증하지는 못합니다. Claude Console에서 이 비서
-          전용 작업 공간의 한도를 $50로 두고 자동 충전을 꺼 주세요. 앱은 그 설정을 대신 확인할 수 없습니다.
+          유료 사용을 허락합니다. 앱은 누적 $45에서 멈추지만 실제 청구까지 보증하지는 못합니다. Claude Console에서 이 비서 전용
+          작업 공간의 한도를 $50로 두고 자동 충전을 꺼 주세요. 앱은 그 설정을 대신 확인할 수 없습니다.
           <Switch
             on={c.consent}
             label="Claude Console의 지출 한도와 자동 충전을 확인했고, 돈을 쓰는 것을 허락합니다"
@@ -155,8 +166,97 @@ function Claude({ m, reload }: { m: Models; reload: () => Promise<void> }) {
             }}
           />
         </Step>
+        <Step ok={c.first_check?.console === "match"}>
+          가장 저렴한 모델을 한 번만 불러 봅니다(1센트도 들지 않습니다). 앱이 계산한 요금이 Claude Console과 맞는지 확인하기
+          전에는 유료 시험을 더 하지 않습니다.
+          {c.first_check && <FirstCall r={c.first_check} set={set} />}
+          {!(c.first_check?.ok && c.first_check.console === "waiting") && (
+            <Act
+              disabled={!!off}
+              busy="불러 보는 중"
+              run={async () => set(await api<Models>("/api/models/claude/check", "POST"))}
+            >
+              {c.first_check ? "다시 불러 보기" : "한 번 불러 보기"}
+            </Act>
+          )}
+        </Step>
+        <Step ok={c.opus_consent} optional>
+          Opus 5.6을 쓰려면 보관 조건에 따로 동의해야 합니다. 쓰지 않으면 켜지 않아도 됩니다.
+          <Switch
+            on={c.opus_consent}
+            label="Anthropic이 Opus 5.6과 주고받은 내용을 30일 동안 보관하는 것에 동의합니다"
+            hint="다른 Claude 모델에는 필요하지 않습니다. 언제든 다시 끌 수 있습니다."
+            change={async (on) => {
+              await api("/api/settings", "PATCH", { opus_consent: on });
+              await reload();
+            }}
+          />
+        </Step>
       </ol>
     </div>
+  );
+}
+
+/** 첫 호출의 결과. 요금은 사람이 Claude Console 과 맞춰 본다. */
+function FirstCall({ r, set }: { r: FirstCheck; set: (m: Models) => void }) {
+  if (!r.ok)
+    return (
+      <p className="why-off">
+        {when(r.at)}: {r.error}
+      </p>
+    );
+  const say = (result: FirstCheck["console"]) => async () =>
+    set(await api<Models>("/api/models/claude/console", "POST", { result }));
+  return (
+    <>
+      <dl className="facts">
+        <div>
+          <dt>답</dt>
+          <dd>
+            {r.text}
+            <small>
+              {when(r.at)}, {((r.latency_ms ?? 0) / 1000).toFixed(1)}초
+            </small>
+          </dd>
+        </div>
+        <div>
+          <dt>부른 모델과 답한 모델</dt>
+          <dd>
+            {r.requested} / {r.answered}
+          </dd>
+        </div>
+        <div>
+          <dt>토큰</dt>
+          <dd>
+            보냄 {num(r.input_tokens ?? 0)}, 받음 {num(r.output_tokens ?? 0)}, 캐시 {num(r.cache_tokens ?? 0)}
+          </dd>
+        </div>
+        <div>
+          <dt>앱이 계산한 요금</dt>
+          <dd>${((r.micro ?? 0) / 1_000_000).toFixed(6)}</dd>
+        </div>
+      </dl>
+      {r.console === "waiting" ? (
+        <>
+          <p>
+            <a href="https://platform.claude.com/usage" target="_blank" rel="noreferrer noopener">
+              Claude Console의 사용량 화면
+            </a>
+            에서 토큰과 금액이 같은지 봐 주세요. 늦게 나타날 수 있습니다. 그때까지는 ‘검증 대기’로 둡니다.
+          </p>
+          <div className="row">
+            <Act className="primary" run={say("match")}>
+              같습니다
+            </Act>
+            <Act run={say("mismatch")}>다릅니다</Act>
+          </div>
+        </>
+      ) : (
+        <p className="hint">
+          {r.console === "match" ? "Claude Console과 같은 것을 확인했습니다." : "Claude Console과 달라 유료 호출을 멈췄습니다."}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -214,13 +314,8 @@ export default function SettingsPage() {
         <fieldset className="choices">
           <legend>새로 맡기는 일에 쓸 모델</legend>
           {[
-            {
-              id: "auto",
-              label: "자동 선택",
-              note: "글로 하는 일은 무료인 K-EXAONE, 화면을 보는 일과 어려운 일은 Claude에 맡깁니다. Claude를 연결하지 않았으면 가상 데스크톱도 K-EXAONE이 글로 다룹니다.",
-              blocker: null,
-            },
-            ...models.models,
+            { id: "auto", ...autoOf(models), blocker: null },
+            ...models.models.filter((k) => !k.legacy || k.id === models.choice),
           ].map((m) => (
             <label key={m.id} className={m.blocker ? "choice is-off" : "choice"}>
               <input
@@ -236,6 +331,7 @@ export default function SettingsPage() {
               <span>
                 {m.label}
                 <small>{m.note}</small>
+                {"best_for" in m && m.best_for && <small>잘하는 일: {m.best_for}</small>}
                 {m.blocker && <small className="why-off">지금 쓸 수 없음: {m.blocker.message}</small>}
               </span>
             </label>
@@ -243,7 +339,7 @@ export default function SettingsPage() {
         </fieldset>
         <p className="hint">직접 고른 모델은 앱이 마음대로 바꾸지 않습니다. 그 모델을 쓸 수 없으면 일을 멈추고 여쭙니다.</p>
         <Exaone m={models} set={setModels} />
-        <Claude m={models} reload={reloadModels} />
+        <Claude m={models} set={setModels} reload={reloadModels} />
       </section>
 
       <section>
@@ -256,7 +352,9 @@ export default function SettingsPage() {
           placeholder={"weather.go.kr\nko.wikipedia.org"}
           onChange={(e) => setSites(e.target.value)}
         />
-        <p className="hint">비서는 여기 적힌 사이트만 묻지 않고 엽니다. 글을 보내거나 파일을 내려받는 일은 여기 있어도 늘 먼저 여쭙니다.</p>
+        <p className="hint">
+          비서는 여기 적힌 사이트만 묻지 않고 엽니다. 글을 보내거나 파일을 내려받는 일은 여기 있어도 늘 먼저 여쭙니다.
+        </p>
         <Act
           disabled={sites === null}
           run={async () => {
@@ -272,7 +370,9 @@ export default function SettingsPage() {
       <section>
         <h2>로그인이 필요한 사이트</h2>
         <p>비서만 쓰는 브라우저 창을 이 PC에 엽니다. 거기서 직접 로그인하고 창을 닫으면 비서가 그 로그인을 이어서 씁니다.</p>
-        <p className="hint">비밀번호와 인증번호는 앱이 읽거나 저장하지 않습니다. 로그인한 사이트의 내용은 K-EXAONE에 보내지 않습니다.</p>
+        <p className="hint">
+          비밀번호와 인증번호는 앱이 읽거나 저장하지 않습니다. 로그인한 사이트의 내용은 K-EXAONE에 보내지 않습니다.
+        </p>
         {s.login_sites.length > 0 && <p>로그인해 둔 사이트: {s.login_sites.join(", ")}</p>}
         {s.login_open ? (
           <p className="note" role="status">
@@ -331,10 +431,15 @@ export default function SettingsPage() {
           다시 시작하면 꺼집니다.
         </p>
         <ul className="terms">
-          <li>계산기, 메모장, 파일 탐색기, 로그인하지 않은 시험용 Chrome만 새 창으로 열어 씁니다. 열어 두신 창은 읽지 않습니다.</li>
+          <li>
+            계산기, 메모장, 파일 탐색기, 로그인하지 않은 시험용 Chrome만 새 창으로 열어 씁니다. 열어 두신 창은 읽지 않습니다.
+          </li>
           <li>파일은 {s.windows.folder} 안에서만 만들고, 이미 있는 파일은 덮어쓰지 않습니다.</li>
           <li>마우스나 키보드를 쓰시면 바로 멈춥니다. {s.windows.hotkey}은 하던 일을 모두 중단하고 이 기능도 끕니다.</li>
-          <li>비서가 연 창에 보이는 글은 K-EXAONE(LG AI연구원의 외부 서비스)에 보냅니다. 비밀번호 칸의 내용은 읽지 않습니다.</li>
+          <li>
+            비서가 연 창에 보이는 글은 고른 모델의 회사(기본은 K-EXAONE의 LG AI연구원, Claude를 고르면 Anthropic)에 보냅니다.
+            비밀번호 칸의 내용은 읽지 않습니다.
+          </li>
         </ul>
         <ol className="steps">
           <Step ok={s.windows.available}>
@@ -364,8 +469,8 @@ export default function SettingsPage() {
       <section>
         <h2>작업 화면 그림</h2>
         <p>
-          비서가 일하면서 본 화면을 이 PC에 {s.screens.days}일 동안 두고, 그 뒤에는 저절로 지웁니다. 지금 {num(s.screens.count)}장이
-          있습니다.
+          비서가 일하면서 본 화면을 이 PC에 {s.screens.days}일 동안 두고, 그 뒤에는 저절로 지웁니다. 지금 {num(s.screens.count)}
+          장이 있습니다.
         </p>
         {s.screens.count > 0 && (
           <Confirm
@@ -423,8 +528,8 @@ export default function SettingsPage() {
       <section>
         <h2>PC가 켜져 있어야 일합니다</h2>
         <p>
-          비서는 이 PC 안에서 움직입니다. PC가 꺼지거나 절전 상태가 되면 일을 멈춥니다. 다시 켜고 프로그램을 시작하면 하던 곳부터 이어
-          갑니다.
+          비서는 이 PC 안에서 움직입니다. PC가 꺼지거나 절전 상태가 되면 일을 멈춥니다. 다시 켜고 프로그램을 시작하면 하던 곳부터
+          이어 갑니다.
         </p>
       </section>
     </div>
