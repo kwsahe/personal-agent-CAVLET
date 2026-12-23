@@ -121,6 +121,7 @@ W01~W11의 결과, 걸린 시간, 호출 수는 [WINDOWS_COMPUTER_USE.md](WINDOW
 
 - 가상 데스크톱에서 떨어진 둘은 `test_menu_dialogs_and_stale_ids`(화면 도구가 제시간에 답하지 않음)와 `test_a_page_that_loads_late_can_be_waited_for`(브라우저 창이 늦게 뜸)다. Docker를 막 켠 뒤 다섯 묶음을 함께 돌린 때라 부하 때문으로 보이지만 확정하지는 못했다.
 - `test_uia.py`는 사용자가 PC를 쓰는 동안 돌렸다. 떨어진 `test_a_click_through_overlay_does_not_hide_the_window`는 다른 창이 시험 창을 덮은 것이고, 건너뛴 것도 사용자가 쓰는 중이어서다. 하루 전 같은 `app/host` 코드로는 25개 모두 통과했다.
+- 그 뒤 비교 시험 도구(`demo/benchmark/run.py`)를 고치고 시험 하나를 더해 886개가 됐다. 이때는 `test_benchmark.py`에서 Docker를 쓰지 않는 64개만 다시 돌렸고 모두 통과했다.
 
 2026-12-22, 여러 모델과 비교 시험까지 넣은 뒤: 859개. 브라우저와 웹 43개, 가상 데스크톱 39개, 전체 흐름 8개, 나머지 769개로 나눠 동시에 돌렸다. `check.ps1 -Quick`도 끝까지 통과했다(화면 빌드, ruff, mypy 60개 파일, 시험 768개 통과, 1개 건너뜀). 한 번에 모두 통과한 것은 아니다.
 
@@ -389,6 +390,8 @@ K-EXAONE의 429는 우리 호출 한도가 아니라 서버가 붐벼서(`servic
 | 하루 한도로 멈춘 밤이 모델의 작업 시간에 들어감 | 멈춰 있던 시간을 뺌 | `test_a_night_spent_on_a_budget_pause_is_not_waiting_time` |
 | 작업 하나의 한도를 다 쓰면 다음 날도 같은 데서 멈춰 시험이 끝나지 않음 | 그 돈으로 끝내지 못한 실패로 적음 | `test_running_out_of_the_task_budget_is_a_failure_not_a_pause` |
 | 이 PC의 B04·B05를 끊긴 뒤 이어 할 수 없음 | 앞 시험을 준비로 다시 하고 성적에서 뺌 | `test_linked_tests_on_this_pc_are_picked_up_from_the_first` |
+| 유료 비교 시험이 시작하자마자 오류로 멈출 상태였음. 도구가 예산 응답에서 없는 이름(`blocked`)을 읽음. 시험의 가짜 비서도 같은 이름을 써서 잡지 못함 | 맞는 이름(`block`)으로 고치고, 실제 장부의 응답으로 시험함 | `test_paid_runs_go_on_after_the_first_test` |
+| 용도별 상한에 한 작업의 한도($0.50)만큼 남아야 시작해서, 상한이 $0.50인 Haiku는 시험 하나 뒤에 멈출 상태였음 | 상한의 10분의 1이 남으면 시작함. 상한은 전처럼 장부가 호출마다 지킴 | 같은 시험 |
 | 글로 읽는 방식이 덮인 단추를 누를 수 있어, 떠 있는 공지를 닫지 않고 신청함(B15) | 웹 화면에서 그 자리 맨 위에 무엇이 있는지 물어 `covered_by`로 적고 누르지 않음 | `test_what_lies_under_a_popup_is_marked_and_not_pressed` |
 | 위를 고친 뒤 다시 한 실제 B15에서 모델이 "공지"를 찾아봤지만 0개가 나와 포기함. 덮은 것의 이름만 알려 주고 어느 단추가 거기 든 것인지는 적지 않았음 | 덮은 것 안의 요소에 `inside`를 적고, 그 이름으로 찾아지게 함 | 같은 시험 |
 

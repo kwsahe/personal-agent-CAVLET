@@ -158,19 +158,23 @@ def typed(tools: list[Row]) -> str:
 
 
 def room(bot: Any, model: str, mode: str, budget: int, spent: int) -> str:
-    """작업 하나가 쓸 수 있는 가장 큰 돈까지 더해도 모든 한도 안이면 빈 글, 아니면 시작하지 않는 까닭."""
+    """시작해도 되면 빈 글, 아니면 시작하지 않는 까닭.
+
+    --budget 과 하루 한도는 작업 하나가 쓸 수 있는 가장 큰 돈까지 더해 본다. 용도별 상한은 장부가 호출마다 지키므로
+    여기서는 곧 끊길 시험만 막는다. ponytail: 상한의 10분의 1이 남으면 시작한다. 끊긴 시험의 돈이 아까우면 시험마다 쓴 평균으로 바꾼다.
+    """
     if not MODELS[model].paid:
         return ""
     b = bot.call("/api/budget")
-    if b["blocked"]:
-        return f"비서가 유료 호출을 막고 있습니다: {b['blocked']['message']}"
+    if b["block"]:
+        return f"비서가 유료 호출을 막고 있습니다: {b['block']['message']}"
     most = b["gui_task_limit_micro"]
     if spent + most > budget:
         return f"--budget 안에서 한 작업의 한도({report.money(most)})를 더 쓸 수 없습니다(이번에 쓴 돈 {report.money(spent)})."
     if b["today_left_micro"] < most:
         return f"오늘 더 쓸 수 있는 돈이 {report.money(b['today_left_micro'])}뿐입니다. 내일 같은 명령으로 이어서 하세요."
     use = next(x for x in b["phase"] if x["key"] == bucket_of(model, mode == "vision"))
-    if use["limit_micro"] - use["used_micro"] < most:
+    if use["limit_micro"] - use["used_micro"] < use["limit_micro"] // 10:
         return f"이 용도로 남은 돈이 {report.money(use['limit_micro'] - use['used_micro'])}뿐입니다."
     return ""
 

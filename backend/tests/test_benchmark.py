@@ -372,8 +372,8 @@ class Bot:
         if path == "/api/budget":
             return self.budget | {"phase": [
                 {"key": "haiku", "used_micro": 0, "limit_micro": 500_000},
-                {"key": "vision", "used_micro": 1_400_000, "limit_micro": 1_500_000},
-            ], "blocked": None}  # fmt: skip
+                {"key": "vision", "used_micro": 1_400_001, "limit_micro": 1_500_000},
+            ], "block": None}  # fmt: skip
         raise AssertionError(path)
 
 
@@ -632,7 +632,7 @@ def test_every_take_starts_with_an_empty_test_folder(pc, tmp_path, monkeypatch):
 
 
 def test_paid_runs_stop_before_any_limit_could_be_crossed():
-    """작업 하나가 쓸 수 있는 가장 큰 돈까지 더해 보고, 넘을 수 있으면 시작하지 않는다."""
+    """넘을 수 있으면 시작하지 않는다. 1,400,001 처럼 용도별 상한이 거의 찼을 때도 같다."""
     bot = Bot()
     assert run.room(bot, "claude-haiku-5-5", "accessibility", 1_000_000, 0) == ""
     assert "--budget" in run.room(bot, "claude-haiku-5-5", "accessibility", 1_000_000, 600_000)
@@ -640,6 +640,22 @@ def test_paid_runs_stop_before_any_limit_could_be_crossed():
     bot.budget["today_left_micro"] = 100_000
     assert "오늘" in run.room(bot, "claude-haiku-5-5", "accessibility", 1_000_000, 0)
     assert run.room(bot, "k-exaone", "accessibility", 0, 0) == ""
+
+
+def test_paid_runs_go_on_after_the_first_test(env):
+    """실제 장부의 응답으로 본다. Haiku 상한이 한 작업의 한도와 같아, 첫 시험 뒤로 하나도 시작하지 못했다."""
+    from app.budget import guard
+    from tests.test_phase5 import put, used
+
+    bot = SimpleNamespace(call=lambda path: guard.summary())
+    room = lambda: run.room(bot, "claude-haiku-5-5", "accessibility", 1_000_000, 0)  # noqa: E731
+    assert room() == ""
+    used("haiku", 0.4)
+    assert room() == ""  # 상한은 장부가 호출마다 지킨다
+    used("haiku", 0.09)
+    assert "용도" in room()  # 곧 끊길 시험은 시작하지 않는다
+    put("budget_hold", "금액이 다릅니다.")
+    assert "막고" in room()
 
 
 def test_finished_tests_are_not_repeated(tmp_path):
