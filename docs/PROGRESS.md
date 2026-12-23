@@ -1,6 +1,6 @@
 # 진행 상황
 
-마지막 갱신: 2026-12-22
+마지막 갱신: 2026-12-23
 
 ## 요약
 
@@ -12,7 +12,8 @@
 - 2026-12-21에 시연 영상을 만들었다. 실제 K-EXAONE에게 다섯 가지 일을 아홉 번 맡겨 아홉 번 모두 끝냈다. 쉬운 일로 골랐으므로 위의 성공률과 합치지 않는다. 결과와 다시 찍는 방법은 [시연 보고서](../demo/exaone/CAVLET_EXAONE_Demo_Report.md)에 있다.
 - 2026-12-21에 K-EXAONE이 이 PC의 계산기, 메모장, 탐색기, 시험용 Chrome을 실제 마우스와 키보드로 다루는 기능을 더했다. 인수 시험 W01~W12를 모두 통과했다. 한 번에 통과한 것은 아니고, 실패와 고친 것은 [WINDOWS_COMPUTER_USE.md](WINDOWS_COMPUTER_USE.md#시험-결과)에 있다.
 - 2026-12-22에 Claude 5.6에 맞추고, 네 모델 가운데 하나를 직접 고르게 하고, 모델 비교 시험을 만들었다. "자동"은 무료인 K-EXAONE만 쓴다. 비교 시험은 K-EXAONE만 실제로 돌렸다. 가상 데스크톱에서 19개를 세 번씩, 모두 56번 가운데 50번 통과했다(첫 시도 49번). 도중에 앱을 고쳤으므로 같은 조건의 56번은 아니다. Claude 세 모델은 모의로만 돌렸다. 결과는 [MODEL_BENCHMARK.md](MODEL_BENCHMARK.md)에 있다.
-- Claude는 한 번도 부르지 않았다. 쓴 돈은 $0이다.
+- 2026-12-22부터 23일까지 PR #6을 다시 검토해 비상 정지, "자동"의 뜻, 비교 시험의 중단과 재개, 덮인 화면(B15)을 고쳤다. B15만 다시 돌려 세 번 가운데 두 번 통과했다([기록](#2026-12-22-pr-6-검토에서-나온-것)).
+- 2026-12-23에 실제 Claude Haiku 5.5를 처음으로 한 번 불렀다. 답과 장부 기록을 확인했고 쓴 돈은 $0.000005다. Console의 금액과는 아직 맞춰 보지 않았다([결과](CLAUDE_LIVE_REPORT.md#a02의-결과)).
 
 ## 단계별 현황
 
@@ -26,7 +27,7 @@
 | 5 통합, 실측, 설치·백업 | 연습 모드로 완료 | 실제 비용·성공률·시간, Haiku와 Sonnet 비교, 배터리 |
 | 추가 K-EXAONE | 완료. 실제 연결과 실제 작업 확인 | |
 | 추가 이 PC 다루기 | 구현 완료. 실제 모델로 W01~W11 시험 | 실제 키보드로 비상 정지, 여러 모니터 |
-| 추가 여러 모델과 비교 시험 (Phase 5) | 구현과 모의 시험 완료. K-EXAONE은 실제 시험 | 실제 Claude 호출(A02)과 Claude 비교 시험, 이 PC에서의 비교 시험 |
+| 추가 여러 모델과 비교 시험 (Phase 5) | 구현과 모의 시험 완료. K-EXAONE은 실제 시험 | A02의 Console 금액 대조, Claude 비교 시험, 이 PC에서의 비교 시험 |
 | 추가 K-EXAONE 가상 데스크톱 | 구현 완료. 실제 모델로 시나리오 8가지 시험 | 호출 한도 12번 안에 끝나지 않는 긴 일 |
 
 ## 인수 시험
@@ -36,7 +37,7 @@
 | ID | 결과 | 근거 |
 |---|---|---|
 | A01 기본 실행 | 통과 | 깨끗한 사본에서 `setup.ps1`부터 시작까지. `test_first_run_and_restart_survive` |
-| A02 실제 Claude | **SKIPPED** | 키와 사용자 허락이 필요하다 |
+| A02 실제 Claude | **일부만**. 연결, 답, 장부 기록은 통과. Console 금액 대조는 검증 대기 | 2026-12-23 실제 호출 1번. [CLAUDE_LIVE_REPORT.md](CLAUDE_LIVE_REPORT.md#a02의-결과) |
 | A03 비용 차단 | 통과 | `test_stop_line_blocks`, `test_unknown_or_premium_model_never_calls`, `test_db_error_fails_closed` |
 | A04 동시성 | 통과 | `test_concurrent_reservations_cannot_exceed_limit`, `test_only_one_paid_call_at_a_time` |
 | A05 미정산 | 통과 | `test_timeout_keeps_reservation_and_definite_failure_releases`, `test_unknown_billing_stops_and_waits` |
@@ -53,7 +54,7 @@
 | A16 비상정지 | 통과 | `test_emergency_stop_halts_running_and_queued`, `test_emergency_stop_blocks_everything` |
 | A17 예산 지속 | 통과 | `test_total_survives_restart_and_wiped_db`, `test_daily_limit_counts_today_only`, `test_reconcile_does_not_hide_missing_spending` |
 | A13 추가, 글로 다루는 GUI | **일부만**. 한국어 문서 만들기·저장·수정, 파일 관리자, 계산기, 예외 상황은 통과. 복합 업무(6)와 8b는 실패 | [EXAONE_COMPUTER_USE.md](EXAONE_COMPUTER_USE.md)의 실제 시험, `test_desktop.py` |
-| A18 실환경 | **일부만**, API는 SKIPPED | 공개 웹과 가상 데스크톱은 실제로 실행. 실제 모델 호출은 A02와 같은 이유로 하지 않음 |
+| A18 실환경 | **일부만**, Claude로 하는 일은 SKIPPED | 공개 웹과 가상 데스크톱은 실제로 실행. Claude에게 일을 맡기는 것은 Console 금액 대조 뒤에 한다 |
 | A19 실제 웹 | 통과, 연습 모드 | `test_memory_web_desktop_result`: example.com과 iana.org를 열어 근거와 파일까지 확인 |
 | A20 대화 기억 | 통과, 연습 모드 | `test_preference_used_in_new_chat_and_gone_after_delete` |
 | A21 통합 업무 | 통과, 연습 모드 | `test_memory_web_desktop_result`, `test_memory_web_and_desktop_together` |
@@ -98,13 +99,30 @@ W01~W11의 결과, 걸린 시간, 호출 수는 [WINDOWS_COMPUTER_USE.md](WINDOW
 |---|---|
 | 기다리던 다른 작업도 시작하지 않는다 | `test_emergency_stop_while_the_model_is_thinking`, `test_emergency_stop_halts_running_and_queued` |
 | 눌린 키와 마우스 단추를 놓는다 | `test_stop_during_a_click_still_lets_the_button_go`, `test_typing_checks_the_guard_for_every_letter` |
-| 풀어도 저절로 이어지지 않는다 | `test_emergency_stop_while_the_model_is_thinking`, `test_emergency_stop_cannot_be_undone_by_the_app` |
+| 풀어도 저절로 이어지지 않는다 | `test_emergency_stop_while_the_model_is_thinking`, `test_emergency_stop_cannot_be_undone_by_the_app`, `test_a_started_task_does_not_go_on_by_itself_after_the_stop_is_released` |
+| DB에 적지 못했거나 알림을 놓쳐도 풀리지 않는다 | `test_a_stop_that_could_not_be_saved_still_holds`, `test_a_stop_heard_only_in_an_answer_stops_the_whole_app` |
+| 백업 되돌리기와 시험 도구가 풀지 않는다 | `test_restoring_does_not_release_the_emergency_stop`, `test_nobody_but_the_user_releases_the_emergency_stop` |
 
 직접 확인하는 방법은 [RUNBOOK](RUNBOOK.md#비상-정지를-직접-확인하기)에 있다.
 
 ## 마지막 전체 검사
 
 `scripts\check.ps1` (화면 빌드, ruff, mypy, 시험 전부)
+
+2026-12-23 오후, 비교 시험 도구를 고친 뒤: 901개 가운데 876개를 돌려 한 번에 모두 통과했다(기본 785, 브라우저와 웹 43, 전체 흐름 8, 가상 데스크톱 40). ruff와 mypy(60개 파일)도 문제없다. 돌리지 않은 25개는 이 PC에 창을 띄우는 `test_uia.py`다. 사용자가 PC를 쓰고 있을 수 있어 뺐다. 화면 코드는 바뀌지 않아 다시 빌드하지 않았다.
+
+2026-12-23 오전, PR #6 검토에서 나온 것을 고친 뒤: 885개. `check.ps1`과 같은 항목을 묶음으로 나눠 돌렸다. 화면 형식과 빌드, ruff, mypy(60개 파일)는 문제없다.
+
+| 묶음 | 결과 |
+|---|---|
+| 기본 | 769개 통과 |
+| 브라우저와 웹 | 43개 통과 |
+| 전체 흐름 | 8개 통과 |
+| 가상 데스크톱 | 40개 가운데 38개 통과. 떨어진 2개는 따로 세 번 돌려 모두 통과 |
+| 이 PC의 창 읽기(`test_uia.py`) | 25개 가운데 23개 통과, 1개 실패, 1개 건너뜀 |
+
+- 가상 데스크톱에서 떨어진 둘은 `test_menu_dialogs_and_stale_ids`(화면 도구가 제시간에 답하지 않음)와 `test_a_page_that_loads_late_can_be_waited_for`(브라우저 창이 늦게 뜸)다. Docker를 막 켠 뒤 다섯 묶음을 함께 돌린 때라 부하 때문으로 보이지만 확정하지는 못했다.
+- `test_uia.py`는 사용자가 PC를 쓰는 동안 돌렸다. 떨어진 `test_a_click_through_overlay_does_not_hide_the_window`는 다른 창이 시험 창을 덮은 것이고, 건너뛴 것도 사용자가 쓰는 중이어서다. 하루 전 같은 `app/host` 코드로는 25개 모두 통과했다.
 
 2026-12-22, 여러 모델과 비교 시험까지 넣은 뒤: 859개. 브라우저와 웹 43개, 가상 데스크톱 39개, 전체 흐름 8개, 나머지 769개로 나눠 동시에 돌렸다. `check.ps1 -Quick`도 끝까지 통과했다(화면 빌드, ruff, mypy 60개 파일, 시험 768개 통과, 1개 건너뜀). 한 번에 모두 통과한 것은 아니다.
 
@@ -145,14 +163,14 @@ W01~W11의 결과, 걸린 시간, 호출 수는 [WINDOWS_COMPUTER_USE.md](WINDOW
 
 | | 호출 | 비용 |
 |---|---|---|
-| Claude | 0회 | $0 |
+| Claude | 1회 (Haiku 5.5) | $0.000005 |
 | K-EXAONE | 503회 (성공 366, 실패 137) | 무료, $0 |
 
 위 표는 평소 쓰는 비서의 기록이다. 이 PC 다루기의 시험과 녹화는 따로 세어 378회(성공 221, 실패 157. 실패의 150번은 서버가 붐빈다는 답)이고 역시 $0이다.
 
-2026-12-22의 모델 비교 시험도 따로 세어 K-EXAONE 424회(성공 385, 실패 39), Claude 0회, $0이다. 개발 검증 예산 $5는 그대로 남아 있다.
+2026-12-22의 모델 비교 시험도 따로 세어 K-EXAONE 424회(성공 385, 실패 39), Claude 0회, $0이다. 그 뒤 B15만 다시 돌린 것은 K-EXAONE 85회(성공 70, 거절 15)로 역시 $0이다. 개발 검증 예산은 A02에 $0.000005를 써서 $4.999995가 남았다.
 
-2026-12-21까지의 값이다. 이 가운데 가상 데스크톱 시나리오가 390회(성공 267, 실패 123)이고, 실패의 대부분은 서버가 붐빈다는 답이다.
+K-EXAONE은 2026-12-21까지, Claude는 2026-12-23까지의 값이다. K-EXAONE 가운데 가상 데스크톱 시나리오가 390회(성공 267, 실패 123)이고, 실패의 대부분은 서버가 붐빈다는 답이다.
 
 프롬프트 캐시는 넣지 않았다. 실제 호출로 절약을 확인한 뒤 정한다.
 
@@ -340,7 +358,7 @@ K-EXAONE의 429는 우리 호출 한도가 아니라 서버가 붐벼서(`servic
 | 비교 시험의 채점기가 번호 항목 아래에 적은 주소와 설명 줄을 항목으로 세어, 맞게 한 B16을 두 번 실패로 매김 | 번호가 있으면 번호 붙은 줄만 항목으로 셈. 1·2회차를 다시 매기고 메모에 남김 | `test_benchmark.py` |
 | 비교 보고서가 그림을 못 보는 모델의 그림 시험을 "아직 돌리지 않음"으로 적음 | 할 수 없는 조합으로 적음 | `test_a_test_the_model_cannot_do_is_not_called_not_run` |
 
-다른 검토자(별도 에이전트)가 코드를 읽고 찾은 것이다. 하나씩 실패하는 시험으로 재현한 뒤 고쳤다.
+다른 검토자(별도 에이전트)가 코드를 읽고 찾은 것이다. 하나씩 실패하는 시험으로 재현한 뒤 고쳤다. 첫 두 줄은 아래의 PR #6 검토에서 규칙을 더 단순하게 바꾸면서 해결 방법과 시험이 달라졌다.
 
 | 문제 | 해결 | 다시 막는 시험 |
 |---|---|---|
@@ -355,12 +373,36 @@ K-EXAONE의 429는 우리 호출 한도가 아니라 서버가 붐벼서(`servic
 | 채점기가 "1. …입니다."를 두 문장으로, 주소만 적은 줄을 항목으로, 들여 쓴 설명을 따로 짚은 것으로 셈. 맞게 한 B16을 실패로 적음 | 고치고 지난 답을 모두 다시 매김 | `test_numbered_sentences_are_counted_once`, `test_addresses_and_side_notes_are_not_list_items`, `test_reasons_under_a_finding_belong_to_it` |
 | 비교 시험 도구가 금액이 정해지지 않은 호출을 $0으로 세고, 도중에 멈추면 "이 PC 다루기"를 켠 채로 둠 | 묶인 금액을 쓴 돈으로 셈. 어떻게 끝나든 원래 설정으로 되돌림 | `test_money_that_may_have_been_spent_counts`, `test_this_pc_switch_is_put_back_even_when_the_run_breaks` |
 
-- 가상 데스크톱 이미지가 `personal-agent-sandbox:5`로 바뀌었다. 다른 PC에서는 `scripts\setup.ps1`을 다시 실행해야 한다.
+### 2026-12-22 PR #6 검토에서 나온 것
+
+비상 정지와 "자동"의 규칙은 [ADR 0010](adr/0010-자동은-언제나-무료.md)에 있다. 모두 실패하는 시험을 먼저 쓴 뒤 고쳤다.
+
+| 문제 | 해결 | 다시 막는 시험 |
+|---|---|---|
+| 비상 정지를 DB에 적는 순간 DB가 잠겨 있으면 정지가 사라지고, 6초 뒤 다시 움직일 수 있음 | 적을 때까지 0.3초마다 다시 적고, 그 전에는 움직이지 않음 | `test_a_stop_that_could_not_be_saved_still_holds` |
+| 알림이 끊기고 요청의 답으로만 정지를 알게 되면 그 작업만 멈춤 | 앱 전체를 멈춤 | `test_a_stop_heard_only_in_an_answer_stops_the_whole_app` |
+| 쉬던 작업과 앱이 꺼지며 밀려난 작업이 정지를 풀자마자 이어짐 | 정지 중에 "이어서 하기"를 기다리는 상태로 옮김 | `test_a_started_task_does_not_go_on_by_itself_after_the_stop_is_released` |
+| 정지한 채로 백업을 되돌리면 정지가 풀림 | 지금의 정지를 백업 DB에도 적음 | `test_restoring_does_not_release_the_emergency_stop` |
+| 비교 시험과 시연 도구가 시험마다 정지를 풀고 "이 PC 다루기"를 켬. 사람이 누른 정지도 풀림 | 도구는 풀지 않음. 사람이 `--release-stop`을 붙일 때만 | `test_nobody_but_the_user_releases_the_emergency_stop`, `test_a_stop_left_on_is_released_only_when_a_person_says_so` |
+| K-EXAONE을 쓸 수 없고 Claude만 허락됐으면 "자동"이 유료가 됨. 문서마다 설명도 다름 | "자동"은 무료만. 예외를 없앰 | `test_auto_is_never_paid_even_when_only_claude_is_connected`, `test_only_possible_combinations_can_be_chosen` |
+| 첫 연결 시험(A02)의 답이 틀렸거나 응답이 끊기면, 돈이 나갔을 수 있는데도 Console과 맞춰 보지 않고 다시 유료로 부를 수 있었음 | 나간 돈을 맞춰 보기 전에는 거절함 | `test_a_paid_check_is_not_repeated_even_when_the_answer_is_wrong`, `test_a_check_with_an_unknown_bill_is_not_repeated` |
+| 비교 시험을 끊으면 맡긴 작업이 보는 사람 없이 계속됨. 유료면 돈도 나감 | 취소하고 무효로 적은 뒤 끝냄. 도구가 갑자기 꺼져 남은 것은 다음에 시작할 때 취소함 | `test_a_broken_run_stops_the_task_and_is_done_again`, `test_tasks_left_by_a_killed_run_are_stopped_first` |
+| 이어서 돌릴 때 보지 못한 사이 끝난 작업을 성적에 넣음. 방해가 없었거나 시간이 엉터리일 수 있음 | 무효로 하고 새로 맡김 | `test_a_task_nobody_watched_is_not_graded` |
+| 하루 한도로 멈춘 밤이 모델의 작업 시간에 들어감 | 멈춰 있던 시간을 뺌 | `test_a_night_spent_on_a_budget_pause_is_not_waiting_time` |
+| 작업 하나의 한도를 다 쓰면 다음 날도 같은 데서 멈춰 시험이 끝나지 않음 | 그 돈으로 끝내지 못한 실패로 적음 | `test_running_out_of_the_task_budget_is_a_failure_not_a_pause` |
+| 이 PC의 B04·B05를 끊긴 뒤 이어 할 수 없음 | 앞 시험을 준비로 다시 하고 성적에서 뺌 | `test_linked_tests_on_this_pc_are_picked_up_from_the_first` |
+| 유료 비교 시험이 시작하자마자 오류로 멈출 상태였음. 도구가 예산 응답에서 없는 이름(`blocked`)을 읽음. 시험의 가짜 비서도 같은 이름을 써서 잡지 못함 | 맞는 이름(`block`)으로 고치고, 실제 장부의 응답으로 시험함 | `test_paid_runs_go_on_after_the_first_test` |
+| 용도별 상한에 한 작업의 한도($0.50)만큼 남아야 시작해서, 상한이 $0.50인 Haiku는 시험 하나 뒤에 멈출 상태였음 | 상한의 10분의 1이 남으면 시작함. 상한은 전처럼 장부가 호출마다 지킴 | 같은 시험 |
+| 비교 시험에서 크레딧 부족, 키 오류, 서버 오류로 끊긴 것도 모델의 실패로 적고 다시 하지 않았음 | 무효로 적고 멈춤. 같은 명령을 다시 치면 그 시험부터 함 | `test_an_outage_is_not_the_models_failure`, `test_an_outage_ends_the_run`, [예행연습](MODEL_BENCHMARK.md#돈을-쓰기-전에-한-예행연습) |
+| 글로 읽는 방식이 덮인 단추를 누를 수 있어, 떠 있는 공지를 닫지 않고 신청함(B15) | 웹 화면에서 그 자리 맨 위에 무엇이 있는지 물어 `covered_by`로 적고 누르지 않음 | `test_what_lies_under_a_popup_is_marked_and_not_pressed` |
+| 위를 고친 뒤 다시 한 실제 B15에서 모델이 "공지"를 찾아봤지만 0개가 나와 포기함. 덮은 것의 이름만 알려 주고 어느 단추가 거기 든 것인지는 적지 않았음 | 덮은 것 안의 요소에 `inside`를 적고, 그 이름으로 찾아지게 함 | 같은 시험 |
+
+- 가상 데스크톱 이미지가 `personal-agent-sandbox:6`으로 바뀌었다. 다른 PC에서는 `scripts\setup.ps1`을 다시 실행해야 한다.
 - DB에 칸이 늘었다(0004). 다음에 비서를 켤 때 저절로 바뀐다.
 
 ## 확인하지 못한 것
 
-- 실제 Claude 호출 (A02, A18 일부). 응답 모양, 종료 사유, 요금 계산은 공식 문서대로 만든 모의 응답으로만 확인했다
+- Claude Console의 금액 대조(A02의 나머지)와 Claude에게 일을 맡기는 것(A18 일부). 실제로 확인한 것은 Haiku 5.5의 짧은 답 하나다. 도구 호출, 그림, 거절, 캐시 요금은 공식 문서대로 만든 모의 응답으로만 확인했다
 - 이 PC에서의 모델 비교. 실제 마우스가 움직이므로 다시 허락을 받아야 한다. 가짜 PC로만 돌렸다
 - 이 PC 다루기: 실제 키보드로 누른 비상 정지, 탐색기와 Chrome에서 마우스를 움직이지 않는 방식, 모니터 여러 개와 배율 125%·175%(좌표 계산 시험만 함)
 - K-EXAONE이 500을 내는 이유
@@ -383,7 +425,7 @@ K-EXAONE의 429는 우리 호출 한도가 아니라 서버가 붐벼서(`servic
 
 그 밖에:
 
-1. Claude 키를 넣고 한 번 호출해 사용량 기록을 Console과 맞춰 본다 (A02). 순서는 [CLAUDE_LIVE_REPORT.md](CLAUDE_LIVE_REPORT.md)에 있다. 개발 검증에는 $5까지만 쓴다.
+1. 2026-12-23에 한 번 호출한 사용량 기록을 Console과 맞춰 본다 (A02). 순서는 [CLAUDE_LIVE_REPORT.md](CLAUDE_LIVE_REPORT.md)에 있다. 개발 검증에는 $5까지만 쓴다.
 2. 금액이 맞으면 Haiku 5.5부터 같은 비교 시험을 돌린다. Sonnet 5.6과 Opus 5.6은 그다음이고, Opus는 30일 보관에 동의한 뒤에만 한다.
 3. 가상 데스크톱을 K-EXAONE이 다룰 때 호출 한도 12번을 늘릴지 사용자가 정한다. 늘리면 시나리오 6과 8b를 다시 돌려 본다.
 4. P2(예약 실행, 이메일·일정)는 사용자와 정한다.

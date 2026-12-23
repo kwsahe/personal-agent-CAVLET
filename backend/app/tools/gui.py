@@ -21,7 +21,7 @@ from app.providers import outbound
 from app.tools import files
 from app.tools.base import Args, Tool, ToolContext, ToolResult, fail
 
-IMAGE = "personal-agent-sandbox:5"
+IMAGE = "personal-agent-sandbox:6"
 SCREEN = (1024, 768)
 MAX_EXPORT = 10
 EXPORT_LIMIT = 5 * 1024 * 1024

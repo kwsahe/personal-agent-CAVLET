@@ -113,18 +113,14 @@ def test_auto_waits_for_tool_check(both):
         assert e.value.code == "EXAONE_UNVERIFIED"
 
 
-def test_auto_is_claude_only_for_those_who_turned_exaone_off(both, setenv):
-    setenv(MODEL_PROVIDER="claude")
-    # 점검을 통과하지 못해도 더 비싼 모델로 바꾸지 않는다
-    assert pick(make_task()).model == pick(make_task(escalated=True)).model == "claude-haiku-5-5"
-    assert pick(make_task(caps=("gui",))).desktop_mode == "vision"
-    with session.write() as s:
-        session.put_setting(s, "live_consent", False)
-    with session.write() as s:
-        session.put_setting(s, "live_consent", True)
-        session.put_setting(s, "budget_hold", {"reason": "확인 필요"})
-    with pytest.raises(Unavailable):
-        pick(make_task())
+@pytest.mark.parametrize("off", [{"MODEL_PROVIDER": "claude"}, {"EXAONE_API_KEY": ""}, {"USAGE_MODE": "commercial"}])
+def test_auto_is_never_paid_even_when_only_claude_is_connected(both, setenv, off):
+    """쓸 수 있는 것이 Claude 하나뿐이어도 '자동'이 돈을 쓰지 않는다. 연습 모드의 답을 실제 답처럼 주지도 않는다."""
+    setenv(**off)
+    for tid in (chat(), make_task(), make_task(escalated=True), make_task(caps=("gui",))):
+        with pytest.raises(Unavailable, match="직접 골라"):
+            pick(tid)
+    assert pick(chat(model_choice="claude-haiku-5-5")).model == "claude-haiku-5-5"
 
 
 @pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"])
@@ -235,13 +231,13 @@ async def test_trouble_never_moves_the_task_to_a_paid_model(both):
 
 @pytest.mark.parametrize("off", [{"MODEL_PROVIDER": "claude"}, {"EXAONE_API_KEY": ""}, {"USAGE_MODE": "commercial"}])
 async def test_a_free_task_never_turns_paid_when_the_free_model_goes_away(both, setenv, off):
-    """붐벼서 쉬는 사이 K-EXAONE 을 끄면 '자동'의 뜻이 Claude 로 바뀐다. 이미 시작한 일은 따라가지 않는다."""
+    """붐벼서 쉬는 사이 K-EXAONE 을 꺼도 '자동'이 Claude 로 바뀌지 않는다."""
     tid = chat()
     _, c, w = team([limited()], ["Claude 답"])
     await drain(w)
     setenv(**off)
     await _wake(w, tid)
-    assert (get(tid).status, get(tid).error_code) == ("PAUSED_POLICY", "PAID_SWITCH") and not c.requests
+    assert get(tid).status == "PAUSED_POLICY" and "직접 골라" in get(tid).status_detail and not c.requests
     resume(tid)  # 이어서 하기만으로도 넘어가지 않는다
     await drain(w)
     assert get(tid).status == "PAUSED_POLICY" and not c.requests
@@ -258,7 +254,7 @@ def test_the_screen_is_told_which_model_auto_means(both, setenv):
 
     assert models()["auto"] == "k-exaone"
     setenv(EXAONE_API_KEY="")
-    assert models()["auto"] == "claude-haiku-5-5"
+    assert models()["auto"] == "k-exaone"  # 쓸 수 없는 까닭은 그 모델의 blocker 에 있다
     setenv(ANTHROPIC_API_KEY="")
     assert models()["auto"] == PRACTICE
 

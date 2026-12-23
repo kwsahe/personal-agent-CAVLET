@@ -88,7 +88,7 @@ powershell -ExecutionPolicy Bypass -File scripts\backup.ps1 -CarryOver
 3. 글자가 찍히는 동안 `Ctrl+Alt+F10`을 누릅니다.
 4. 글자가 바로 멈추는지, 화면에 비상 정지가 보이는지, "이 PC 다루기"가 꺼졌는지 봅니다.
 5. 메모장에 직접 글을 쳐 봅니다. Ctrl이나 Alt가 눌린 채로 남아 있지 않아야 합니다.
-6. 비상 정지를 풀고 1분 기다립니다. 저절로 다시 시작하지 않아야 합니다.
+6. 비상 정지를 풀고 1분 기다립니다. 저절로 다시 시작하지 않아야 합니다. 이어 가려면 작업에서 이어서 하기를 누릅니다.
 
 마우스가 움직이는 동안과 모델의 답을 기다리는 동안에도 한 번씩 해 보면 좋습니다. 결과는 [PROGRESS.md](PROGRESS.md)의 비상 정지 표에 적습니다.
 
@@ -126,7 +126,7 @@ K-EXAONE은 화면을 그림이 아니라 단추와 입력 칸의 목록으로 �
 비서를 끄고 이 폴더를 지우면 됩니다. 아래 두 가지는 폴더 밖에 있습니다.
 
 ```powershell
-docker image rm personal-agent-sandbox:5
+docker image rm personal-agent-sandbox:6
 ```
 
 `%USERPROFILE%\.personal-agent`에는 누적 지출 기록만 있습니다. 다시 설치해 같은 Claude 예산을 계속 쓸 생각이라면 남겨 두세요.

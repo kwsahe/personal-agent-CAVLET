@@ -18,8 +18,24 @@ def _total(calls: Iterable[Row], key: str) -> int | None:
     return sum(known) if known else None
 
 
-def collect(task: Row, calls: list[Row], tools: list[Row], approvals: list[Row]) -> Row:
-    """시간은 초. 체감 = 맡긴 때부터 끝난 때까지, 순수 작업 = 체감에서 거절·쉼·승인 대기를 뺀 것."""
+def _paused(events: Iterable[Row]) -> float:
+    """돈 한도에 닿아 멈춰 있던 시간. 다음 날 이어서 하면 하룻밤이 된다."""
+    total, since = 0.0, None
+    for e in events:
+        if e["type"] != "status":
+            continue
+        if since is not None:
+            total, since = total + when(e["created_at"]) - since, None
+        if e["payload"].get("status") == "PAUSED_BUDGET":
+            since = when(e["created_at"])
+    return total
+
+
+def collect(task: Row, calls: list[Row], tools: list[Row], approvals: list[Row], events: Iterable[Row] = ()) -> Row:
+    """시간은 초. 체감 = 맡긴 때부터 끝난 때까지, 순수 작업 = 체감에서 거절·쉼·승인 대기를 뺀 것.
+
+    돈 한도에 닿아 멈춰 있던 동안은 체감에서도 뺀다.
+    """
     spans = []  # 호출마다 (시작, 끝). 무료 호출은 끝난 때, 유료 호출은 예약한 때가 적힌다
     for c in calls:
         at, took = when(c["created_at"]), (c["latency_ms"] or 0) / 1000
@@ -31,7 +47,7 @@ def collect(task: Row, calls: list[Row], tools: list[Row], approvals: list[Row])
     asked = [a for a in approvals if a.get("decided_at")]
     waited = sum(when(a["decided_at"]) - when(a["created_at"]) for a in asked)
     end = task["finished_at"] or task["updated_at"]
-    wall = when(end) - when(task["created_at"])
+    wall = when(end) - when(task["created_at"]) - _paused(events)
     cp = task["checkpoint"] or {}
     return {
         "response_models": sorted({c["response_model"] for c in calls if c["response_model"]}),

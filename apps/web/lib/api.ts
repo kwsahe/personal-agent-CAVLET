@@ -209,7 +209,7 @@ export type FirstCheck = {
   output_tokens?: number;
   cache_tokens?: number;
   latency_ms?: number;
-  micro?: number;
+  micro?: number | null;
 };
 
 export type Models = {

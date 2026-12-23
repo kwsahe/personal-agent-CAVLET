@@ -4,6 +4,7 @@
 담지 않는 것: API 키(.env)와 비서 브라우저의 로그인. 백업 파일이 새어 나가도 계정이 열리지 않게 한다.
 """
 
+import json
 import shutil
 import sqlite3
 import sys
@@ -11,6 +12,7 @@ import tempfile
 import zipfile
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from app.budget import guard
 from app.core.config import ROOT, get_config
@@ -60,17 +62,23 @@ def create(folder: Path = ROOT / "backups") -> Path:
     return out
 
 
-def _running(db: Path) -> bool:
+def _setting(db: Path, key: str) -> Any:
+    """켜져 있지 않은 비서의 설정 하나. DB 나 표가 없으면 None."""
     if not db.exists():
-        return False
+        return None
     c = sqlite3.connect(db)
     try:
-        row = c.execute("SELECT json_extract(value,'$.until') FROM settings WHERE key='worker'").fetchone()
+        row = c.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
     except sqlite3.OperationalError:
-        return False  # 표가 없는 빈 DB
+        return None
     finally:
         c.close()
-    return bool(row and row[0] and row[0] > now_iso())
+    return json.loads(row[0]) if row else None
+
+
+def _running(db: Path) -> bool:
+    worker = _setting(db, "worker")
+    return bool(worker and worker["until"] > now_iso())
 
 
 def restore(file: Path) -> Path:
@@ -98,6 +106,11 @@ def restore(file: Path) -> Path:
             # 유료 사용과 외부 전송 허락은 옛 상태로 되살리지 않고 다시 묻는다.
             c.execute("DELETE FROM settings WHERE key IN ('worker','login_session','login_sites','live_consent')")
             c.execute("UPDATE settings SET value=json_remove(value,'$.consent','$.check') WHERE key='exaone'")
+            if _setting(cfg.db_path, "emergency_stop"):  # 되돌리기로 비상 정지가 풀리면 안 된다
+                c.execute(
+                    "INSERT OR REPLACE INTO settings(key,value,updated_at) VALUES('emergency_stop','true',?)",
+                    (now_iso(),),
+                )
             c.commit()
         except sqlite3.DatabaseError as e:
             raise BackupError("백업 안의 기록을 읽을 수 없습니다.") from e

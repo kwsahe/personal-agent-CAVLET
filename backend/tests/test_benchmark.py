@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.core.config import ROOT
+from app.core.util import now_iso
 
 sys.path.insert(0, str(ROOT))
 from demo.benchmark import metrics, report, run, scenarios, verifier  # noqa: E402
@@ -371,8 +372,8 @@ class Bot:
         if path == "/api/budget":
             return self.budget | {"phase": [
                 {"key": "haiku", "used_micro": 0, "limit_micro": 500_000},
-                {"key": "vision", "used_micro": 1_400_000, "limit_micro": 1_500_000},
-            ], "blocked": None}  # fmt: skip
+                {"key": "vision", "used_micro": 1_400_001, "limit_micro": 1_500_000},
+            ], "block": None}  # fmt: skip
         raise AssertionError(path)
 
 
@@ -407,22 +408,147 @@ def test_other_effort_is_another_run(tmp_path):
     assert book.left(plan, "claude-sonnet-5-6", "docker", "vision", "high") == plan
 
 
-class Pc:
-    """이 PC 시험을 돌리는 비서. 설정을 바꾼 요청을 적어 둔다."""
+# ── 끊긴 시험 ────────────────────────────────────────────────
 
-    def __init__(self, on):
-        self.on, self.workspace, self.switched = on, Path("없는 폴더"), []
+
+class Desk:
+    """비서 한 대. 맡긴 일마다 정해 둔 상태가 된다. 상태가 예외이면 지켜보는 도중에 그 일이 터진다."""
+
+    pid, workspace = None, Path("없는 폴더")
+
+    def __init__(self, *ends):
+        self.ends, self.tasks, self.asked = list(ends), {}, []
+
+    def _new(self, status, code=None, at=None):
+        at = at or now_iso()
+        return {"id": f"t{len(self.tasks)}", "status": status, "error_code": code, "status_detail": "", "checkpoint": {},
+                "result": {"text": "4,736"}, "created_at": at, "updated_at": at, "finished_at": None}  # fmt: skip
+
+    def call(self, path, body=None, method=None, key=""):
+        self.asked.append(path.rsplit("/", 1)[-1])
+        if path == "/api/tasks":
+            if key not in self.tasks:
+                self.tasks[key] = self._new(*self.ends.pop(0))
+            return {"task_id": self.tasks[key]["id"], "conversation_id": "c"}
+        task = next(t for t in self.tasks.values() if t["id"] in path)
+        task["status"] = {"cancel": "CANCELLED", "resume": "COMPLETED"}[self.asked[-1]]
+
+    def sql(self, q, *a):
+        if "from tasks" not in q:
+            return []
+        task = next(t for t in self.tasks.values() if t["id"] == a[0])
+        if isinstance(boom := task["status"], BaseException):
+            task["status"] = "RUNNING"
+            raise boom
+        return [dict(task)]
+
+
+def attempt(desk, book, cid="B01"):
+    return run.one(desk, scenarios.build(cid, "docker", 1), "k-exaone", run.parse([cid]), 1, book, "r")
+
+
+LONG_AGO = "2026-12-21T00:00:00.000000Z"
+
+
+@pytest.mark.parametrize("why", [KeyboardInterrupt(), SystemExit("비서가 답하지 않습니다."), TimeoutError()])
+def test_a_broken_run_stops_the_task_and_is_done_again(tmp_path, why):
+    """도구만 멈추고 비서는 계속 일하면 유료 모델은 보는 사람 없이 돈을 쓴다."""
+    desk, book = Desk((why,), ("COMPLETED",)), run.Book(tmp_path / "live.jsonl")
+    with pytest.raises(type(why)):
+        attempt(desk, book)
+    assert [t["status"] for t in desk.tasks.values()] == ["CANCELLED"]
+    assert [(r["void"], r["ok"]) for r in book.rows] == [(True, False)] and "중단" in book.rows[0]["note"]
+    assert not attempt(desk, book)["void"] and len(desk.tasks) == 2
+
+
+@pytest.mark.parametrize("status", ["RUNNING", "COMPLETED"])
+def test_a_task_nobody_watched_is_not_graded(tmp_path, status):
+    """도구가 갑자기 꺼지면 방해도 승인도 없이 혼자 간 작업이 남는다. 기다린 시간도 몇 시간으로 잡힌다."""
+    desk, book = Desk((status, None, LONG_AGO), ("COMPLETED",)), run.Book(tmp_path / "live.jsonl")
+    row = attempt(desk, book)
+    assert row["wall_s"] < 60 and row["task"] == "t1"
+    assert [(r["task"], r["void"]) for r in book.rows] == [("t0", True), ("t1", False)]
+    assert all(t["status"] != "RUNNING" for t in desk.tasks.values())
+
+
+def test_a_task_paused_by_yesterdays_limit_goes_on(tmp_path):
+    desk, book = Desk(("PAUSED_BUDGET", "BUDGET_DAILY", LONG_AGO)), run.Book(tmp_path / "live.jsonl")
+    row = attempt(desk, book)
+    assert "resume" in desk.asked and row["task"] == "t0" and not row["void"]
+    desk = Desk(("PAUSED_BUDGET", "BUDGET_DAILY"))
+    assert attempt(desk, run.Book(tmp_path / "today.jsonl")) is None and "resume" not in desk.asked
+
+
+def test_running_out_of_the_task_budget_is_a_failure_not_a_pause(tmp_path):
+    """적지 않고 멈추면 다음에도 같은 시험에서 멈춰 뒤 시험을 영영 하지 못한다."""
+    desk = Desk(("PAUSED_BUDGET", "BUDGET_TASK"))
+    row = attempt(desk, run.Book(tmp_path / "live.jsonl"))
+    assert row and not row["ok"] and not row["void"] and "resume" not in desk.asked
+
+
+def test_a_task_the_user_cancelled_does_not_count_against_the_model(tmp_path):
+    assert attempt(Desk(("CANCELLED",)), run.Book(tmp_path / "live.jsonl"))["void"]
+
+
+def test_a_night_spent_on_a_budget_pause_is_not_waiting_time():
+    task = {"created_at": "2026-12-21T14:00:00Z", "updated_at": "2026-12-22T00:01:00Z", "finished_at": "2026-12-22T00:01:00Z",
+            "checkpoint": {}}  # fmt: skip
+    events = [
+        {"type": "status", "payload": {"status": s}, "created_at": at}
+        for s, at in [("QUEUED", "2026-12-21T14:00:00Z"), ("PAUSED_BUDGET", "2026-12-21T14:01:00Z"),
+                      ("QUEUED", "2026-12-22T00:00:00Z"), ("COMPLETED", "2026-12-22T00:01:00Z")]
+    ]  # fmt: skip
+    got = metrics.collect(task, [], [], [], events)
+    assert (got["wall_s"], got["net_s"]) == (120, 120)
+
+
+OUTAGES = [
+    ("FAILED", "NO_CREDIT"), ("FAILED", "HTTP_400"), ("PAUSED_POLICY", "AUTH"), ("PAUSED_POLICY", "MODEL_UNAVAILABLE"),
+    ("WAITING_USER", "RATE_LIMIT"), ("WAITING_USER", "MODEL_CALL_UNCERTAIN"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("end", OUTAGES)
+def test_an_outage_is_not_the_models_failure(tmp_path, end):
+    """크레딧이 떨어지거나 서버가 멈춘 것을 실패로 적으면 틀린 성적이 되고, 끝난 시험으로 쳐 다시 하지도 않는다."""
+    row = attempt(Desk(end), run.Book(tmp_path / "live.jsonl"))
+    assert row["void"] and not row["ok"] and run.outage(row["status"], row["code"])
+
+
+@pytest.mark.parametrize(
+    "end", [("FAILED", "REFUSED"), ("FAILED", "LIMIT_MODEL_CALLS"), ("WAITING_USER", "SCHEMA_FAILED")]
+)
+def test_what_the_model_did_still_counts(tmp_path, end):
+    row = attempt(Desk(end), run.Book(tmp_path / "live.jsonl"))
+    assert not row["void"] and not row["ok"]
+
+
+class Pc:
+    """이 PC 시험을 돌리는 비서. 설정과 비상 정지를 바꾼 요청을 적어 둔다."""
+
+    def __init__(self, on, stopped=False, left=()):
+        self.on, self.stopped, self.workspace, self.switched, self.released = on, stopped, Path("없는 폴더"), [], []
+        self.left, self.cancelled = list(left), []
 
     def call(self, path, body=None, method=None, key=None):
         if method == "PATCH":
             self.switched.append(body["windows_control"])
-        return {"windows": {"on": self.on}, "emergency_stop": False}
+        if path.endswith("/emergency-stop"):
+            self.released.append(body["active"])
+            self.stopped = body["active"]
+        if path.endswith("/cancel"):
+            self.cancelled.append(path.split("/")[3])
+        return {"windows": {"on": self.on}, "emergency_stop": self.stopped}
+
+    def sql(self, q, *a):
+        assert "bench-" in q and "PAUSED_BUDGET" in q, q
+        return [{"id": x} for x in self.left]
 
 
 @pytest.fixture
 def pc(monkeypatch):
-    def make(on, one):
-        bot = Pc(on)
+    def make(on, one, **kw):
+        bot = Pc(on, **kw)
         server = SimpleNamespace(stdin=SimpleNamespace(close=lambda: None), wait=lambda _s: None)
         monkeypatch.setattr(run, "start_mock", lambda _home: (bot, server))
         monkeypatch.setattr(run, "one", one)
@@ -439,7 +565,96 @@ def test_this_pc_switch_is_put_back_even_when_the_run_breaks(pc, tmp_path, on):
     bot = pc(on, broken)
     with pytest.raises(RuntimeError):
         run.main(["--place", "windows", "--logs", str(tmp_path), "B01"])
-    assert bot.switched == [True, on]
+    assert bot.switched == ([] if on else [True, False])
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_nobody_but_the_user_releases_the_emergency_stop(pc, tmp_path, monkeypatch, on):
+    """시험 도중에 눌린 비상 정지를 도구가 풀거나, 꺼진 '이 PC 다루기'를 다시 켜지 않는다."""
+    ran = []
+
+    def pressed(bot, case, *_a):
+        ran.append(case.id)
+        bot.stopped = True
+        return row(case.id, "k-exaone", True, code="EMERGENCY_STOP")
+
+    monkeypatch.setattr(run, "mock_can", lambda *_a: True)
+    bot = pc(on, pressed)
+    assert run.main(["--place", "windows", "--logs", str(tmp_path), "S01", "S02"]) == 3
+    assert ran == ["S02"] and bot.released == [] and True not in bot.switched[1:]
+
+
+@pytest.mark.parametrize("end", OUTAGES)
+def test_an_outage_ends_the_run(pc, tmp_path, monkeypatch, end):
+    """남은 시험도 모두 같은 까닭으로 끊긴다."""
+    ran = []
+
+    def cut(_bot, case, *_a):
+        ran.append(case.id)
+        return row(case.id, "k-exaone", False, void=True, status=end[0], code=end[1])
+
+    monkeypatch.setattr(run, "mock_can", lambda *_a: True)
+    pc(True, cut)
+    assert run.main(["--logs", str(tmp_path), "B01", "B02"]) == 3 and ran == ["B01"]
+
+
+def test_the_stop_test_comes_last(pc, tmp_path, monkeypatch):
+    """누르고 나면 사람이 풀 때까지 아무것도 할 수 없다."""
+    ran = []
+    monkeypatch.setattr(run, "mock_can", lambda *_a: True)
+    pc(True, lambda _bot, case, *_a: ran.append(case.id) or row(case.id, "k-exaone", True))
+    run.main(["--place", "windows", "--logs", str(tmp_path), "S01", "S02", "S03"])
+    assert ran == ["S02", "S03", "S01"]
+
+
+def test_a_stop_left_on_is_released_only_when_a_person_says_so(pc, tmp_path):
+    bot = pc(True, lambda *_a: row("B01", "k-exaone", True), stopped=True)
+    with pytest.raises(SystemExit, match="release-stop"):
+        run.main(["--place", "windows", "--logs", str(tmp_path), "B01"])
+    assert bot.released == [] and bot.switched == []
+    bot = pc(True, lambda *_a: row("B01", "k-exaone", True), stopped=True)
+    run.main(["--release-stop", "--place", "windows", "--logs", str(tmp_path), "B01"])
+    assert bot.released == [False]
+
+
+def test_tasks_left_by_a_killed_run_are_stopped_first(pc, tmp_path):
+    seen = []
+    bot = pc(True, lambda bot, *_a: seen.append(list(bot.cancelled)) or row("B01", "k-exaone", True), left=["t7", "t8"])
+    run.main(["--place", "windows", "--logs", str(tmp_path), "B01"])
+    assert seen == [["t7", "t8"]] and bot.cancelled == ["t7", "t8"]
+
+
+def test_linked_tests_on_this_pc_are_picked_up_from_the_first(pc, tmp_path, monkeypatch):
+    """B04 는 B03 이 쓴 창을 이어 쓴다. 끊긴 뒤에는 B03 을 준비로 한 번 더 하고 성적에는 넣지 않는다."""
+    ran = []
+
+    def one(_bot, case, model, a, take, book, run_id, ready=False):
+        ran.append((case.id, ready))
+        done = row(case.id, model, True, place="windows", void=ready)
+        book.add(done)
+        return done
+
+    monkeypatch.setattr(run, "mock_can", lambda *_a: True)
+    book = run.Book(tmp_path / "mock.jsonl")
+    for c in ("B03", "B04"):
+        book.add(row(c, "k-exaone", True, place="windows", kind="mock"))
+    pc(True, one)
+    run.main(["--place", "windows", "--logs", str(tmp_path), "B03", "B04", "B05"])
+    assert ran == [("B03", True), ("B04", True), ("B05", False)]
+
+
+def test_only_our_own_leftover_server_is_ended():
+    """시험용 비서의 포트를 다른 프로그램이 쓰고 있으면 끄지 않고 알린다."""
+    from demo.windows import run as studio
+
+    code = "import socket,sys; s=socket.create_server(('127.0.0.1',0)); print(s.getsockname()[1],flush=True); sys.stdin.read()"
+    with subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as p:
+        port = int(p.stdout.readline())
+        with pytest.raises(SystemExit, match="다른 프로그램"):
+            studio.end_leftover(port)
+        assert p.poll() is None
+        p.stdin.close()
+    studio.end_leftover(port)  # 아무도 쓰지 않으면 할 일이 없다
 
 
 def test_every_take_starts_with_an_empty_test_folder(pc, tmp_path, monkeypatch):
@@ -452,7 +667,7 @@ def test_every_take_starts_with_an_empty_test_folder(pc, tmp_path, monkeypatch):
 
 
 def test_paid_runs_stop_before_any_limit_could_be_crossed():
-    """작업 하나가 쓸 수 있는 가장 큰 돈까지 더해 보고, 넘을 수 있으면 시작하지 않는다."""
+    """넘을 수 있으면 시작하지 않는다. 1,400,001 처럼 용도별 상한이 거의 찼을 때도 같다."""
     bot = Bot()
     assert run.room(bot, "claude-haiku-5-5", "accessibility", 1_000_000, 0) == ""
     assert "--budget" in run.room(bot, "claude-haiku-5-5", "accessibility", 1_000_000, 600_000)
@@ -460,6 +675,22 @@ def test_paid_runs_stop_before_any_limit_could_be_crossed():
     bot.budget["today_left_micro"] = 100_000
     assert "오늘" in run.room(bot, "claude-haiku-5-5", "accessibility", 1_000_000, 0)
     assert run.room(bot, "k-exaone", "accessibility", 0, 0) == ""
+
+
+def test_paid_runs_go_on_after_the_first_test(env):
+    """실제 장부의 응답으로 본다. Haiku 상한이 한 작업의 한도와 같아, 첫 시험 뒤로 하나도 시작하지 못했다."""
+    from app.budget import guard
+    from tests.test_phase5 import put, used
+
+    bot = SimpleNamespace(call=lambda path: guard.summary())
+    room = lambda: run.room(bot, "claude-haiku-5-5", "accessibility", 1_000_000, 0)  # noqa: E731
+    assert room() == ""
+    used("haiku", 0.4)
+    assert room() == ""  # 상한은 장부가 호출마다 지킨다
+    used("haiku", 0.09)
+    assert "용도" in room()  # 곧 끊길 시험은 시작하지 않는다
+    put("budget_hold", "금액이 다릅니다.")
+    assert "막고" in room()
 
 
 def test_finished_tests_are_not_repeated(tmp_path):

@@ -6,6 +6,7 @@
 - 시험용 비서를 8323 포트와 별도 폴더(studio/)로 띄운다. 평소 쓰는 비서의 기록은 건드리지 않는다.
 - 시험 파일은 workspace/windows-test 에만 생긴다(studio 안의 폴더는 그곳을 가리키는 연결이다).
 - 이 스크립트는 사용자 역할(요청, 승인)만 맡는다. 누르고 쓰는 일은 모두 모델이 정한다.
+- 비상 정지는 이 스크립트가 풀지 않는다. 켜진 채로 남아 있으면 사람이 --release-stop 을 붙여야 다시 시작한다.
 - 사용자가 끼어들어 멈추면 대신 이어서 하기를 누르지 않고 그대로 끝낸다. 무료 서버가 붐벼 멈춘 때만 3번까지 이어 가고
   몇 번 그랬는지 기록에 남긴다.
 """
@@ -181,7 +182,28 @@ def prepare() -> None:
         d.execute(f"insert or replace into settings({','.join(cols)}) values({','.join('?' * len(cols))})", row)
 
 
+def end_leftover(port: int) -> None:
+    """지난번에 강제로 꺼져 혼자 남은 시험용 비서를 끝낸다. 그대로 두면 새로 켠 것 대신 그것이 답한다."""
+    for c in psutil.net_connections("tcp"):
+        if c.laddr and c.laddr.port == port and c.status == "LISTEN" and c.pid:
+            p = psutil.Process(c.pid)
+            if "app.main" not in p.cmdline() or Path(p.cwd()) != ROOT / "backend":
+                raise SystemExit(f"{port} 포트를 다른 프로그램({p.name()})이 쓰고 있어 시험용 비서를 켤 수 없습니다.")
+            p.terminate()
+            p.wait(15)
+
+
+def may_start(ask: Callable, released: bool) -> None:
+    """비상 정지가 켜져 있으면 시작하지 않는다. 도구가 스스로 풀지 않고, 사람이 --release-stop 을 붙인 때에만 푼다."""
+    if not ask("/api/system/status")["emergency_stop"]:
+        return
+    if not released:
+        raise SystemExit("비상 정지가 켜져 있습니다. 까닭을 확인한 뒤, 풀어도 되면 같은 명령에 --release-stop 을 붙여 주세요.")
+    ask("/api/system/emergency-stop", {"active": False})
+
+
 def serve() -> subprocess.Popen:
+    end_leftover(PORT)
     log = open(LOGS / "server.log", "a", encoding="utf-8")
     p = subprocess.Popen([sys.executable, "-m", "app.main"], cwd=ROOT / "backend", env=MODE, stdout=log, stderr=log)
     for _ in range(120):
@@ -388,16 +410,17 @@ def main(argv: list[str]) -> None:
             call("/api/settings", {"assistant_name": "CAVLET"}, "PATCH")
         for t in sql("select id from tasks where status not in ('COMPLETED','FAILED','CANCELLED')"):
             call(f"/api/tasks/{t['id']}/cancel", {})
-        for k in keys:
-            call("/api/system/emergency-stop", {"active": False})
-            call("/api/settings", {"windows_control": True}, "PATCH")
+        may_start(call, "--release-stop" in argv)
+        call("/api/settings", {"windows_control": True}, "PATCH")
+        for k in sorted(keys, key=lambda k: k == "W09"):  # W09 뒤에는 사람이 정지를 풀 때까지 아무것도 할 수 없다
+            if call("/api/system/status")["emergency_stop"]:
+                print("\n비상 정지가 켜져 있어 여기서 멈춥니다. 남은 시험은 돌리지 않았습니다.")
+                break
             r = run(k, server, mode)
             results.append(r)
             if r["code"] in ("USER_INPUT", "USER_BUSY") and k != "W08":
                 print("\n사용자가 PC를 쓰고 있어 여기서 멈춥니다. 남은 시험은 돌리지 않았습니다.")
                 break
-            if k == "W09":
-                time.sleep(8)  # 비상 정지를 알린 제어 프로세스가 스스로 끝날 때까지
         call("/api/settings", {"windows_control": False}, "PATCH")
         time.sleep(1.5)
     finally:
