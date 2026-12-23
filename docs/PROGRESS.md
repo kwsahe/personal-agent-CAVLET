@@ -13,7 +13,7 @@
 - 2026-12-21에 K-EXAONE이 이 PC의 계산기, 메모장, 탐색기, 시험용 Chrome을 실제 마우스와 키보드로 다루는 기능을 더했다. 인수 시험 W01~W12를 모두 통과했다. 한 번에 통과한 것은 아니고, 실패와 고친 것은 [WINDOWS_COMPUTER_USE.md](WINDOWS_COMPUTER_USE.md#시험-결과)에 있다.
 - 2026-12-22에 Claude 5.6에 맞추고, 네 모델 가운데 하나를 직접 고르게 하고, 모델 비교 시험을 만들었다. "자동"은 무료인 K-EXAONE만 쓴다. 비교 시험은 K-EXAONE만 실제로 돌렸다. 가상 데스크톱에서 19개를 세 번씩, 모두 56번 가운데 50번 통과했다(첫 시도 49번). 도중에 앱을 고쳤으므로 같은 조건의 56번은 아니다. Claude 세 모델은 모의로만 돌렸다. 결과는 [MODEL_BENCHMARK.md](MODEL_BENCHMARK.md)에 있다.
 - 2026-12-22부터 23일까지 PR #6을 다시 검토해 비상 정지, "자동"의 뜻, 비교 시험의 중단과 재개, 덮인 화면(B15)을 고쳤다. B15만 다시 돌려 세 번 가운데 두 번 통과했다([기록](#2026-12-22-pr-6-검토에서-나온-것)).
-- Claude는 한 번도 부르지 않았다. 쓴 돈은 $0이다.
+- 2026-12-23에 실제 Claude Haiku 5.5를 처음으로 한 번 불렀다. 답과 장부 기록을 확인했고 쓴 돈은 $0.000005다. Console의 금액과는 아직 맞춰 보지 않았다([결과](CLAUDE_LIVE_REPORT.md#a02의-결과)).
 
 ## 단계별 현황
 
@@ -27,7 +27,7 @@
 | 5 통합, 실측, 설치·백업 | 연습 모드로 완료 | 실제 비용·성공률·시간, Haiku와 Sonnet 비교, 배터리 |
 | 추가 K-EXAONE | 완료. 실제 연결과 실제 작업 확인 | |
 | 추가 이 PC 다루기 | 구현 완료. 실제 모델로 W01~W11 시험 | 실제 키보드로 비상 정지, 여러 모니터 |
-| 추가 여러 모델과 비교 시험 (Phase 5) | 구현과 모의 시험 완료. K-EXAONE은 실제 시험 | 실제 Claude 호출(A02)과 Claude 비교 시험, 이 PC에서의 비교 시험 |
+| 추가 여러 모델과 비교 시험 (Phase 5) | 구현과 모의 시험 완료. K-EXAONE은 실제 시험 | A02의 Console 금액 대조, Claude 비교 시험, 이 PC에서의 비교 시험 |
 | 추가 K-EXAONE 가상 데스크톱 | 구현 완료. 실제 모델로 시나리오 8가지 시험 | 호출 한도 12번 안에 끝나지 않는 긴 일 |
 
 ## 인수 시험
@@ -37,7 +37,7 @@
 | ID | 결과 | 근거 |
 |---|---|---|
 | A01 기본 실행 | 통과 | 깨끗한 사본에서 `setup.ps1`부터 시작까지. `test_first_run_and_restart_survive` |
-| A02 실제 Claude | **SKIPPED** | 키와 사용자 허락이 필요하다 |
+| A02 실제 Claude | **일부만**. 연결, 답, 장부 기록은 통과. Console 금액 대조는 검증 대기 | 2026-12-23 실제 호출 1번. [CLAUDE_LIVE_REPORT.md](CLAUDE_LIVE_REPORT.md#a02의-결과) |
 | A03 비용 차단 | 통과 | `test_stop_line_blocks`, `test_unknown_or_premium_model_never_calls`, `test_db_error_fails_closed` |
 | A04 동시성 | 통과 | `test_concurrent_reservations_cannot_exceed_limit`, `test_only_one_paid_call_at_a_time` |
 | A05 미정산 | 통과 | `test_timeout_keeps_reservation_and_definite_failure_releases`, `test_unknown_billing_stops_and_waits` |
@@ -54,7 +54,7 @@
 | A16 비상정지 | 통과 | `test_emergency_stop_halts_running_and_queued`, `test_emergency_stop_blocks_everything` |
 | A17 예산 지속 | 통과 | `test_total_survives_restart_and_wiped_db`, `test_daily_limit_counts_today_only`, `test_reconcile_does_not_hide_missing_spending` |
 | A13 추가, 글로 다루는 GUI | **일부만**. 한국어 문서 만들기·저장·수정, 파일 관리자, 계산기, 예외 상황은 통과. 복합 업무(6)와 8b는 실패 | [EXAONE_COMPUTER_USE.md](EXAONE_COMPUTER_USE.md)의 실제 시험, `test_desktop.py` |
-| A18 실환경 | **일부만**, API는 SKIPPED | 공개 웹과 가상 데스크톱은 실제로 실행. 실제 모델 호출은 A02와 같은 이유로 하지 않음 |
+| A18 실환경 | **일부만**, Claude로 하는 일은 SKIPPED | 공개 웹과 가상 데스크톱은 실제로 실행. Claude에게 일을 맡기는 것은 Console 금액 대조 뒤에 한다 |
 | A19 실제 웹 | 통과, 연습 모드 | `test_memory_web_desktop_result`: example.com과 iana.org를 열어 근거와 파일까지 확인 |
 | A20 대화 기억 | 통과, 연습 모드 | `test_preference_used_in_new_chat_and_gone_after_delete` |
 | A21 통합 업무 | 통과, 연습 모드 | `test_memory_web_desktop_result`, `test_memory_web_and_desktop_together` |
@@ -161,14 +161,14 @@ W01~W11의 결과, 걸린 시간, 호출 수는 [WINDOWS_COMPUTER_USE.md](WINDOW
 
 | | 호출 | 비용 |
 |---|---|---|
-| Claude | 0회 | $0 |
+| Claude | 1회 (Haiku 5.5) | $0.000005 |
 | K-EXAONE | 503회 (성공 366, 실패 137) | 무료, $0 |
 
 위 표는 평소 쓰는 비서의 기록이다. 이 PC 다루기의 시험과 녹화는 따로 세어 378회(성공 221, 실패 157. 실패의 150번은 서버가 붐빈다는 답)이고 역시 $0이다.
 
-2026-12-22의 모델 비교 시험도 따로 세어 K-EXAONE 424회(성공 385, 실패 39), Claude 0회, $0이다. 개발 검증 예산 $5는 그대로 남아 있다.
+2026-12-22의 모델 비교 시험도 따로 세어 K-EXAONE 424회(성공 385, 실패 39), Claude 0회, $0이다. 그 뒤 B15만 다시 돌린 것은 K-EXAONE 85회(성공 70, 거절 15)로 역시 $0이다. 개발 검증 예산은 A02에 $0.000005를 써서 $4.999995가 남았다.
 
-2026-12-21까지의 값이다. 이 가운데 가상 데스크톱 시나리오가 390회(성공 267, 실패 123)이고, 실패의 대부분은 서버가 붐빈다는 답이다.
+K-EXAONE은 2026-12-21까지, Claude는 2026-12-23까지의 값이다. K-EXAONE 가운데 가상 데스크톱 시나리오가 390회(성공 267, 실패 123)이고, 실패의 대부분은 서버가 붐빈다는 답이다.
 
 프롬프트 캐시는 넣지 않았다. 실제 호출로 절약을 확인한 뒤 정한다.
 
@@ -397,7 +397,7 @@ K-EXAONE의 429는 우리 호출 한도가 아니라 서버가 붐벼서(`servic
 
 ## 확인하지 못한 것
 
-- 실제 Claude 호출 (A02, A18 일부). 응답 모양, 종료 사유, 요금 계산은 공식 문서대로 만든 모의 응답으로만 확인했다
+- Claude Console의 금액 대조(A02의 나머지)와 Claude에게 일을 맡기는 것(A18 일부). 실제로 확인한 것은 Haiku 5.5의 짧은 답 하나다. 도구 호출, 그림, 거절, 캐시 요금은 공식 문서대로 만든 모의 응답으로만 확인했다
 - 이 PC에서의 모델 비교. 실제 마우스가 움직이므로 다시 허락을 받아야 한다. 가짜 PC로만 돌렸다
 - 이 PC 다루기: 실제 키보드로 누른 비상 정지, 탐색기와 Chrome에서 마우스를 움직이지 않는 방식, 모니터 여러 개와 배율 125%·175%(좌표 계산 시험만 함)
 - K-EXAONE이 500을 내는 이유
@@ -420,7 +420,7 @@ K-EXAONE의 429는 우리 호출 한도가 아니라 서버가 붐벼서(`servic
 
 그 밖에:
 
-1. Claude 키를 넣고 한 번 호출해 사용량 기록을 Console과 맞춰 본다 (A02). 순서는 [CLAUDE_LIVE_REPORT.md](CLAUDE_LIVE_REPORT.md)에 있다. 개발 검증에는 $5까지만 쓴다.
+1. 2026-12-23에 한 번 호출한 사용량 기록을 Console과 맞춰 본다 (A02). 순서는 [CLAUDE_LIVE_REPORT.md](CLAUDE_LIVE_REPORT.md)에 있다. 개발 검증에는 $5까지만 쓴다.
 2. 금액이 맞으면 Haiku 5.5부터 같은 비교 시험을 돌린다. Sonnet 5.6과 Opus 5.6은 그다음이고, Opus는 30일 보관에 동의한 뒤에만 한다.
 3. 가상 데스크톱을 K-EXAONE이 다룰 때 호출 한도 12번을 늘릴지 사용자가 정한다. 늘리면 시나리오 6과 8b를 다시 돌려 본다.
 4. P2(예약 실행, 이메일·일정)는 사용자와 정한다.
