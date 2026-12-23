@@ -272,7 +272,11 @@ async def claude_check() -> dict[str, Any]:
             raise problem(409, b.code, b.message)
         with read() as s:
             last = get_setting(s, "claude_check") or {}
-        if last.get("ok") and last["console"] == "waiting":
+            unknown = select(ModelCall.id).where(ModelCall.bucket == "a02", ModelCall.status == "UNRECONCILED")
+            if s.scalar(unknown.limit(1)):
+                why = "지난번 호출에 돈이 나갔는지 알 수 없습니다. 비용 화면에서 먼저 확인해 주세요."
+                raise problem(409, "CHECK_WAITING", why)
+        if last.get("micro") is not None and last["console"] == "waiting":  # 답이 틀렸어도 돈은 나갔다
             raise problem(409, "CHECK_WAITING", "이미 불러 봤습니다. Claude Console의 금액과 맞는지 먼저 알려 주세요.")
         await check.first_claude_call(claude_provider())
     return models()
@@ -282,7 +286,7 @@ async def claude_check() -> dict[str, Any]:
 def claude_console(body: ConsoleIn) -> dict[str, Any]:
     with write() as s:
         last = get_setting(s, "claude_check") or {}
-        if not last.get("ok"):
+        if last.get("micro") is None:
             raise problem(409, "NO_CHECK", "먼저 첫 연결 시험을 해 주세요.")
         put_setting(s, "claude_check", {**last, "console": body.result, "console_at": now_iso()})
         if body.result == "mismatch":

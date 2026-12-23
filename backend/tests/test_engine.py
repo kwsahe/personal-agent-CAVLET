@@ -315,6 +315,22 @@ async def test_emergency_stop_halts_running_and_queued():
     assert w.claim() is None and get(queued).status == "QUEUED"
 
 
+@pytest.mark.parametrize("status", ["RETRY_WAIT", "QUEUED"])
+async def test_a_started_task_does_not_go_on_by_itself_after_the_stop_is_released(status):
+    """서버가 붐벼 쉬거나 앱이 꺼져 밀려난 작업도, 비상 정지를 풀었다고 저절로 이어지지 않는다."""
+    tid, fresh = make_task(), make_task("아직 시작하지 않은 일")
+    with session.write() as s:
+        t = s.get_one(Task, tid)
+        t.status, t.started_at, t.not_before = status, "2026-12-22T00:00:00.000000Z", "2026-12-22T00:00:01.000000Z"
+        session.put_setting(s, "emergency_stop", True)
+    w = Worker(FakeProvider([]))
+    assert w.claim() is None
+    assert (get(tid).status, get(tid).error_code) == ("PAUSED_POLICY", "EMERGENCY_STOP")
+    with session.write() as s:
+        session.put_setting(s, "emergency_stop", False)
+    assert w.claim().id == fresh and get(tid).status == "PAUSED_POLICY"
+
+
 async def test_pause_takes_effect_before_next_step(site):
     tid = make_task()
     w = Worker(FakeProvider([lambda r: (_pause(tid), [use("ask_user", question="?")])[1]]))

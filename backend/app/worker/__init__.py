@@ -95,8 +95,19 @@ class Worker:
 
     # ── 작업 하나 ────────────────────────────────────────────
 
+    def _hold(self) -> None:
+        """비상 정지 중이면, 시작해 놓고 쉬던 작업을 멈춰 둔다. 정지를 풀어도 사용자가 '이어서 하기'를 눌러야 한다."""
+        with read() as s:
+            if not get_setting(s, "emergency_stop", False):
+                return
+            q = select(Task.id).where(Task.status.in_(("QUEUED", "RETRY_WAIT")), Task.started_at.is_not(None))
+            started = list(s.scalars(q))
+        for tid in started:
+            set_status(tid, "PAUSED_POLICY", code="EMERGENCY_STOP", detail="비상 정지로 멈췄습니다.", not_before=None)
+
     def claim(self) -> Task | None:
         """줄의 맨 앞 작업을 원자적으로 가져온다."""
+        self._hold()
         with write() as s:
             if get_setting(s, "emergency_stop", False):
                 return None
@@ -152,6 +163,7 @@ class Worker:
         """취소와 비상 정지를 0.3초마다 확인한다."""
         while not job.done():
             await asyncio.wait({job}, timeout=0.3)
+            self.backend.host.keep_stop()
             with read() as s:
                 stop, control = get_setting(s, "emergency_stop", False), s.get_one(Task, task_id).control
             why = "shutdown" if self.stopping.is_set() else "emergency" if stop else control.lower()

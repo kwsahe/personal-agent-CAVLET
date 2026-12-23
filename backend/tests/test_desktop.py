@@ -798,6 +798,60 @@ async def test_a_page_that_loads_late_can_be_waited_for(hand):
     assert "다 떴습니다" in str(r["elements"])
 
 
+COVERS = """<meta charset=utf-8><title>처음</title><style>.on{position:relative;display:inline-block;padding:8px}
+.over{position:absolute;inset:0;background:rgba(0,0,0,.1)}</style><script>const hit=n=>document.title=n</script>
+<label class=on><input type=checkbox style="opacity:0;position:absolute;left:8px;top:8px" onclick="hit('꾸민 칸')"><span
+ style="position:absolute;left:8px;top:8px;width:16px;height:16px;background:#69c"></span> <span style="margin-left:24px">동의</span></label>
+<div class=on><button onclick="hit('장식 밑')">장식 밑</button><div class=over style="pointer-events:none"></div></div>
+<button onclick="pop.hidden=false">알림 띄우기</button>
+<div id=pop hidden role=dialog aria-label="알림" style="position:fixed;inset:0;background:rgba(0,0,0,.6)">
+<button onclick="pop.hidden=true" style="margin:200px">알겠어요</button></div>
+<button style="margin-top:3000px;display:block" onclick="hit('맨 아래')">맨 아래</button>"""
+
+
+@needs_docker
+@pytest.mark.gui
+async def test_what_lies_under_a_popup_is_marked_and_not_pressed(hand):
+    """접근성으로는 가려진 단추도 눌린다. 사람은 누를 수 없는 것을 눌러 공지를 닫지 않고 신청했다(2026-12-22 실제 시험 B15)."""
+    h = hand
+    await h("launch_application", application="browser")
+    await h.sh("cat > /work/덮임.html", COVERS.encode())
+    await h("set_text", element_id=h.id("text"), text="file:///work/덮임.html")
+    await h("press_key", key="Return")
+
+    def covered(mark="covered_by"):
+        return {e["name"]: e[mark] for e in h.last["elements"] if mark in e}
+
+    # 사람이 누를 수 있는 것은 막지 않는다. 꾸민 확인란, 클릭이 지나가는 장식, 화면을 내려야 보이는 단추
+    assert covered() == {}
+    for role, name, title in (
+        ("check box", "동의", "꾸민 칸"),
+        ("button", "장식 밑", "장식 밑"),
+        ("button", "맨 아래", "맨 아래"),
+    ):
+        if name == "맨 아래":
+            await h("scroll", direction="down", pages=20)
+        r = await h("invoke_element", element_id=h.id(role, name))
+        assert r["ok"] and r["state"]["active_window"]["title"].startswith(title), (name, r)
+    await h("scroll", direction="up", pages=20)
+
+    await h("invoke_element", element_id=h.id("button", "알림 띄우기"))
+    assert covered() == {"동의": "알림", "장식 밑": "알림", "알림 띄우기": "알림"}
+    # 덮은 것의 이름만 적으면 어느 단추가 거기 든 것인지 몰라 닫지 못한다. 이름으로 찾아도 0개였다(같은 날 다시 한 B15)
+    assert covered("inside") == {"알겠어요": "알림"}
+    r = await h("invoke_element", element_id=h.id("button", "장식 밑"))
+    assert (
+        r["error"] == "COVERED"
+        and "알림" in r["message"]
+        and r["state"]["active_window"]["title"].startswith("맨 아래")
+    )
+    r = await h("find_element", text="알림", role="button")
+    assert {m["name"] for m in r["matches"]} == {"알림 띄우기", "알겠어요"}, r
+    await h("invoke_element", element_id=h.id("button", "알겠어요"))
+    assert covered() == covered("inside") == {}
+    assert (await h("invoke_element", element_id=h.id("button", "장식 밑")))["ok"]
+
+
 @needs_docker
 @pytest.mark.gui
 async def test_keyboard_cannot_go_around_approval(hand):

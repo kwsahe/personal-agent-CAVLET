@@ -54,6 +54,9 @@ class FakePC:
     async def close(self):
         self.alive = False
 
+    def keep_stop(self):
+        pass
+
     async def tell(self, text):
         self.log.append(("tell", text))
 
@@ -572,6 +575,53 @@ def test_the_hotkey_stops_the_whole_app(env):
     with session.read() as s:
         assert session.get_setting(s, "emergency_stop") is True
         assert session.get_setting(s, "windows_control") is None  # 다시 켜야 이어서 한다
+
+
+async def test_a_stop_that_could_not_be_saved_still_holds(env, monkeypatch):
+    """DB 가 잠겨 정지를 적지 못하면, 6초 뒤 새 제어 프로세스가 떠서 다시 움직일 수 있었다."""
+    from sqlalchemy.exc import OperationalError
+
+    from app.host import client
+
+    async def spawn(*_a, **_kw):
+        raise AssertionError("멈춘 뒤에 새로 켰다")
+
+    def locked():
+        raise OperationalError("locked", None, Exception("locked"))
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+    with session.write() as s:
+        session.put_setting(s, "windows_control", {"at": "now"})
+    host = HostClient()
+    with monkeypatch.context() as m:
+        m.setattr(client, "write", locked)
+        host._event("stopped", "Ctrl+Alt+F10")
+        with pytest.raises(UiError) as e:
+            await host.ready()
+        assert e.value.code == "EMERGENCY_STOP"
+    host.keep_stop()  # 일꾼이 0.3초마다 다시 적어 본다
+    with session.read() as s:
+        assert session.get_setting(s, "emergency_stop") is True
+        assert session.get_setting(s, "windows_control") is None
+
+
+async def test_a_stop_heard_only_in_an_answer_stops_the_whole_app(env, monkeypatch):
+    """알림을 놓치고 요청의 답으로만 정지를 알게 되어도 앱 전체를 멈춘다. 사용자가 푼 것을 옛 답이 되돌리지는 않는다."""
+    host = HostClient()
+    monkeypatch.setattr(HostClient, "alive", True)
+    answer = {"error": "EMERGENCY_STOP", "message": "비상 정지로 멈췄습니다."}
+    monkeypatch.setattr(host, "_send", lambda **q: host._waiting[q["id"]].set_result({"id": q["id"], **answer}))
+
+    def stopped():
+        with session.read() as s:
+            return bool(session.get_setting(s, "emergency_stop"))
+
+    for want in (True, False):
+        with pytest.raises(UiError) as e:
+            await host.state(1)
+        assert e.value.code == "EMERGENCY_STOP" and stopped() is want
+        with session.write() as s:
+            session.put_setting(s, "emergency_stop", False)
 
 
 async def test_nothing_starts_while_windows_control_is_off(env):

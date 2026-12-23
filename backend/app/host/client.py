@@ -13,6 +13,8 @@ import os
 import sys
 from typing import Any
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from app.core.config import ROOT
 from app.db.session import get_setting, put_setting, read, write
 from app.tools.net import EgressProxy
@@ -34,6 +36,8 @@ class HostClient:
     def __init__(self) -> None:
         self.model, self.visible = "", True
         self.paused = ""  # 사용자가 끼어들어 멈춘 이유. 이어서 할 때 지운다
+        self._stop_heard = False  # 지금 제어 프로세스가 비상 정지를 알렸다
+        self._stop_unsaved = False  # 비상 정지를 아직 DB 에 적지 못했다. 적기 전에는 움직이지 않는다
         self.proxy: EgressProxy | None = None  # 시험용 Chrome 이 지나는 관문
         self._p: asyncio.subprocess.Process | None = None
         self._listener: asyncio.Task[None] | None = None
@@ -54,6 +58,9 @@ class HostClient:
 
     async def ready(self) -> "HostClient":
         """움직일 준비. 켜져 있는지 확인하고, 사용자가 손을 떼기를 기다린다."""
+        self.keep_stop()
+        if self._stop_unsaved:
+            raise UiError("EMERGENCY_STOP", "비상 정지로 멈췄습니다.")
         if not switched_on():
             raise UiError("WINDOWS_OFF", "Windows 제어가 꺼져 있습니다. 설정에서 켠 뒤 이어서 해 주세요.")
         if self.paused:
@@ -74,6 +81,7 @@ class HostClient:
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, limit=LINE,
             cwd=str(ROOT / "backend"), env=env, creationflags=NO_WINDOW,
         )  # fmt: skip
+        self._stop_heard = False
         self._listener = asyncio.create_task(self._listen(self._p))
         from app.tools.windows import folder
 
@@ -126,9 +134,21 @@ class HostClient:
         if event == "paused":
             self.paused = why
         else:  # 비상 정지. 모델의 답을 기다리는 중이라도 0.3초 안에 일꾼이 보고 멈춘다
+            self._stop_heard = self._stop_unsaved = True
+            self.keep_stop()
+
+    def keep_stop(self) -> None:
+        """들은 비상 정지를 앱 전체에 적는다. 적지 못하면 일꾼이 다시 부른다. 푸는 곳은 사용자의 화면뿐이다."""
+        if not self._stop_unsaved:
+            return
+        try:
             with write() as s:
                 put_setting(s, "emergency_stop", True)
                 put_setting(s, "windows_control", None)
+        except SQLAlchemyError:
+            log.exception("비상 정지를 적지 못했습니다. 적을 때까지 다시 합니다.")
+        else:
+            self._stop_unsaved = False
 
     def _send(self, **q: Any) -> None:
         if self.alive:
@@ -152,6 +172,8 @@ class HostClient:
             raise
         finally:
             del self._waiting[n]
+        if out.get("error") == "EMERGENCY_STOP" and not self._stop_heard:  # 알림을 놓쳤다
+            self._event("stopped", out["message"])
         if "error" in out:
             raise UiError(out["error"], out["message"], out.get("state"))
         return dict(out["ok"])

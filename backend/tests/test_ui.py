@@ -202,6 +202,26 @@ def test_only_possible_combinations_can_be_chosen(page, tmp_path):
     expect(picker.get_by_text("지금 고를 수 없음").first).to_be_visible()
     expect(picker.get_by_text("Sonnet 5.5")).to_have_count(0)
 
+    def only_claude(route):
+        r = route.fetch()
+        body = r.json() | {"auto": "k-exaone"}
+        for m in body["models"]:
+            m["blocker"] = (
+                {"code": "NO_KEY", "message": "EXAONE_API_KEY가 설정되지 않았습니다."}
+                if m["id"] == "k-exaone"
+                else None
+            )
+        route.fulfill(response=r, json=body)
+
+    page.route("**/api/models", only_claude)
+    page.reload()
+    form()
+    page.get_by_text("모델과 방식: 자동 (무료, 지금 쓸 수 없음)").click()
+    expect(
+        picker.get_by_text("유료인 Claude로 저절로 바꾸지 않습니다")
+    ).to_be_visible()  # 유료로 바뀌지 않는다고 알린다
+    page.unroute("**/api/models")
+
     page.route("**/api/models", connected)
     page.reload()
     form()

@@ -183,6 +183,46 @@ def in_view(o):
     return pane[1] <= middle < pane[1] + pane[3]
 
 
+def lineage(o, top):
+    """요소부터 top 까지, 안에서 밖으로."""
+    out = [o]
+    while o != top and (o := o.get_parent()) is not None:
+        out.append(o)
+    return out
+
+
+def cover(o, page):
+    """웹 화면에서 요소의 가운데를 덮고 있는 것과 그 이름. 덮이지 않았으면 None.
+
+    접근성 행동은 덮인 것에도 듣는다. 사람은 누를 수 없는 것을 누르면 떠 있는 알림을 건너뛰게 된다(2026-12-22 B15).
+    ponytail: 요소보다 네 배 넘게 큰 것만 덮개로 본다. 꾸민 확인란처럼 같은 크기의 장식을 겹쳐 둔 것은 누를 수 있다.
+    """
+    b, area = box(o), box(page)
+    x, y = (b[0] + b[2] // 2, b[1] + b[3] // 2) if b else (-1, -1)
+    if not holds(area, x, y):
+        return None  # 화면을 넘겨야 보이는 것
+    top = page.get_component_iface().get_accessible_at_point(x, y, Atspi.CoordType.SCREEN)
+    if top is None:
+        return None
+    mine, above = lineage(o, page), lineage(top, page)
+    if o in above or top in mine:
+        return None
+    above = [a for a in above if a not in mine]
+    if max((c[2] * c[3] for a in above if (c := box(a))), default=0) < 4 * b[2] * b[3]:
+        return None
+    named = [n for a in reversed(above) if (n := name_of(a) or squash(text_of(a, 0, PREVIEW)))]
+    return above[-1], named[0][:40] if named else "이름 없는 것"
+
+
+def page_of(o):
+    """요소가 든 웹 화면. 웹 화면이 아니면 None."""
+    found = None
+    while (o := o.get_parent()) is not None:
+        if o.get_role_name() == "document web":
+            found = o  # 화면 안의 화면(iframe)이면 바깥 것
+    return found
+
+
 def cell_text(c):
     if n := squash(c.get_name()) or squash(text_of(c, 0, PREVIEW)):
         return n
@@ -244,6 +284,18 @@ def elements(o, hidden=False, path=""):
         return
     if role == "scroll pane" and o.get_name() == "Places":
         return  # 저장·열기 창의 바로 가기 목록. 작업 폴더 밖으로 가는 길이라 보여 주지 않는다
+    if role == "document web" and shown:
+        found, over = [e for c in kids(o) for e in elements(c, hidden, path)], []
+        for x, d in found:
+            if d.get("actions") and (by := cover(x, o)):
+                d["covered_by"] = by[1]
+                over.append(by)
+        for x, d in found if over else ():
+            up = lineage(x, o)
+            if name := next((n for top, n in over if top in up), ""):
+                d["inside"] = name  # 이름만 알려 주면 어느 단추가 거기 든 것인지 모른다
+        yield from found
+        return
     if role in TABLES:
         for cell, name, columns, visible in rows(o, hidden):
             extra = {"columns": columns} if columns else {}
@@ -446,6 +498,8 @@ def ready(o, role, name):
         raise Fail("CHANGED", f"‘{name}’이었던 요소가 ‘{name_of(o)}’(으)로 바뀌었습니다.")
     if role == "password text" or (role == "text" and protected(o)):
         raise Fail("PROTECTED", "비밀번호나 인증 값을 적는 칸은 읽거나 쓰지 않습니다. 사용자가 직접 입력해야 합니다.")
+    if (page := page_of(o)) and (by := cover(o, page)):
+        raise Fail("COVERED", f"‘{name or role}’ 위를 ‘{by[1]}’이(가) 덮고 있어 누르지 않았습니다. 덮고 있는 것부터 읽고 처리하세요.")
 
 
 # ── 조작 ─────────────────────────────────────────────────────
@@ -757,7 +811,7 @@ def op_find(q):
     sig = observe()[3]
     hits = []
     for o, d in elements(active[1], hidden=True) if active else []:
-        body = " ".join([d["name"], d.get("text", ""), d.get("hint", ""), *map(str, d.get("columns", {}).values())])
+        body = " ".join([d["name"], d.get("text", ""), d.get("hint", ""), d.get("inside", ""), *map(str, d.get("columns", {}).values())])
         if want in body.lower() and role in (None, d["role"]):
             hits.append((o, d))
     n = remember(q["turn"], sig, hits[:20], found)

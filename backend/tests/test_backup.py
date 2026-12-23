@@ -104,6 +104,16 @@ def test_backup_then_restore(tmp_path):
     assert guard.carry_over() == 0
 
 
+def test_restoring_does_not_release_the_emergency_stop(tmp_path):
+    """멈추기 전에 만든 백업으로 되돌려도 멈춘 채로 있다. 푸는 것은 사용자가 화면에서 한다."""
+    file = backup.create(tmp_path / "b")
+    with write() as s:
+        put_setting(s, "emergency_stop", True)
+    backup.restore(file)
+    with read() as s:
+        assert get_setting(s, "emergency_stop") is True
+
+
 async def test_restored_approvals_are_asked_again(tmp_path):
     """기다리던 승인도, 막 승인한 것도 되살리지 않는다. 작업은 이어서 할 수 있는 상태로 멈춰 둔다."""
     waiting, approved = (make_task("덮어쓰기", caps=()) for _ in range(2))

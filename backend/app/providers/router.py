@@ -1,8 +1,9 @@
 """어떤 모델에게 맡길지 정하고 그 이유를 남긴다.
 
-고르는 규칙(사용자 지시, docs/adr/0008):
-- "자동"은 무료인 K-EXAONE 만 쓴다. 막히거나 점검을 통과하지 못해도 유료인 Claude 로 넘기지 않고 멈춰서 알린다.
-- Claude 는 사용자가 작업마다 직접 고를 때 쓴다. K-EXAONE 을 쓰지 않도록 설정한 사람만 "자동"이 Claude 다.
+고르는 규칙(사용자 지시, docs/adr/0008, 0010):
+- "자동"은 언제나 무료다. K-EXAONE 만 쓰고, 막히면 유료인 Claude 로 넘기지 않고 멈춰서 알린다.
+  K-EXAONE 을 연결하지 않고 Claude 만 허락했을 때도 같다. 아무것도 연결하지 않았으면 연습 모드다.
+- Claude 는 사용자가 직접 골랐을 때만 쓴다.
 - 데스크톱을 보는 방식(글, 그림)은 한 작업 안에서 바꾸지 않는다(docs/adr/0005).
 - K-EXAONE 의 도구 호출이 실제로 확인되기 전에는 자동으로 쓰지 않는다.
 """
@@ -83,12 +84,10 @@ def claude_blocker() -> Blocker | None:
 
 
 def auto_model(*, this_pc: bool = False) -> str:
-    """지금 "자동"이 맡길 모델. K-EXAONE 을 쓰지 않도록 설정하고 Claude 만 허락한 사람에게는 유료일 수 있다."""
-    ex = exaone_policy.blocker()
-    if this_pc or not (ex and ex.setup):
-        return EXAONE
-    cl = claude_blocker()
-    return PRACTICE if cl and cl.setup else get_config().claude_model_default
+    """지금 "자동"이 맡길 모델. 유료 모델은 돌려주지 않는다."""
+    ex, cl = exaone_policy.blocker(), claude_blocker()
+    nothing = ex and ex.setup and cl and cl.setup
+    return PRACTICE if nothing and not this_pc else EXAONE
 
 
 class ModelRouter:
@@ -126,7 +125,7 @@ class ModelRouter:
     def pick(self, task: Task, messages: list[dict[str, Any]], desktop_mode: str | None = None) -> Route:
         """desktop_mode 는 이 작업이 이미 쓰고 있는 데스크톱 방식이다. 시작할 때는 비어 있다.
 
-        "자동"은 무료인 모델만 고른다. 비용이 드는 모델은 사용자가 직접 골랐을 때만 쓴다(docs/adr/0008).
+        "자동"은 무료인 모델만 고른다. 비용이 드는 모델은 사용자가 직접 골랐을 때만 쓴다(docs/adr/0010).
         """
         screen = "gui" in task.capabilities
         want = (desktop_mode or task.screen_mode or None) if screen else None
@@ -137,17 +136,13 @@ class ModelRouter:
         model = auto_model(this_pc=this_pc)
         if model == PRACTICE:
             return self._route(model, "연결된 AI 모델이 없어 연습 모드로 움직입니다.", "vision" if screen else None)
-        if model != EXAONE:
-            if cl := claude_blocker():
-                raise Unavailable(cl.code, cl.message)
-            mode = want or (MODELS[model].desktop_mode if screen else None)
-            return self._route(model, "연결된 AI 모델이 Claude뿐입니다.", mode)
         if want == "vision":
             raise Unavailable(
                 "NEEDS_CLAUDE", "화면 그림으로 다루는 일은 유료인 Claude만 할 수 있습니다. 모델을 직접 골라 주세요."
             )
         if ex := exaone_policy.blocker():
-            raise Unavailable(ex.code, ex.message)
+            paid = " '자동'은 무료인 K-EXAONE만 씁니다. 유료인 Claude에게 맡기려면 모델을 직접 골라 주세요."
+            raise Unavailable(ex.code, ex.message + (paid if ex.setup else ""))
         if not exaone_policy.verified():
             raise Unavailable("EXAONE_UNVERIFIED", "설정에서 K-EXAONE ‘연결 확인’을 먼저 실행해 주세요.")
         if screen:

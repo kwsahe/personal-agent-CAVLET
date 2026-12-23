@@ -24,7 +24,7 @@ from pathlib import Path
 
 from app.host import win32
 from app.host.__main__ import program_of
-from run import HERE, LOGS, MEMORIES, ROOT, STUDIO, TEST, URL, call, prepare, put_away, serve, sql, tidy
+from run import HERE, LOGS, MEMORIES, ROOT, STUDIO, TEST, URL, call, may_start, prepare, put_away, serve, sql, tidy
 
 RAW = HERE / "raw"
 AREA = (1920, 1440)  # 찍는 자리. 화면의 왼쪽 위에서 시작한다
@@ -232,7 +232,7 @@ def run(key: str, page, hwnd: int, before: set[int]) -> dict:  # noqa: ANN001 pl
     return out
 
 
-def main(keys: list[str]) -> None:
+def main(keys: list[str], released: bool = False) -> None:
     os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(ROOT / ".browsers")
     from playwright.sync_api import sync_playwright
 
@@ -257,9 +257,12 @@ def main(keys: list[str]) -> None:
         with sync_playwright() as p:
             browser = p.chromium.launch()
             page = browser.new_page(viewport=VIEW, device_scale_factor=2, locale="ko-KR", timezone_id="Asia/Seoul")
+            may_start(call, released)
+            call("/api/settings", {"windows_control": True}, "PATCH")
             for k in keys:
-                call("/api/system/emergency-stop", {"active": False})
-                call("/api/settings", {"windows_control": True}, "PATCH")
+                if call("/api/system/status")["emergency_stop"]:
+                    print("비상 정지가 켜져 있어 여기서 멈춥니다.")
+                    break
                 r = run(k, page, hwnd, before)
                 if r["error_code"] in ("USER_INPUT", "USER_BUSY", "EMERGENCY_STOP"):
                     print("사용자가 PC를 쓰고 있어 여기서 멈춥니다.")
@@ -278,4 +281,7 @@ def main(keys: list[str]) -> None:
 
 
 if __name__ == "__main__":
-    curtain() if "--curtain" in sys.argv else main(sys.argv[1:] or list(GOALS))
+    if "--curtain" in sys.argv:
+        curtain()
+    else:
+        main([a for a in sys.argv[1:] if not a.startswith("--")] or list(GOALS), "--release-stop" in sys.argv)

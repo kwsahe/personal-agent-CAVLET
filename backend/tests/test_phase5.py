@@ -339,6 +339,29 @@ async def test_first_check_needs_every_condition(api, env):  # noqa: F811
     await refused(await api.post("/api/models/claude/console", json={"result": "match"}), 409, "NO_CHECK")
 
 
+async def test_a_paid_check_is_not_repeated_even_when_the_answer_is_wrong(ready, api, monkeypatch):  # noqa: F811
+    """답이 틀렸어도 돈은 나갔다. Console 과 맞춰 보기 전에는 다시 부르지 않는다."""
+    monkeypatch.setattr("app.api.system.claude_provider", lambda: Paid())  # '서울'이라고 답하지 않는다
+    r = (await ok(await api.post("/api/models/claude/check")))["claude"]["first_check"]
+    assert not r["ok"] and r["micro"] == last_call().actual_micro > 0
+    await refused(await api.post("/api/models/claude/check"), 409, "CHECK_WAITING")
+    await ok(await api.post("/api/models/claude/console", json={"result": "match"}))
+    await blocked("A02_FIRST", purpose="dev")  # 금액은 맞지만 연결은 아직 확인하지 못했다
+    monkeypatch.setattr("app.api.system.claude_provider", lambda: ready)
+    assert (await ok(await api.post("/api/models/claude/check")))["claude"]["first_check"]["ok"]
+
+
+async def test_a_check_with_an_unknown_bill_is_not_repeated(ready, api, monkeypatch):  # noqa: F811
+    lost = Paid(error=ProviderError("TIMEOUT", "답을 받지 못했습니다.", billing="unknown"))
+    monkeypatch.setattr("app.api.system.claude_provider", lambda: lost)
+    r = (await ok(await api.post("/api/models/claude/check")))["claude"]["first_check"]
+    assert not r["ok"] and last_call().status == "UNRECONCILED"
+    await refused(await api.post("/api/models/claude/check"), 409, "CHECK_WAITING")
+    guard.reconcile(last_call().id, 0)  # 비용 화면에서 Console 의 금액을 적었다
+    monkeypatch.setattr("app.api.system.claude_provider", lambda: ready)
+    assert (await ok(await api.post("/api/models/claude/check")))["claude"]["first_check"]["ok"]
+
+
 async def test_failed_check_may_be_tried_again(ready, api, monkeypatch):  # noqa: F811
     bad = Paid(error=ProviderError("NO_CREDIT", "크레딧이 부족합니다.", billing="none"))
     monkeypatch.setattr("app.api.system.claude_provider", lambda: bad)

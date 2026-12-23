@@ -6,7 +6,7 @@
 name: personal-agent
 services:
   sandbox:
-    image: personal-agent-sandbox:5
+    image: personal-agent-sandbox:6
     build: ./sandbox
     profiles: [build-only]
     network_mode: none

@@ -170,7 +170,7 @@ function Claude({ m, set, reload }: { m: Models; set: (m: Models) => void; reloa
           가장 저렴한 모델을 한 번만 불러 봅니다(1센트도 들지 않습니다). 앱이 계산한 요금이 Claude Console과 맞는지 확인하기
           전에는 유료 시험을 더 하지 않습니다.
           {c.first_check && <FirstCall r={c.first_check} set={set} />}
-          {!(c.first_check?.ok && c.first_check.console === "waiting") && (
+          {!(c.first_check?.micro != null && c.first_check.console === "waiting") && (
             <Act
               disabled={!!off}
               busy="불러 보는 중"
@@ -199,16 +199,17 @@ function Claude({ m, set, reload }: { m: Models; set: (m: Models) => void; reloa
 
 /** 첫 호출의 결과. 요금은 사람이 Claude Console 과 맞춰 본다. */
 function FirstCall({ r, set }: { r: FirstCheck; set: (m: Models) => void }) {
-  if (!r.ok)
-    return (
-      <p className="why-off">
-        {when(r.at)}: {r.error}
-      </p>
-    );
+  const error = !r.ok && (
+    <p className="why-off">
+      {when(r.at)}: {r.error}
+    </p>
+  );
+  if (r.micro == null) return error;
   const say = (result: FirstCheck["console"]) => async () =>
     set(await api<Models>("/api/models/claude/console", "POST", { result }));
   return (
     <>
+      {error}
       <dl className="facts">
         <div>
           <dt>답</dt>
@@ -233,13 +234,13 @@ function FirstCall({ r, set }: { r: FirstCheck; set: (m: Models) => void }) {
         </div>
         <div>
           <dt>앱이 계산한 요금</dt>
-          <dd>${((r.micro ?? 0) / 1_000_000).toFixed(6)}</dd>
+          <dd>${(r.micro / 1_000_000).toFixed(6)}</dd>
         </div>
       </dl>
       {r.console === "waiting" ? (
         <>
           <p>
-            <a href="https://platform.claude.com/usage" target="_blank" rel="noreferrer noopener">
+            <a href="https://platform.claude.com/spending/api-usage" target="_blank" rel="noreferrer noopener">
               Claude Console의 사용량 화면
             </a>
             에서 토큰과 금액이 같은지 봐 주세요. 늦게 나타날 수 있습니다. 그때까지는 ‘검증 대기’로 둡니다.

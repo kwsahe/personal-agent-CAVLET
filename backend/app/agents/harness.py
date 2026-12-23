@@ -485,17 +485,11 @@ class Runner:
             route = self.router.pick(self.task, self.cp["messages"], mode)
             if practice is False and route.practice:
                 raise Unavailable("MODEL_UNAVAILABLE", "이 작업을 하던 AI 모델의 연결이 꺼졌습니다.")
-            started_free = practice is not None and not self.cp.get("paid")
-            if started_free and route.provider.billable and self.task.model_choice == "auto":
-                raise Unavailable(
-                    "PAID_SWITCH",
-                    "무료로 시작한 일이라 유료인 Claude로 저절로 바꾸지 않았습니다. 모델을 직접 골라 주세요.",
-                )
         except Unavailable as e:
             if e.code == "COOLDOWN":  # 쉬는 시간이 정해져 있다. 끝나면 저절로 이어 간다
                 raise Stop("RETRY_WAIT", e.code, e.message, exaone_policy.state()["cooldown_until"]) from e
             raise Stop("PAUSED_POLICY", e.code, f"{e.message} 해결한 뒤 '이어서 하기'를 눌러 주세요.") from e
-        self.cp["practice"], self.cp["paid"] = route.practice, route.provider.billable
+        self.cp["practice"] = route.practice
         if self.gui and mode is None:
             self.cp["desktop_mode"] = route.desktop_mode
             self.tools = registry.for_task(self.task.kind, self.task.capabilities, route.desktop_mode)

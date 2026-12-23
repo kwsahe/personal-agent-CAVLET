@@ -7,17 +7,17 @@ import { EFFORT, usd, WAY } from "@/lib/words";
 export type Pick = { model: string; way: "" | keyof typeof WAY; effort: string };
 export const DEFAULT: Pick = { model: "auto", way: "", effort: "" };
 
-/** "자동"이 지금 무엇을 뜻하는지. 이 PC의 일은 늘 무료인 K-EXAONE이 맡는다. */
+/** "자동"이 지금 무엇을 뜻하는지. 언제나 무료이고, 이 PC의 일은 늘 K-EXAONE이 맡는다. */
 export function autoOf(models: Models, here = false) {
   const m = models.models.find((x) => (here ? x.provider === "exaone" : x.id === models.auto));
-  if (m?.paid)
-    return {
-      model: m,
-      label: "자동 (유료)",
-      note: `K-EXAONE을 쓰지 않도록 되어 있어 유료인 ${m.label}가 맡습니다. K-EXAONE을 켜면 다시 무료로 바뀝니다.`,
-    };
   if (m?.provider === "fake")
     return { model: m, label: "자동 (연습 모드)", note: "연결된 AI 모델이 없어 연습 모드로 움직입니다." };
+  if (m?.blocker)
+    return {
+      model: m,
+      label: "자동 (무료, 지금 쓸 수 없음)",
+      note: `${m.blocker.message} 유료인 Claude로 저절로 바꾸지 않습니다. 쓰려면 아래에서 직접 골라 주세요.`,
+    };
   return {
     model: m,
     label: "자동 (무료)",
