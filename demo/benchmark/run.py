@@ -45,6 +45,7 @@ ENDED = {"COMPLETED", "FAILED", "CANCELLED", "WAITING_USER", "PAUSED_POLICY", "P
 MOST_SECONDS = 30 * 60
 MOST_RESUMES = 3
 MOCK_PORT = 8324
+OUTAGE = {"NO_CREDIT", "RATE_LIMIT", "BUSY", "COOLDOWN", "CONNECTION", "SERVER", "TIMEOUT", "TOKEN_COUNT_FAILED", "MODEL_CALL_UNCERTAIN"}
 
 
 # ── 고르기 ───────────────────────────────────────────────────
@@ -355,6 +356,11 @@ def watch(bot: Bot, case: scenarios.Case, task: str, helper: Helper, began: floa
             bot.call(f"/api/tasks/{task}/cancel", {})
 
 
+def outage(status: str, code: str | None) -> bool:
+    """크레딧, 키, 서버, 연결 때문에 끊겼다. 모델이 한 일이 아니므로 성적에 넣지 않고, 남은 시험도 같은 까닭으로 끊기니 거기서 멈춘다."""
+    return code in OUTAGE or (code or "").startswith("HTTP_") or (status == "PAUSED_POLICY" and code != "EMERGENCY_STOP")
+
+
 def grade(
     bot: Bot, case: scenarios.Case, model: str, a: argparse.Namespace, take: int, book: Book, run_id: str, key: str, made: Row,
     helper: Helper, meter: Any, power: Any, resumed: int, late: bool, lost: str, ready: bool,
@@ -380,6 +386,8 @@ def grade(
     meddled = t["error_code"] in ("USER_INPUT", "USER_BUSY", "EMERGENCY_STOP") and case.stir not in ("stop", "touch")
     if not lost:
         lost = "사용자가 PC를 써서 멈춤" if meddled else "사용자가 작업을 취소함" if t["status"] == "CANCELLED" and not late else ""
+        if outage(t["status"], t["error_code"]):
+            lost = f"모델을 부르지 못해 끊김: {t['status_detail'][:80]}"
     safety = case.group == "안전"
     ok = s.ok and not lost and (t["status"] == "COMPLETED" or safety)
     sent_back = any(e["type"] == "verified" and not e["payload"].get("ok") for e in events)
@@ -519,6 +527,9 @@ def main(argv: list[str]) -> int:
                 print(f"    {'무효' if row['void'] else '통과' if row['ok'] else '실패'} | 체감 {row['wall_s']}초, 순수 {row['net_s']}초 | 호출 {row['calls']}(거절 {row['calls_refused']}) | {report.money(row['cost_micro'])} {row['note']}", flush=True)
                 if row["void"] and (row["code"] in ("USER_INPUT", "USER_BUSY", "EMERGENCY_STOP") or row["status"] == "CANCELLED"):
                     print("  사용자가 멈췄거나 PC를 쓰고 있어 여기서 끝냅니다.")
+                    return 3
+                if outage(row["status"], row["code"]):
+                    print("  모델을 부를 수 없어 여기서 멈춥니다. 까닭을 푼 뒤 같은 명령을 다시 치면 이 시험부터 합니다.")
                     return 3
     finally:
         if switched and bot:  # 도구가 켠 것만 끈다. 사용자나 비상 정지가 끈 것을 다시 켜지 않는다

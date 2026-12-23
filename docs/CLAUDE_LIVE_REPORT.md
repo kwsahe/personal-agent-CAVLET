@@ -26,10 +26,10 @@
 
 | 어디 | 무엇을 | 언제 보이나 |
 |---|---|---|
-| [Usage](https://platform.claude.com/spending/api-usage) | 이 비서의 작업 공간과 키, 모델 Haiku 5.5, 입력·출력 토큰이 화면과 같은지. 호출은 한 번뿐이어야 한다 | 보통 30분쯤 뒤. 더 늦을 수도 있다 |
+| [Usage](https://platform.claude.com/spending/api-usage) | 이 비서의 작업 공간과 키, 모델 Haiku 5.5, 입력·출력 토큰이 화면과 같은지. 호출은 한 번뿐이어야 한다 | 보통 30분쯤 뒤. 더 늦을 수도 있다. 화면 위의 갱신 시각(UTC)이 부른 시각보다 뒤인지 먼저 본다 |
 | [Cost](https://platform.claude.com/spending/cost) | 같은 날의 Haiku 5.5 비용 | 하루 단위다. 날짜는 UTC라 한국 시간 오전 9시에 바뀐다. 그날이 끝난 뒤에야 다 보일 수 있다 |
 
-이 한 번의 비용은 1센트보다 훨씬 작아서 Cost에는 $0.00으로 보일 수 있다. 그때는 Usage의 토큰 수가 같은지로 판단한다. 토큰이 같고 단가가 같으면 금액도 같다. 보이는 시각은 [공식 안내](https://platform.claude.com/docs/en/manage-claude/usage-cost-api)에서 옮겼고 이 계정에서 확인한 것은 아니다.
+이 한 번의 비용은 1센트보다 훨씬 작아서 Cost에는 $0.00으로 보일 수 있다. 그때는 Usage의 토큰 수가 같은지로 판단한다. 토큰이 같고 단가가 같으면 금액도 같다. 2026-12-23 14:15에 부른 것은 14:40에도 보이지 않았다. 그때 화면은 14:00(UTC 5:00)까지의 집계였다. 사용량이 없는 키는 Usage의 키 목록에 나오지 않는 것으로 보인다. 보이는 시각은 [공식 안내](https://platform.claude.com/docs/en/manage-claude/usage-cost-api)에서 옮겼다.
 
 "다릅니다"를 누르면 모든 유료 호출이 멈춘다. 비용 화면에서 확인하고 풀어야 다시 부를 수 있다. 같다고 하기 전에는 다른 개발 시험을 예산 단계에서 막는다(`A02_FIRST`).
 

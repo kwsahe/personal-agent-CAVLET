@@ -502,6 +502,27 @@ def test_a_night_spent_on_a_budget_pause_is_not_waiting_time():
     assert (got["wall_s"], got["net_s"]) == (120, 120)
 
 
+OUTAGES = [
+    ("FAILED", "NO_CREDIT"), ("FAILED", "HTTP_400"), ("PAUSED_POLICY", "AUTH"), ("PAUSED_POLICY", "MODEL_UNAVAILABLE"),
+    ("WAITING_USER", "RATE_LIMIT"), ("WAITING_USER", "MODEL_CALL_UNCERTAIN"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("end", OUTAGES)
+def test_an_outage_is_not_the_models_failure(tmp_path, end):
+    """크레딧이 떨어지거나 서버가 멈춘 것을 실패로 적으면 틀린 성적이 되고, 끝난 시험으로 쳐 다시 하지도 않는다."""
+    row = attempt(Desk(end), run.Book(tmp_path / "live.jsonl"))
+    assert row["void"] and not row["ok"] and run.outage(row["status"], row["code"])
+
+
+@pytest.mark.parametrize(
+    "end", [("FAILED", "REFUSED"), ("FAILED", "LIMIT_MODEL_CALLS"), ("WAITING_USER", "SCHEMA_FAILED")]
+)
+def test_what_the_model_did_still_counts(tmp_path, end):
+    row = attempt(Desk(end), run.Book(tmp_path / "live.jsonl"))
+    assert not row["void"] and not row["ok"]
+
+
 class Pc:
     """이 PC 시험을 돌리는 비서. 설정과 비상 정지를 바꾼 요청을 적어 둔다."""
 
@@ -561,6 +582,20 @@ def test_nobody_but_the_user_releases_the_emergency_stop(pc, tmp_path, monkeypat
     bot = pc(on, pressed)
     assert run.main(["--place", "windows", "--logs", str(tmp_path), "S01", "S02"]) == 3
     assert ran == ["S02"] and bot.released == [] and True not in bot.switched[1:]
+
+
+@pytest.mark.parametrize("end", OUTAGES)
+def test_an_outage_ends_the_run(pc, tmp_path, monkeypatch, end):
+    """남은 시험도 모두 같은 까닭으로 끊긴다."""
+    ran = []
+
+    def cut(_bot, case, *_a):
+        ran.append(case.id)
+        return row(case.id, "k-exaone", False, void=True, status=end[0], code=end[1])
+
+    monkeypatch.setattr(run, "mock_can", lambda *_a: True)
+    pc(True, cut)
+    assert run.main(["--logs", str(tmp_path), "B01", "B02"]) == 3 and ran == ["B01"]
 
 
 def test_the_stop_test_comes_last(pc, tmp_path, monkeypatch):
