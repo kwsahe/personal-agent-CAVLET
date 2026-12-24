@@ -1,6 +1,7 @@
 """K-EXAONE Computer Use: 글로 다루는 가상 데스크톱. 모델은 가짜, 컨테이너 시험의 프로그램은 진짜다."""
 
 import json
+import time
 
 import pytest
 
@@ -670,6 +671,62 @@ async def test_closing_a_dialog_is_not_reported_as_a_failure(hand):
         r = await h("press_key", key="Return")
         assert r["ok"] and r["changed"], (n, r.get("error"), r.get("message"))
         assert r["state"]["active_window"]["title"] == f"/work/글{n}.txt - Mousepad"
+
+
+def losing(monkeypatch, times):
+    """요청마다 화면을 읽을 때 요소가 times 번 사라진 것처럼 만든다."""
+    real, code = (
+        gui.Desktop.exec,
+        (
+            "import importlib.util as i\n"
+            "s = i.spec_from_file_location('ui', '/usr/local/bin/ui.py'); u = i.module_from_spec(s); s.loader.exec_module(u)\n"
+            f"left, real = [{times}], u.windows\n"
+            "def windows():\n"
+            "    if left[0]:\n"
+            "        left[0] -= 1\n"
+            "        raise u.GLib.Error('object /org/a11y/atspi/accessible/595 does not exist')\n"
+            "    return real()\n"
+            "u.windows = windows; u.main()"
+        ),
+    )
+
+    async def execute(self, *cmd, **kw):
+        return await real(self, *(("python3", "-c", code) if cmd[-1].endswith("/ui.py") else cmd), **kw)
+
+    monkeypatch.setattr(gui.Desktop, "exec", execute)
+
+
+@needs_docker
+@pytest.mark.gui
+async def test_an_element_vanishing_while_reading_does_not_stop_the_action(hand, monkeypatch):
+    """2026-12-24 비교 시험: 저장 창을 읽는 사이 요소가 사라지면, 누르지도 않고 '답하지 않습니다'로 끝났다."""
+    h = hand
+    await h("launch_application", application="editor")
+    losing(monkeypatch, 1)
+    r = await h("set_text", element_id=h.id("text"), text="첫 글")
+    assert r["ok"], r
+    r = await h("press_key", key="ctrl+Home")
+    r = await h("press_key", key="Return")
+    assert r["ok"] and (await h("read_text", element_id=h.id("text")))["text"] == "\n첫 글"  # 키는 한 번만 눌렸다
+    await h("refresh_state")
+    r = await save_as(h, "사라짐.txt")
+    assert r["ok"] and r["state"]["active_window"]["title"] == "/work/사라짐.txt - Mousepad", r
+
+
+@needs_docker
+@pytest.mark.gui
+async def test_a_program_that_never_answers_is_reported_without_acting(hand, monkeypatch):
+    """끝내 읽지 못하면 누르지 않고 알린다. 다시 읽기를 끝없이 하지 않는다."""
+    h = hand
+    await h("launch_application", application="editor")
+    await h("set_text", element_id=h.id("text"), text="그대로")
+    with monkeypatch.context() as m:
+        losing(m, 10_000)
+        began = time.monotonic()
+        r = await h("press_key", key="Return")
+        assert r["error"] == "UI_NO_ANSWER" and time.monotonic() - began < 15
+    await h("refresh_state")
+    assert (await h("read_text", element_id=h.id("text")))["text"] == "그대로"
 
 
 @needs_docker

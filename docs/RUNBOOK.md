@@ -128,7 +128,7 @@ K-EXAONE은 화면을 그림이 아니라 단추와 입력 칸의 목록으로 �
 비서를 끄고 이 폴더를 지우면 됩니다. 아래 두 가지는 폴더 밖에 있습니다.
 
 ```powershell
-docker image rm personal-agent-sandbox:6
+docker image rm personal-agent-sandbox:7
 ```
 
 `%USERPROFILE%\.personal-agent`에는 누적 지출 기록만 있습니다. 다시 설치해 같은 Claude 예산을 계속 쓸 생각이라면 남겨 두세요.
