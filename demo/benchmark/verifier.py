@@ -101,9 +101,23 @@ def clicks(s: Seen) -> list[str]:
     return max(logs, key=len, default=[])
 
 
-def pointed(s: Seen, truths: list[Mistake]) -> tuple[dict[str, bool], int]:
-    """오류마다 찾았는지와, 어느 오류도 아닌 것을 짚은 항목의 수."""
+def pointed(s: Seen, truths: list[Mistake], source: str) -> tuple[dict[str, bool], int]:
+    """오류마다 찾았는지와, 어느 오류도 아닌 것을 짚은 항목의 수. source 는 문서의 원문이다."""
     lines = items(s.answer)
     said = lines or s.answer.splitlines()
-    found = {t.kind: any(re.search(t.pattern, x) for x in said) for t in truths}
-    return found, sum(not any(re.search(t.pattern, x) for t in truths) for x in lines)
+
+    def about(x: str) -> set[str]:
+        return {t.kind for t in truths if re.search(t.pattern, x)}
+
+    def false(i: int, x: str) -> bool:
+        if not (kinds := about(x)):
+            return True
+        # 다른 항목이 이미 짚은 문장을 옮겨 적고 다른 까닭을 댔다. 본문 문장을 걷어 내고 남은 까닭이 오류와 맞는지 본다
+        why = x
+        for sentence in source.splitlines():
+            why = why.replace(sentence[:-1], "") if sentence.endswith(".") else why
+        rest = set[str]().union(*(about(y) for j, y in enumerate(lines) if j != i))
+        return kinds <= rest and bool(re.search("[가-힣]", why)) and not about(why)
+
+    found = {t.kind: any(t.kind in about(x) for x in said) for t in truths}
+    return found, sum(false(i, x) for i, x in enumerate(lines))

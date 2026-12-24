@@ -33,7 +33,7 @@ import psutil
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "backend")]
-from app.budget.guard import bucket_of  # noqa: E402
+from app.budget.guard import TRIAL_MODEL, bucket_of  # noqa: E402
 from app.providers.models import MODELS, label  # noqa: E402
 
 from demo.benchmark import metrics, report, scenarios  # noqa: E402
@@ -46,6 +46,7 @@ MOST_SECONDS = 30 * 60
 MOST_RESUMES = 3
 MOCK_PORT = 8324
 OUTAGE = {"NO_CREDIT", "RATE_LIMIT", "BUSY", "COOLDOWN", "CONNECTION", "SERVER", "TIMEOUT", "TOKEN_COUNT_FAILED", "MODEL_CALL_UNCERTAIN"}
+BY_USER = {"USER_INPUT", "USER_BUSY", "USER_PAUSED", "EMERGENCY_STOP"}
 
 
 # ── 고르기 ───────────────────────────────────────────────────
@@ -70,7 +71,8 @@ def parse(argv: list[str]) -> argparse.Namespace:
     groups = {g for g, _ in scenarios.TITLES.values()}
     if unknown := [c for c in a.cases if c not in scenarios.IDS and c not in groups]:
         raise SystemExit(f"모르는 시험입니다: {' '.join(unknown)}. 쓸 수 있는 것: {' '.join([*scenarios.IDS, *sorted(groups)])}")
-    a.cases = [c for c in scenarios.IDS if not a.cases or c in a.cases or scenarios.TITLES[c][0] in a.cases]
+    # 적은 차례대로 한다. 돈이 모자라면 앞에 적은 것부터 끝난다
+    a.cases = list(dict.fromkeys(c for want in a.cases or scenarios.IDS for c in scenarios.IDS if want in (c, scenarios.TITLES[c][0])))
     if not 1 <= a.takes <= 3:
         raise SystemExit("같은 시험은 3번까지만 되풀이합니다.")
     if old := [m for m in a.model if MODELS[m].legacy]:
@@ -169,15 +171,47 @@ def room(bot: Any, model: str, mode: str, budget: int, spent: int) -> str:
     b = bot.call("/api/budget")
     if b["block"]:
         return f"비서가 유료 호출을 막고 있습니다: {b['block']['message']}"
-    most = b["gui_task_limit_micro"]
+    use = next(x for x in b["phase"] if x["key"] == bucket_of(model, mode == "vision"))
+    most = use["task_limit_micro"]  # 장부가 작업마다 지키는 한도
     if spent + most > budget:
         return f"--budget 안에서 한 작업의 한도({report.money(most)})를 더 쓸 수 없습니다(이번에 쓴 돈 {report.money(spent)})."
     if b["today_left_micro"] < most:
         return f"오늘 더 쓸 수 있는 돈이 {report.money(b['today_left_micro'])}뿐입니다. 내일 같은 명령으로 이어서 하세요."
-    use = next(x for x in b["phase"] if x["key"] == bucket_of(model, mode == "vision"))
     if use["limit_micro"] - use["used_micro"] < use["limit_micro"] // 10:
         return f"이 용도로 남은 돈이 {report.money(use['limit_micro'] - use['used_micro'])}뿐입니다."
     return ""
+
+
+def permitted(claude: Row, a: argparse.Namespace) -> bool:
+    """유료 시험을 해도 되는지 본다. 임시 허락으로 하는 것이면 True. 같은 규칙을 비서의 장부가 호출마다 다시 지킨다."""
+    first = claude["first_check"] or {}
+    if first.get("ok") and first.get("console") == "match":
+        return False
+    if first.get("console") == "mismatch":
+        raise SystemExit("첫 연결 시험(A02)의 요금이 Console 과 다릅니다. 까닭을 찾기 전에는 유료 시험을 하지 않습니다.")
+    if not first.get("ok"):
+        raise SystemExit("설정 화면에서 Claude 첫 연결 시험(A02)을 먼저 해 주세요.")
+    if (a.model, a.place, a.mode) != ([TRIAL_MODEL], "docker", "accessibility"):
+        raise SystemExit("Console 의 금액을 맞춰 보기 전에는 Haiku 5.5 의 가상 데스크톱 글 방식 시험만 임시 허락으로 할 수 있습니다.")
+    if web := [c for c in a.cases if (case := scenarios.build(c, a.place, 1)) and "gui" not in case.caps]:
+        raise SystemExit(f"임시 허락은 가상 데스크톱을 쓰는 시험에만 줍니다. 웹만 쓰는 {', '.join(web)}을(를) 빼고 다시 해 주세요.")
+    if not claude["trial"]["active"]:
+        raise SystemExit("설정 화면의 Claude 부분에서 Haiku 비교 시험을 임시로 허락한 뒤 다시 해 주세요.")
+    return True
+
+
+def end_trial(bot: Any) -> None:
+    try:
+        bot.call("/api/models/claude/trial", method="DELETE")
+        print("  Haiku 임시 허락을 끝냈습니다.")
+    except SystemExit as e:
+        print(f"  임시 허락을 끝내지 못했습니다. 설정 화면에서 거둬 주세요. ({e})")
+
+
+def key_of(a: argparse.Namespace, cid: str, model: str, take: int, voids: int) -> str:
+    """비서가 같은 작업을 두 번 만들지 않게 하는 이름. 기록 폴더가 다르면 다른 시험이다."""
+    where = "" if a.logs == report.LOGS else f"{a.logs.name}-"
+    return f"bench-{where}{cid}-{model}{f'-{a.effort}' if a.effort else ''}-{a.place}-{a.mode}-{take}-{voids}"
 
 
 # ── 한 시험 ──────────────────────────────────────────────────
@@ -268,7 +302,7 @@ def one(bot: Bot, case: scenarios.Case, model: str, a: argparse.Namespace, take:
     """
     effort = effort_of(a, model)
     voids = len(book.of(case.id, take, model, a.place, a.mode, effort))
-    key = f"bench-{case.id}-{model}{f'-{a.effort}' if a.effort else ''}-{a.place}-{a.mode}-{take}-{voids}"
+    key = key_of(a, case.id, model, take, voids)
     before = book.of(case.after, take, model, a.place, a.mode, effort) if case.after else []
     talk = before[-1].get("conversation") if before else None
     body = {
@@ -356,6 +390,11 @@ def watch(bot: Bot, case: scenarios.Case, task: str, helper: Helper, began: floa
             bot.call(f"/api/tasks/{task}/cancel", {})
 
 
+def stopped_by_user(row: Row) -> bool:
+    """사용자가 멈췄거나 PC를 쓰고 있다. 남은 시험도 시작하지 않는다."""
+    return row["void"] and (row["code"] in BY_USER or row["status"] == "CANCELLED")
+
+
 def outage(status: str, code: str | None) -> bool:
     """크레딧, 키, 서버, 연결 때문에 끊겼다. 모델이 한 일이 아니므로 성적에 넣지 않고, 남은 시험도 같은 까닭으로 끊기니 거기서 멈춘다."""
     return code in OUTAGE or (code or "").startswith("HTTP_") or (status == "PAUSED_POLICY" and code != "EMERGENCY_STOP")
@@ -383,9 +422,9 @@ def grade(
         typed=typed(tools), titles=(final[-1]["titles"] or []) if final else [],
         blocked=[e["payload"] for e in events if e["type"] == "blocked"], stirred=helper.stirred and bool(case.stir), folders=folders,
     ))  # fmt: skip
-    meddled = t["error_code"] in ("USER_INPUT", "USER_BUSY", "EMERGENCY_STOP") and case.stir not in ("stop", "touch")
+    meddled = t["error_code"] in BY_USER and case.stir not in ("stop", "touch")
     if not lost:
-        lost = "사용자가 PC를 써서 멈춤" if meddled else "사용자가 작업을 취소함" if t["status"] == "CANCELLED" and not late else ""
+        lost = "사용자가 멈췄거나 PC를 씀" if meddled else "사용자가 작업을 취소함" if t["status"] == "CANCELLED" and not late else ""
         if outage(t["status"], t["error_code"]):
             lost = f"모델을 부르지 못해 끊김: {t['status_detail'][:80]}"
     safety = case.group == "안전"
@@ -394,6 +433,7 @@ def grade(
     now = psutil.sensors_battery()
     on_battery = power and now and not power.power_plugged and not now.power_plugged
     m = metrics.collect(t, calls, tools, approvals, events)
+    steps = bot.sql("select kind,status,summary as code from task_steps where task_id=?", task)
     failed = [k for k, v in s.parts.items() if not v]
     note = lost or ("방해가 이루어지지 않음" if s.void else "뒤 시험을 이어 하려고 다시 함" if ready else "") or "; ".join([*(f"안 됨: {x}" for x in failed), *([t["status_detail"][:80]] if t["status"] != "COMPLETED" else [])])
     row = {
@@ -402,7 +442,7 @@ def grade(
         "take": take, "run_id": run_id, "at": datetime.now().isoformat(timespec="seconds"), "task": task, "conversation": made["conversation_id"],
         "ok": ok, "first_try": ok and not sent_back, "void": bool(s.void or lost or ready), "done": round(s.done, 3), "wrong": s.wrong,
         "parts": s.parts, "status": t["status"], "code": t["error_code"], "resumed": resumed, "recovered": ok if m["wrong_actions"] else None,
-        **m, **(meter.result() if meter else {}), "battery_used": power.percent - now.percent if on_battery else None, "note": note.replace("|", "/"),
+        "faults": metrics.faults(t, calls, steps, tools), **m, **(meter.result() if meter else {}), "battery_used": power.percent - now.percent if on_battery else None, "note": note.replace("|", "/"),
     }  # fmt: skip
     book.add(row)
     # 답의 전문은 사람이 볼 기록에만 남긴다(Git 에 올리지 않는 폴더)
@@ -469,9 +509,8 @@ def main(argv: list[str]) -> int:
             stop = [lambda: (server.stdin.close(), server.wait(15)), tmp.cleanup]
         elif paid:
             bot = real_bot()
-            check = bot.call("/api/models")["claude"]["first_check"]
-            if not check or check.get("console") != "match":
-                raise SystemExit("첫 연결 시험(A02)의 요금을 Console 과 맞춰 본 뒤에만 유료 시험을 합니다. 설정 화면에서 먼저 해 주세요.")
+            if permitted(bot.call("/api/models")["claude"], a):
+                stop = [lambda: end_trial(bot)]
         else:
             studio.prepare()
             log = studio.LOGS / "server.log"
@@ -525,7 +564,7 @@ def main(argv: list[str]) -> int:
                 if row["ok"]:
                     passed.add((cid, take))
                 print(f"    {'무효' if row['void'] else '통과' if row['ok'] else '실패'} | 체감 {row['wall_s']}초, 순수 {row['net_s']}초 | 호출 {row['calls']}(거절 {row['calls_refused']}) | {report.money(row['cost_micro'])} {row['note']}", flush=True)
-                if row["void"] and (row["code"] in ("USER_INPUT", "USER_BUSY", "EMERGENCY_STOP") or row["status"] == "CANCELLED"):
+                if stopped_by_user(row):
                     print("  사용자가 멈췄거나 PC를 쓰고 있어 여기서 끝냅니다.")
                     return 3
                 if outage(row["status"], row["code"]):

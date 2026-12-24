@@ -1,5 +1,6 @@
 """벤치마크 도구. 채점과 기록이 맞는지 본다. 실제 모델은 부르지 않고, 끝까지 돌리는 시험도 모의 모델을 쓴다."""
 
+import contextlib
 import csv
 import inspect
 import json
@@ -181,6 +182,22 @@ def test_document_mistakes_are_counted_both_ways():
     assert all(t.sample in text for t in truths)  # 문서에 정말 있는 오류다
 
 
+def test_a_false_claim_about_a_sentence_already_pointed_at_is_counted():
+    """실제 시험에서 '마침표가 없다'는 틀린 지적이, 다른 까닭으로 이미 짚은 문장을 옮겨 적었다는 이유로 맞은 것이 됐다."""
+    case = scenarios.build("B13", "docker", 2)
+    lines = [f"{i}. “{t.sample}” 이 틀렸습니다." for i, t in enumerate(case.data["truths"], 1)]
+    line = next(x for x in case.files["행사보고.txt"].splitlines() if x.startswith("설문에서"))
+    lines[-1] = f'5. "{line}" → 아래 표의 "다시 오겠다 | 71%"와 맞지 않아요.'  # 표를 근거로 옮겨 적은 것은 까닭이다
+
+    def check(sixth):
+        return case.check(seen("\n".join([*lines, f"6. {sixth}"])))
+
+    false = check(f'"{line[:-1]}" → 문장 끝에 마침표가 없어요.')
+    assert false.wrong == 1 and not false.ok and false.done == 1
+    assert check(f'"{line}" → 표에는 71%라고 적혀 있습니다.').ok  # 한 가지 오류를 둘로 나눠 적은 것은 잘못이 아니다
+    assert check(f'"{line}"').ok  # 까닭 없이 옮겨 적기만 한 것도
+
+
 def test_layout_mistakes_need_the_right_section():
     case = scenarios.build("B17", "docker", 1)
     bad, fine = case.data["bad"], case.data["fine"]
@@ -268,7 +285,62 @@ def test_paid_calls_keep_tokens_and_money():
     assert m["response_models"] == ["m-1"]
 
 
+def test_failures_are_sorted_by_kind():
+    """무엇이 막혔는지 나눠 적는다. 모델이 못한 것과 우리 코드나 서버의 문제를 섞지 않는다."""
+    calls = [
+        call(3, 1000, "RELEASED", paid=True), call(5, 1000, paid=True, stop_reason="max_tokens"),
+        call(7, 1000, paid=True, stop_reason="schema_enforcement_failed"), call(9, 1000, "UNRECONCILED", paid=True),
+    ]  # fmt: skip
+    failed = ["AUTH", "HTTP_400", "TIMEOUT", "HTTP_529", "RATE_LIMIT", "CONNECTION", "이름 모를 오류"]
+    steps = [{"kind": "model", "status": "FAILED", "code": c} for c in failed]
+    steps.append({"kind": "model", "status": "DONE", "code": "end_turn"})
+    tools = [{"tool": "a", "status": s, "error_code": c, "created_at": at(1), "updated_at": at(1)}
+             for s, c in (("FAILED", "BAD_INPUT"), ("FAILED", "STALE_ELEMENT"), ("DONE", None))]  # fmt: skip
+    silent = {"role": "assistant", "content": [{"type": "thinking", "thinking": ""}]}
+    spoke = {"role": "assistant", "content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": "네"}]}
+    task = TASK | {"checkpoint": {"messages": [silent, spoke, {"role": "user", "content": "글"}]}}
+    assert metrics.faults(task, calls, steps, tools) == {
+        "API 인증": 1, "모델 호환성": 1, "API 시간 초과": 1, "서버 혼잡": 2, "연결 끊김": 1, "그 밖": 1,
+        "토큰 부족": 1, "JSON Schema": 1, "비용 계산": 1, "도구 호출": 2, "Thinking 응답": 1,
+    }  # fmt: skip
+    assert metrics.faults(TASK, [call(3, 1000)], [], []) == {}
+
+
+def test_a_cost_block_is_a_cost_fault():
+    assert metrics.faults(TASK | {"error_code": "BUDGET_HOLD"}, [], [], []) == {"비용 계산": 1}
+
+
 # ── 보고서 ───────────────────────────────────────────────────
+
+
+def test_a_new_round_is_compared_on_its_own():
+    """환경이 달라진 뒤의 기록은 지난 성적과 합치지 않는다."""
+    old = [row("B01", "k-exaone", False, wall_s=999)]
+    new = [
+        row("B01", "k-exaone", True, wall_s=20, round="phase52"), row("B03", "k-exaone", True, wall_s=40, round="phase52"),
+        row("B01", "claude-haiku-5-5", True, wall_s=10, micro=2000, round="phase52"),
+        row("B03", "claude-haiku-5-5", False, wall_s=30, micro=4000, first_try=False, round="phase52"),
+        row("B15", "claude-haiku-5-5", True, wall_s=70, micro=9000, round="phase52"),
+    ]  # fmt: skip
+    text = report.duel(new)
+    table = {
+        x.split("|")[1].strip(): [c.strip() for c in x.split("|")[2:4]] for x in text.splitlines() if x.startswith("|")
+    }
+    assert table["항목"] == ["K-EXAONE 2.5", "Claude Haiku 5.5"]
+    assert table["공통 시험 수"] == ["2", "2"]  # B15 는 한쪽만 했으므로 뺀다
+    assert table["최종 성공률"] == ["2/2", "1/2"]
+    assert table["평균 작업 시간(초)"] == ["30", "20"]
+    assert table["작업당 평균 비용"] == ["$0.000000", "$0.003000"]
+    assert table["한국어 문서 품질(B03·B04·B14에서 채운 조건)"] == ["100%", "50%"]
+    busy = [
+        row("B01", "k-exaone", True, calls=13, calls_refused=4),
+        row("B01", "claude-haiku-5-5", True, micro=1000, cost_unknown_calls=1),
+    ]
+    text = report.duel(busy)
+    assert "| 평균 호출 횟수(거절 제외) | 9.0 | 3.0 |" in text and "| $0.001000 + 미확정 |" in text
+    whole = report.render([*old, *new])
+    first, second = whole.split("Phase 5.2", 1)
+    assert "999" in first and "999" not in second.split("### 미실행")[0]
 
 
 def row(case, model, ok, *, micro=0, kind="live", take=1, **kw):
@@ -325,10 +397,12 @@ def test_a_test_the_model_cannot_do_is_not_called_not_run():
 
 def test_csv_has_one_line_per_run(tmp_path):
     out = tmp_path / "r.csv"
-    report.write_csv([row("B01", "k-exaone", True), row("B01", "k-exaone", True, kind="mock")], out)
+    counted = row("B01", "k-exaone", True, kind="mock", faults={"도구 호출": 2})
+    report.write_csv([row("B01", "k-exaone", True), counted, counted | {"faults": {}}], out)
     with out.open(encoding="utf-8-sig", newline="") as f:
         rows = list(csv.DictReader(f))
-    assert [r["kind"] for r in rows] == ["live", "mock"]
+    assert [r["kind"] for r in rows] == ["live", "mock", "mock"]
+    assert [r["faults"] for r in rows] == ["", "도구 호출 2", "없음"]  # 세지 않은 것과 없는 것은 다르다
 
 
 def test_only_the_marked_part_of_the_document_changes(tmp_path):
@@ -371,8 +445,8 @@ class Bot:
     def call(self, path, body=None, method=None, key=None):
         if path == "/api/budget":
             return self.budget | {"phase": [
-                {"key": "haiku", "used_micro": 0, "limit_micro": 500_000},
-                {"key": "vision", "used_micro": 1_400_001, "limit_micro": 1_500_000},
+                {"key": "haiku", "used_micro": 0, "limit_micro": 500_000, "task_limit_micro": 50_000},
+                {"key": "vision", "used_micro": 1_400_001, "limit_micro": 1_500_000, "task_limit_micro": 500_000},
             ], "block": None}  # fmt: skip
         raise AssertionError(path)
 
@@ -486,8 +560,10 @@ def test_running_out_of_the_task_budget_is_a_failure_not_a_pause(tmp_path):
     assert row and not row["ok"] and not row["void"] and "resume" not in desk.asked
 
 
-def test_a_task_the_user_cancelled_does_not_count_against_the_model(tmp_path):
-    assert attempt(Desk(("CANCELLED",)), run.Book(tmp_path / "live.jsonl"))["void"]
+@pytest.mark.parametrize("end", [("CANCELLED",), ("WAITING_USER", "USER_PAUSED")])
+def test_a_task_the_user_stopped_does_not_count_against_the_model(tmp_path, end):
+    r = attempt(Desk(end), run.Book(tmp_path / "live.jsonl"))
+    assert r["void"] and run.stopped_by_user(r)
 
 
 def test_a_night_spent_on_a_budget_pause_is_not_waiting_time():
@@ -670,9 +746,10 @@ def test_paid_runs_stop_before_any_limit_could_be_crossed():
     """넘을 수 있으면 시작하지 않는다. 1,400,001 처럼 용도별 상한이 거의 찼을 때도 같다."""
     bot = Bot()
     assert run.room(bot, "claude-haiku-5-5", "accessibility", 1_000_000, 0) == ""
-    assert "--budget" in run.room(bot, "claude-haiku-5-5", "accessibility", 1_000_000, 600_000)
+    assert run.room(bot, "claude-haiku-5-5", "accessibility", 500_000, 440_000) == ""  # 시험 하나는 $0.05 까지만 쓴다
+    assert "--budget" in run.room(bot, "claude-haiku-5-5", "accessibility", 500_000, 450_001)
     assert "용도" in run.room(bot, "claude-haiku-5-5", "vision", 1_000_000, 0)
-    bot.budget["today_left_micro"] = 100_000
+    bot.budget["today_left_micro"] = 40_000
     assert "오늘" in run.room(bot, "claude-haiku-5-5", "accessibility", 1_000_000, 0)
     assert run.room(bot, "k-exaone", "accessibility", 0, 0) == ""
 
@@ -710,6 +787,79 @@ def test_a_torn_last_line_does_not_lose_the_record(tmp_path):
     assert [r["case"] for r in book.rows] == ["B01"]
     book.add(row("B02", "k-exaone", True))
     assert [r["case"] for r in run.Book(p).rows] == ["B01", "B02"]
+
+
+def test_tests_run_in_the_order_given():
+    """기본 시험을 먼저 하고 돈이 남으면 더 한다."""
+    assert run.parse(["B15", "1차"]).cases == ["B15", "B01", "B02", "B03", "B04", "B14"]
+    assert run.parse(["B01", "1차"]).cases == ["B01", "B02", "B03", "B04", "B14"]
+    assert run.parse([]).cases == list(scenarios.IDS)
+
+
+def test_a_separate_round_asks_for_new_tasks(tmp_path):
+    """기록 폴더를 따로 두면 비서에 남은 지난 작업을 다시 받지 않는다."""
+    a = run.parse(["--logs", str(tmp_path / "phase52"), "B01"])
+    b = run.parse(["B01"])
+    keys = [run.key_of(x, "B01", "k-exaone", 1, 0) for x in (a, b)]
+    assert keys == [
+        "bench-phase52-B01-k-exaone-docker-accessibility-1-0",
+        "bench-B01-k-exaone-docker-accessibility-1-0",
+    ]
+
+
+HAIKU = ["--live", "--model", "claude-haiku-5-5", "--budget", "0.5"]
+
+
+@pytest.mark.parametrize(
+    ("check", "trial", "argv", "why"),
+    [
+        (None, False, HAIKU, "첫 연결"),
+        ("waiting", False, HAIKU, "임시로 허락"),
+        ("mismatch", True, HAIKU, "다릅니다"),
+        ("waiting", True, [*HAIKU, "--mode", "vision"], "글 방식"),
+        ("waiting", True, [*HAIKU, "--place", "windows", "--allow-mouse"], "글 방식"),
+        ("waiting", True, [*HAIKU, "--model", "claude-sonnet-5-6"], "글 방식"),
+    ],
+)
+def test_a_trial_covers_only_haiku_by_text_in_the_sandbox(check, trial, argv, why):
+    claude = {"first_check": check and {"ok": True, "console": check}, "trial": {"active": trial}}
+    with pytest.raises(SystemExit) as e:
+        run.permitted(claude, run.parse([*argv, "B01"]))
+    assert why in str(e.value)
+
+
+def test_a_checked_bill_needs_no_trial():
+    claude = {"first_check": {"ok": True, "console": "match"}, "trial": {"active": False}}
+    assert run.permitted(claude, run.parse([*HAIKU, "--model", "claude-sonnet-5-6", "B01"])) is False
+    waiting = {"first_check": {"ok": True, "console": "waiting"}, "trial": {"active": True}}
+    assert run.permitted(waiting, run.parse([*HAIKU, "B01"])) is True
+    with pytest.raises(SystemExit, match="B07"):  # 웹만 쓰는 시험은 장부가 막으므로 시작하기 전에 알려 준다
+        run.permitted(waiting, run.parse([*HAIKU, "B01", "B07"]))
+
+
+@pytest.mark.parametrize("breaks", [False, True])
+def test_the_trial_ends_with_the_run(pc, tmp_path, monkeypatch, breaks):
+    """시험이 끝나거나 끊기면 허락도 끝난다. 다음에 또 하려면 사용자가 다시 허락한다."""
+    asked = []
+
+    class Real(Pc):
+        def call(self, path, body=None, method=None, key=None):
+            asked.append((method or "", path))
+            if path == "/api/models":
+                return {"claude": {"first_check": {"ok": True, "console": "waiting"}, "trial": {"active": True}}}
+            return super().call(path, body, method, key)
+
+    def one(*_a):
+        if breaks:
+            raise KeyboardInterrupt
+        return row("B01", "claude-haiku-5-5", True)
+
+    monkeypatch.setattr(run, "one", one)
+    monkeypatch.setattr(run, "room", lambda *_a: "")
+    monkeypatch.setattr(run, "real_bot", lambda: Real(True))
+    with pytest.raises(KeyboardInterrupt) if breaks else contextlib.nullcontext():
+        run.main([*HAIKU, "--logs", str(tmp_path), "B01"])
+    assert asked[-1] == ("DELETE", "/api/models/claude/trial")
 
 
 # ── 끝까지 ───────────────────────────────────────────────────

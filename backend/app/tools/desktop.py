@@ -721,12 +721,15 @@ def earlier_results(task_id: str) -> list[tuple[str, bytes, str]]:
     """전에 만든 글 파일(이름, 내용, 만든 때). 이름이 같으면 가장 새것만.
 
     로그인한 사이트를 읽은 작업의 파일은 넣지 않는다. 글로 다루는 화면은 K-EXAONE 으로 나갈 수 있기 때문이다.
+    개발 시험과 사용자의 일은 서로의 파일을 보지 않는다. 시험은 유료 모델로도 한다.
     """
     with db_read() as s:
+        mine = select(Task.purpose).where(Task.id == task_id).scalar_subquery()
         rows = s.execute(
             select(Artifact, Task.checkpoint)
             .join(Task, Task.id == Artifact.task_id)
             .where(Artifact.kind == "file", Artifact.task_id != task_id, Artifact.size <= EARLIER_LIMIT)
+            .where(Task.purpose == mine)
             .order_by(Artifact.created_at.desc())
         )
         newest: dict[str, Artifact] = {}

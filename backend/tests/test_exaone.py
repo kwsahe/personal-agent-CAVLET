@@ -700,6 +700,19 @@ async def test_connection_errors(exaone):
         assert e.value.code == code
 
 
+async def test_a_long_answer_is_waited_for(exaone):
+    """답을 한꺼번에 받으므로 다 쓸 때까지 기다려야 한다. 2026-12-22~24의 긴 답은 1초에 33토큰쯤(중앙값)이었다."""
+    seen = []
+
+    def answer(r):
+        seen.append(r.extensions["timeout"]["read"])
+        return httpx2.Response(500)
+
+    with pytest.raises(ProviderError):
+        await ExaoneProvider(httpx2.MockTransport(answer)).invoke(_req())
+    assert seen[0] >= get_config().exaone_max_output_tokens / 33
+
+
 async def test_price_in_response_stops_next_call(exaone):
     usage = {"prompt_tokens": 1, "completion_tokens": 1, "total_cost": 0.002}
     p = server(body=answer(content="답", usage=usage))

@@ -171,6 +171,7 @@ def models() -> dict[str, Any]:
     with read() as s:
         choice = get_setting(s, "model_choice", "auto")
         first = get_setting(s, "claude_check")
+        trial = guard.trial_status(s)
     agreed = retention_agreed()
 
     def stop(m: ModelInfo) -> dict[str, Any] | None:
@@ -206,7 +207,7 @@ def models() -> dict[str, Any]:
             }
             for m in MODELS.values()
         ],
-        "claude": {**claude_conditions(), "opus_consent": agreed, "first_check": first},
+        "claude": {**claude_conditions(), "opus_consent": agreed, "first_check": first, "trial": trial},
         "exaone": {
             "usage_mode": get_config().usage_mode,
             "consent": st.get("consent"),
@@ -289,8 +290,29 @@ def claude_console(body: ConsoleIn) -> dict[str, Any]:
         if last.get("micro") is None:
             raise problem(409, "NO_CHECK", "먼저 첫 연결 시험을 해 주세요.")
         put_setting(s, "claude_check", {**last, "console": body.result, "console_at": now_iso()})
+        guard.end_trial(s, "Console과 맞춰 본 결과를 적었습니다.")
         if body.result == "mismatch":
             put_setting(s, "budget_hold", "첫 연결 시험의 요금이 Claude Console과 다릅니다. 유료 호출을 멈췄습니다.")
+    return models()
+
+
+@router.post("/models/claude/trial", summary="Haiku 비교 시험 임시 허락")
+def trial_start() -> dict[str, Any]:
+    """Console 금액을 맞춰 보기 전에, 가상 데스크톱의 글 방식 Haiku 비교 시험만 허락한다."""
+    if b := claude_blocker():
+        raise problem(409, b.code, b.message)
+    try:
+        with write() as s:
+            guard.start_trial(s)
+    except guard.BudgetBlocked as e:
+        raise problem(409, e.code, e.message) from e
+    return models()
+
+
+@router.delete("/models/claude/trial", summary="Haiku 비교 시험 임시 허락 거두기")
+def trial_end() -> dict[str, Any]:
+    with write() as s:
+        guard.end_trial(s, "허락을 거두었거나 시험이 끝났습니다.")
     return models()
 
 
@@ -474,6 +496,7 @@ def emergency_stop(body: StopIn) -> dict[str, Any]:
         put_setting(s, "emergency_stop", body.active)
         if body.active:
             put_setting(s, "windows_control", None)  # 해제한 뒤에도 사용자가 다시 켜야 움직인다
+            guard.end_trial(s, "비상 정지를 눌렀습니다.")
     return status()
 
 

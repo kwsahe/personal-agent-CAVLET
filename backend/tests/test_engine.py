@@ -375,6 +375,26 @@ async def test_time_limit():
     assert t.error_code == "LIMIT_TIME" and p.requests == []
 
 
+async def test_a_server_that_does_not_answer_does_not_use_up_the_task(monkeypatch):
+    """답을 기다리다 버린 시간까지 세면, 서버가 멈춘 것이 '제한 시간을 넘긴 실패'로 끝나 이어서 할 수 없다."""
+    now = [0.0]
+    monkeypatch.setattr(harness, "awake_seconds", lambda: now[0])
+
+    class Slow(FakeProvider):
+        async def invoke(self, request):
+            now[0] += 290
+            return await super().invoke(request)
+
+    tid = make_task()
+    w = Worker(Slow([ProviderError("TIMEOUT", "답이 없음", billing="none"), [use("ask_user", question="?")]]))
+    await drain(w)
+    assert (get(tid).status, get(tid).elapsed_ms) == ("RETRY_WAIT", 0)
+    with session.write() as s:
+        s.get_one(Task, tid).not_before = now_iso(-1)
+    await drain(w)
+    assert (get(tid).error_code, get(tid).elapsed_ms) == ("QUESTION", 290_000)  # 답을 받은 시간은 센다
+
+
 async def test_sleep_does_not_count_as_work(monkeypatch):
     """노트북을 덮어 둔 동안은 제한 시간에 넣지 않는다. 일꾼이 3초마다 시계를 보므로 큰 간격은 멈춰 있던 시간이다."""
     from app.core import util

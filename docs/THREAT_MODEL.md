@@ -36,6 +36,8 @@
 | 파일 이름으로 다른 폴더를 덮어씀 | 폴더 없는 이름과 정해진 확장자만 받는다. 링크·정션·장치 이름을 거절하고 내용이 확장자와 맞는지 본다 | `test_unsafe_names_rejected`, `test_junction_out_of_workspace_rejected`, `test_content_must_match_extension` |
 | 다른 웹사이트가 이 앱의 API를 부름 | 127.0.0.1에만 열고 Host와 Origin을 검사한다. 화면에는 CSP를 건다 | `test_other_hosts_are_refused`, `test_other_sites_cannot_change_anything` |
 | 예산 초과 | 부르기 전에 최대 비용을 한 트랜잭션으로 예약한다. 장부는 추가만 된다. 단가를 모르면 부르지 않는다. DB가 지워지면 DB 밖의 최고 기록으로 알아챈다 | `test_concurrent_reservations_cannot_exceed_limit`, `test_total_survives_restart_and_wiped_db`, `test_db_error_fails_closed` |
+| 임시 허락이 다른 유료 호출에 쓰임 | 장부가 호출마다 모델, 용도, 환경, 보는 방식을 확인한다. 시험이 끝나거나, 취소되거나, 비상 정지를 누르거나, 요금을 알 수 없는 호출이 생기면 허락이 끝난다. 다시 허락해도 쓴 돈은 처음부터 센다 | `test_only_the_haiku_benchmark_may_run_before_the_console_check`, `test_an_unknown_bill_ends_the_trial`, `test_starting_again_does_not_refill_the_fifty_cents` |
+| 비교 시험에 사용자의 기억이나 글이 섞여 모델로 감 | 개발 시험에는 기억을 넣지 않고, 전에 만든 파일도 개발 시험의 것만 넣는다 | `test_tests_do_not_carry_the_users_memories`, `test_tests_and_the_users_work_do_not_see_each_others_files` |
 | 끊긴 호출을 다시 불러 두 번 과금 | 미정산으로 남기고 사용자에게 묻는다. SDK 자동 재시도는 0회 | `test_timeout_keeps_reservation_and_definite_failure_releases`, `test_paid_call_cut_by_crash_is_not_retried` |
 | 끊긴 동작을 다시 해서 두 번 보냄 | 실행 전에 시작을 기록하고, 결과를 모르면 다시 하지 않는다 | `test_interrupted_side_effect_is_not_repeated`, `test_finished_action_is_not_repeated_after_crash`, `test_model_is_told_that_form_was_sent` |
 | 키가 새어 나감 | 키는 `.env`에만 있고 화면과 컨테이너에 넘기지 않는다. 로그·이벤트·모델로 나가는 글에서 키 모양을 지운다 | `test_api_keys_and_images_are_not_sent`, `test_secrets_are_refused_even_when_asked` |

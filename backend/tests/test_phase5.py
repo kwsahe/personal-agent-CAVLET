@@ -35,7 +35,7 @@ def a02(env):
     put("claude_check", {"ok": True, "console": "match"})
 
 
-def used(bucket, usd):
+def used(bucket, usd, task_id=None):
     """개발 검증에서 이미 쓴 돈."""
     micro = int(usd * 1e6)
     with session.write() as s:
@@ -43,7 +43,11 @@ def used(bucket, usd):
                       reserved_micro=0, actual_micro=micro)  # fmt: skip
         s.add(c)
         s.flush()
-        s.add(LedgerEntry(model_call_id=c.id, purpose="dev", entry="SETTLE", amount_micro=micro, day="2026-01-01"))
+        s.add(
+            LedgerEntry(
+                model_call_id=c.id, task_id=task_id, purpose="dev", entry="SETTLE", amount_micro=micro, day="2026-01-01"
+            )
+        )
 
 
 def last_call():

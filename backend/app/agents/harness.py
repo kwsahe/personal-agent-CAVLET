@@ -236,7 +236,7 @@ class Runner:
         t = self.task
         with read() as s:
             name = get_setting(s, "assistant_name", "Personal Agent")
-        memories = store.recall(t.goal)
+        memories = [] if t.purpose == "dev" else store.recall(t.goal)  # 시험에는 사용자의 기억을 보내지 않는다
         messages: list[dict[str, Any]] = []
         if t.kind == "chat":
             messages += self._history()
@@ -412,6 +412,7 @@ class Runner:
                 s, self.task.id, "model_call", call=self.cp["model_calls"], limit=cfg.max_agent_model_calls,
                 model=name, reason=route.reason,
             )  # fmt: skip
+        asked = awake_seconds()
         try:
             call_id, r = await gateway.invoke(
                 route.provider,
@@ -426,6 +427,7 @@ class Runner:
             status = "PAUSED_POLICY" if e.code == "EMERGENCY_STOP" else "PAUSED_BUDGET"
             raise Stop(status, e.code, e.message) from e
         except ProviderError as e:
+            self._t0 += awake_seconds() - asked  # 답을 받지 못한 시간은 일한 시간이 아니다
             if e.code == "HTTP_400" and self._drop_thoughts():
                 # 지시문이나 도구가 바뀐 뒤 이어서 하면 예전 생각 기록 때문에 거절당한다. 그것만 빼고 다시 보낸다.
                 self.cp["model_calls"] -= 1

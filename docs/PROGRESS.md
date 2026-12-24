@@ -1,6 +1,6 @@
 # 진행 상황
 
-마지막 갱신: 2026-12-23
+마지막 갱신: 2026-12-24
 
 ## 요약
 
@@ -13,7 +13,8 @@
 - 2026-12-21에 K-EXAONE이 이 PC의 계산기, 메모장, 탐색기, 시험용 Chrome을 실제 마우스와 키보드로 다루는 기능을 더했다. 인수 시험 W01~W12를 모두 통과했다. 한 번에 통과한 것은 아니고, 실패와 고친 것은 [WINDOWS_COMPUTER_USE.md](WINDOWS_COMPUTER_USE.md#시험-결과)에 있다.
 - 2026-12-22에 Claude 5.6에 맞추고, 네 모델 가운데 하나를 직접 고르게 하고, 모델 비교 시험을 만들었다. "자동"은 무료인 K-EXAONE만 쓴다. 비교 시험은 K-EXAONE만 실제로 돌렸다. 가상 데스크톱에서 19개를 세 번씩, 모두 56번 가운데 50번 통과했다(첫 시도 49번). 도중에 앱을 고쳤으므로 같은 조건의 56번은 아니다. Claude 세 모델은 모의로만 돌렸다. 결과는 [MODEL_BENCHMARK.md](MODEL_BENCHMARK.md)에 있다.
 - 2026-12-22부터 23일까지 PR #6을 다시 검토해 비상 정지, "자동"의 뜻, 비교 시험의 중단과 재개, 덮인 화면(B15)을 고쳤다. B15만 다시 돌려 세 번 가운데 두 번 통과했다([기록](#2026-12-22-pr-6-검토에서-나온-것)).
-- 2026-12-23에 실제 Claude Haiku 5.5를 처음으로 한 번 불렀다. 답과 장부 기록을 확인했고 쓴 돈은 $0.000005다. Console의 금액과는 아직 맞춰 보지 않았다([결과](CLAUDE_LIVE_REPORT.md#a02의-결과)).
+- 2026-12-23에 실제 Claude Haiku 5.5를 처음으로 한 번 불렀다. 답과 장부 기록을 확인했고 쓴 돈은 $0.000005다. 다음 날 사용자가 Console의 사용량과 견주어 같다고 확인했다([결과](CLAUDE_LIVE_REPORT.md#a02의-결과)).
+- 2026-12-23부터 24일까지 K-EXAONE 2.5와 Haiku 5.5에게 같은 가상 데스크톱 시험 12개를 세 번씩 맡겼다. Haiku는 36번 가운데 35번, K-EXAONE은 33번 통과했다. 한 문제에 평균 23초와 67초가 걸렸다. Haiku에 $0.064812를 썼다. Sonnet 5.6과 Opus 5.6은 부르지 않았다([비교](MODEL_BENCHMARK.md#분석-k-exaone-25와-haiku-55)).
 
 ## 단계별 현황
 
@@ -24,10 +25,10 @@
 | 2 장기 기억, 대화 | 완료 | 실제 모델이 뽑은 기억 후보의 품질 확인 |
 | 3 브라우저, 가상 데스크톱 | 완료 | 실제 모델의 조작 확인 |
 | 4 화면 | 완료 | |
-| 5 통합, 실측, 설치·백업 | 연습 모드로 완료 | 실제 비용·성공률·시간, Haiku와 Sonnet 비교, 배터리 |
+| 5 통합, 실측, 설치·백업 | 연습 모드로 완료 | 평소 일을 맡길 때의 비용과 성공률, 배터리 |
 | 추가 K-EXAONE | 완료. 실제 연결과 실제 작업 확인 | |
 | 추가 이 PC 다루기 | 구현 완료. 실제 모델로 W01~W11 시험 | 실제 키보드로 비상 정지, 여러 모니터 |
-| 추가 여러 모델과 비교 시험 (Phase 5) | 구현과 모의 시험 완료. K-EXAONE은 실제 시험 | A02의 Console 금액 대조, Claude 비교 시험, 이 PC에서의 비교 시험 |
+| 추가 여러 모델과 비교 시험 (Phase 5) | 구현 완료. K-EXAONE과 Haiku 5.5는 실제 시험, Sonnet과 Opus는 모의 시험만 | Haiku 시험의 Console 금액 대조, Sonnet·Opus 시험, 그림 방식, 이 PC에서의 비교 시험 |
 | 추가 K-EXAONE 가상 데스크톱 | 구현 완료. 실제 모델로 시나리오 8가지 시험 | 호출 한도 12번 안에 끝나지 않는 긴 일 |
 
 ## 인수 시험
@@ -37,7 +38,7 @@
 | ID | 결과 | 근거 |
 |---|---|---|
 | A01 기본 실행 | 통과 | 깨끗한 사본에서 `setup.ps1`부터 시작까지. `test_first_run_and_restart_survive` |
-| A02 실제 Claude | **일부만**. 연결, 답, 장부 기록은 통과. Console 금액 대조는 검증 대기 | 2026-12-23 실제 호출 1번. [CLAUDE_LIVE_REPORT.md](CLAUDE_LIVE_REPORT.md#a02의-결과) |
+| A02 실제 Claude | 통과. 토큰 수를 Console과 견줌. 금액 화면은 보지 않음 | 2026-12-23 실제 호출 1번, 12-24 대조. [CLAUDE_LIVE_REPORT.md](CLAUDE_LIVE_REPORT.md#a02의-결과) |
 | A03 비용 차단 | 통과 | `test_stop_line_blocks`, `test_unknown_or_premium_model_never_calls`, `test_db_error_fails_closed` |
 | A04 동시성 | 통과 | `test_concurrent_reservations_cannot_exceed_limit`, `test_only_one_paid_call_at_a_time` |
 | A05 미정산 | 통과 | `test_timeout_keeps_reservation_and_definite_failure_releases`, `test_unknown_billing_stops_and_waits` |
@@ -54,7 +55,7 @@
 | A16 비상정지 | 통과 | `test_emergency_stop_halts_running_and_queued`, `test_emergency_stop_blocks_everything` |
 | A17 예산 지속 | 통과 | `test_total_survives_restart_and_wiped_db`, `test_daily_limit_counts_today_only`, `test_reconcile_does_not_hide_missing_spending` |
 | A13 추가, 글로 다루는 GUI | **일부만**. 한국어 문서 만들기·저장·수정, 파일 관리자, 계산기, 예외 상황은 통과. 복합 업무(6)와 8b는 실패 | [EXAONE_COMPUTER_USE.md](EXAONE_COMPUTER_USE.md)의 실제 시험, `test_desktop.py` |
-| A18 실환경 | **일부만**, Claude로 하는 일은 SKIPPED | 공개 웹과 가상 데스크톱은 실제로 실행. Claude에게 일을 맡기는 것은 Console 금액 대조 뒤에 한다 |
+| A18 실환경 | **일부만** | 공개 웹과 가상 데스크톱은 실제로 실행. Claude는 Haiku 5.5로 가상 데스크톱을 글로 다루는 일만 실제로 맡겼다. 웹 조사와 그림 방식은 SKIPPED |
 | A19 실제 웹 | 통과, 연습 모드 | `test_memory_web_desktop_result`: example.com과 iana.org를 열어 근거와 파일까지 확인 |
 | A20 대화 기억 | 통과, 연습 모드 | `test_preference_used_in_new_chat_and_gone_after_delete` |
 | A21 통합 업무 | 통과, 연습 모드 | `test_memory_web_desktop_result`, `test_memory_web_and_desktop_together` |
@@ -108,6 +109,19 @@ W01~W11의 결과, 걸린 시간, 호출 수는 [WINDOWS_COMPUTER_USE.md](WINDOW
 ## 마지막 전체 검사
 
 `scripts\check.ps1` (화면 빌드, ruff, mypy, 시험 전부)
+
+2026-12-24, Haiku 비교 시험을 마친 뒤: 934개 가운데 909개를 묶음으로 나눠 돌렸다. 화면 형식과 빌드, ruff, mypy(60개 파일)는 문제없다.
+
+| 묶음 | 결과 |
+|---|---|
+| 기본 | 817개 통과 |
+| 브라우저와 웹 | 43개 통과 |
+| 전체 흐름 | 9개 통과 |
+| 가상 데스크톱 | 40개 가운데 37개 통과. 떨어진 3개는 겹치지 않게 다시 돌려 모두 통과 |
+| 이 PC의 창 읽기(`test_uia.py`) | 25개. 사용자가 PC를 쓰고 있을 수 있어 돌리지 않음 |
+
+- 떨어진 `test_mock_run_by_text_on_the_real_sandbox`는 창이 바뀌는 순간 화면을 읽다가 끊긴 것(`UI_NO_ANSWER`)이다. 실제 비교 시험에서도 세 번 나온 [고치지 않은 문제](#2026-12-2324-haiku-비교-시험을-하며-나온-것)다. 모의 모델은 각본대로만 움직여 이어 가지 못한다. 다시 한 번 돌려 통과했지만 고친 것은 아니므로 또 날 수 있다.
+- `test_fields_inside_a_label_are_listed`와 `test_what_lies_under_a_popup_is_marked_and_not_pressed`는 브라우저 창이 제때 뜨지 않은 것이다. 다른 묶음과 화면 빌드를 함께 돌리던 때였다. 따로 세 번 돌려 모두 통과했다. 부하 때문으로 보이지만 확정하지는 못했다.
 
 2026-12-23 오후, 비교 시험 도구를 고친 뒤: 901개 가운데 876개를 돌려 한 번에 모두 통과했다(기본 785, 브라우저와 웹 43, 전체 흐름 8, 가상 데스크톱 40). ruff와 mypy(60개 파일)도 문제없다. 돌리지 않은 25개는 이 PC에 창을 띄우는 `test_uia.py`다. 사용자가 PC를 쓰고 있을 수 있어 뺐다. 화면 코드는 바뀌지 않아 다시 빌드하지 않았다.
 
@@ -163,16 +177,18 @@ W01~W11의 결과, 걸린 시간, 호출 수는 [WINDOWS_COMPUTER_USE.md](WINDOW
 
 | | 호출 | 비용 |
 |---|---|---|
-| Claude | 1회 (Haiku 5.5) | $0.000005 |
+| Claude | 189회 (모두 Haiku 5.5, 모두 성공) | $0.064817 |
 | K-EXAONE | 503회 (성공 366, 실패 137) | 무료, $0 |
 
 위 표는 평소 쓰는 비서의 기록이다. 이 PC 다루기의 시험과 녹화는 따로 세어 378회(성공 221, 실패 157. 실패의 150번은 서버가 붐빈다는 답)이고 역시 $0이다.
 
-2026-12-22의 모델 비교 시험도 따로 세어 K-EXAONE 424회(성공 385, 실패 39), Claude 0회, $0이다. 그 뒤 B15만 다시 돌린 것은 K-EXAONE 85회(성공 70, 거절 15)로 역시 $0이다. 개발 검증 예산은 A02에 $0.000005를 써서 $4.999995가 남았다.
+2026-12-22의 모델 비교 시험도 따로 세어 K-EXAONE 424회(성공 385, 실패 39), Claude 0회, $0이다. 그 뒤 B15만 다시 돌린 것은 K-EXAONE 85회(성공 70, 거절 15)로 역시 $0이다. 2026-12-23부터 24일까지 Haiku와 견주려고 다시 돌린 것은 294회(성공 286, 실패 8)이고 $0이다.
 
-K-EXAONE은 2026-12-21까지, Claude는 2026-12-23까지의 값이다. K-EXAONE 가운데 가상 데스크톱 시나리오가 390회(성공 267, 실패 123)이고, 실패의 대부분은 서버가 붐빈다는 답이다.
+Claude에 쓴 돈은 A02의 $0.000005와 Haiku 비교 시험의 $0.064812(188회)다. 개발 검증 예산 $5 가운데 $4.935183이 남았다. 금액을 알 수 없는 호출은 없다.
 
-프롬프트 캐시는 넣지 않았다. 실제 호출로 절약을 확인한 뒤 정한다.
+K-EXAONE은 2026-12-21까지, Claude는 2026-12-24까지의 값이다. K-EXAONE 가운데 가상 데스크톱 시나리오가 390회(성공 267, 실패 123)이고, 실패의 대부분은 서버가 붐빈다는 답이다.
+
+프롬프트 캐시는 여러 번 이어지는 Claude 작업에 켜 두었다. Haiku 비교 시험에서 캐시가 없을 때의 어림 $0.147이 $0.065로 줄었다(56%).
 
 ## 오류와 해결
 
@@ -400,9 +416,34 @@ K-EXAONE의 429는 우리 호출 한도가 아니라 서버가 붐벼서(`servic
 - 가상 데스크톱 이미지가 `personal-agent-sandbox:6`으로 바뀌었다. 다른 PC에서는 `scripts\setup.ps1`을 다시 실행해야 한다.
 - DB에 칸이 늘었다(0004). 다음에 비서를 켤 때 저절로 바뀐다.
 
+### 2026-12-23~24 Haiku 비교 시험을 하며 나온 것
+
+임시 허락의 규칙은 [ADR 0011](adr/0011-haiku-임시-허락.md)에 있다. 사용자의 글 파일, `Ctrl+Alt+F10`, 두 번 누른 허락, 잠시 멈추기, B07과 B08, 비교표의 여섯은 다른 검토자(별도 에이전트)가 돈을 쓰기 전에 찾았다. 실패하는 시험을 먼저 쓴 뒤 고쳤다. 마지막 줄(채점기)만 돈을 쓴 뒤에 찾았다.
+
+| 문제 | 해결 | 다시 막는 시험 |
+|---|---|---|
+| Console의 금액이 늦게 나타나는 동안 유료 시험을 하나도 할 수 없음 | 확인 상태는 "대기"로 둔 채, 사용자가 허락하면 Haiku의 가상 데스크톱 글 방식 시험만 할 수 있게 함. 서버가 호출마다 범위를 확인함 | `test_trial.py` |
+| 시험 하나가 이번에 허락받은 $0.50을 다 쓸 수 있고, 실행 도구는 첫 시험 뒤에 멈춤 | Haiku 시험 하나의 한도를 $0.05로 낮추고 서버가 지킴 | `test_one_haiku_test_cannot_use_up_the_money_for_the_others` |
+| 유료 시험은 평소 비서에서 하므로 사용자의 기억이 모델로 감 | 개발 시험에는 기억을 넣지 않음 | `test_tests_do_not_carry_the_users_memories` |
+| 가상 데스크톱을 켤 때 사용자가 전에 만든 글 파일도 넣어 줌. 유료 시험의 모델이 열어 볼 수 있었음. 실제로 부르기 전에 찾아 고침 | 개발 시험과 사용자의 일은 서로의 파일을 받지 않음 | `test_tests_and_the_users_work_do_not_see_each_others_files` |
+| `Ctrl+Alt+F10`으로 멈추면 정지를 푼 뒤에도 임시 허락이 살아 있음 | 화면의 비상 정지와 똑같이 허락을 끝냄 | `test_the_stop_key_ends_the_trial_too` |
+| 허락을 두 번 누르면 시작한 때가 뒤로 밀려, 그 전에 만든 시험을 취소해도 허락이 남음 | 이미 허락한 상태면 바꾸지 않음 | `test_a_second_press_does_not_move_the_start` |
+| 사용자가 "잠시 멈추기"를 누른 시험을 모델의 실패로 적고 다음 시험을 시작함 | 무효로 적고 끝냄 | `test_a_task_the_user_stopped_does_not_count_against_the_model` |
+| 웹만 쓰는 시험(B07, B08)을 임시 허락으로 시작하면 장부가 막아, 시험은 하지 못하고 허락만 끝남 | 시작하기 전에 알려 줌 | `test_a_checked_bill_needs_no_trial` |
+| K-EXAONE에 8,192토큰까지 쓰게 하면서 답은 120초만 기다림. 답을 한꺼번에 받는데 긴 답은 1초에 33토큰쯤이라 4,000토큰 언저리에서 끊김. Claude는 이어 받으므로 600초까지 기다려 조건도 달랐음. 비교 시험(B13, B06)에서 120초를 넘긴 호출이 6번 나와 찾음. 고친 뒤 B13 3회차에서 198초 동안 8,192토큰을 다 쓴 호출이 나와 그런 답이 실제로 있음을 확인함. 앞의 6번도 모두 그랬는지는 기록이 없어 알 수 없음 | 300초까지 기다림. 답을 받지 못한 시간은 작업의 제한 시간에서 뺌 | `test_a_long_answer_is_waited_for`, `test_a_server_that_does_not_answer_does_not_use_up_the_task` |
+| 비교표의 평균 호출 횟수에 서버가 거절한 호출이 들어가고, 금액이 정해지지 않은 호출을 표시하지 않음 | 거절을 빼고, 있으면 "미확정"을 붙임 | `test_a_new_round_is_compared_on_its_own` |
+| B13의 채점기가 이미 짚은 문장을 옮겨 적은 항목이면 까닭이 틀려도 맞는 지적으로 셈. Haiku가 마침표가 있는 문장에 "마침표가 없어요"라고 한 것이 통과함. 답을 직접 읽다가 찾음 | 옮겨 적은 문장을 빼고 남은 까닭이 심어 둔 오류와 맞는지 봄. 두 모델의 B13 답을 모두 다시 매겨 Haiku 하나만 통과에서 실패로 바뀜 | `test_a_false_claim_about_a_sentence_already_pointed_at_is_counted` |
+
+실제 Haiku 시험에서 API 인증, 모델 호환성, 생각 블록, JSON 형식, 토큰 부족, 시간 초과, 서버 혼잡, 비용 계산의 오류는 하나도 나오지 않았다. 도구 호출이 안 된 것은 다섯 번이고 모두 이어서 풀었다([표](MODEL_BENCHMARK.md#오류-갈래)).
+
+고치지 않은 것이 하나 있다. 창이 닫히는 순간 가상 데스크톱의 화면을 읽으면 `UI_NO_ANSWER`가 난다. 이번에 세 번 나왔고 모두 다시 읽어 이어 갔다. 고치려면 이미지를 새로 만들어야 해서 비교의 조건을 지키려고 두었다.
+
 ## 확인하지 못한 것
 
-- Claude Console의 금액 대조(A02의 나머지)와 Claude에게 일을 맡기는 것(A18 일부). 실제로 확인한 것은 Haiku 5.5의 짧은 답 하나다. 도구 호출, 그림, 거절, 캐시 요금은 공식 문서대로 만든 모의 응답으로만 확인했다
+- Haiku 비교 시험 $0.064812의 Console 대조. 사용자가 나중에 확인한다
+- Claude로 하는 웹 조사와 그림 방식, 모델의 거절 처리(A18 일부). 공식 문서대로 만든 모의 응답으로만 확인했다
+- Sonnet 5.6과 Opus 5.6의 실제 응답
+- Haiku 임시 허락([ADR 0011](adr/0011-haiku-임시-허락.md))으로 하는 실제 유료 시험. 허락이 필요 없어져 모의 시험으로만 확인했다
 - 이 PC에서의 모델 비교. 실제 마우스가 움직이므로 다시 허락을 받아야 한다. 가짜 PC로만 돌렸다
 - 이 PC 다루기: 실제 키보드로 누른 비상 정지, 탐색기와 Chrome에서 마우스를 움직이지 않는 방식, 모니터 여러 개와 배율 125%·175%(좌표 계산 시험만 함)
 - K-EXAONE이 500을 내는 이유
@@ -425,7 +466,7 @@ K-EXAONE의 429는 우리 호출 한도가 아니라 서버가 붐벼서(`servic
 
 그 밖에:
 
-1. 2026-12-23에 한 번 호출한 사용량 기록을 Console과 맞춰 본다 (A02). 순서는 [CLAUDE_LIVE_REPORT.md](CLAUDE_LIVE_REPORT.md)에 있다. 개발 검증에는 $5까지만 쓴다.
-2. 금액이 맞으면 Haiku 5.5부터 같은 비교 시험을 돌린다. Sonnet 5.6과 Opus 5.6은 그다음이고, Opus는 30일 보관에 동의한 뒤에만 한다.
+1. Haiku 비교 시험의 사용량을 Console과 맞춰 본다. 볼 값은 [CLAUDE_LIVE_REPORT.md](CLAUDE_LIVE_REPORT.md#haiku-55-비교-시험)에 있다.
+2. 사용자가 허락하면 Sonnet 5.6으로 같은 비교 시험을 돌린다. Opus 5.6은 그다음이고, 30일 보관에 동의한 뒤에만 한다. 개발 검증에는 $5까지만 쓴다.
 3. 가상 데스크톱을 K-EXAONE이 다룰 때 호출 한도 12번을 늘릴지 사용자가 정한다. 늘리면 시나리오 6과 8b를 다시 돌려 본다.
 4. P2(예약 실행, 이메일·일정)는 사용자와 정한다.

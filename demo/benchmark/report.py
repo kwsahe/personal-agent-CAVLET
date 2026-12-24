@@ -26,6 +26,9 @@ DOC, CSV = ROOT / "docs/MODEL_BENCHMARK.md", ROOT / "docs/MODEL_BENCHMARK.csv"
 BEGIN, END = "<!-- 결과 시작: report.py 가 만든다. 손으로 고치지 않는다 -->", "<!-- 결과 끝 -->"
 PLACE = {"docker": "가상 데스크톱", "windows": "이 PC"}
 MODE = {"accessibility": "글", "vision": "그림"}
+ROUND = "phase52"  # 환경이 달라진 뒤 두 모델을 같은 조건에서 다시 돌린 기록. 앞의 성적과 합치지 않는다
+DUEL = ["k-exaone", "claude-haiku-5-5"]
+WRITING = ("B03", "B04", "B14")
 COMPARED = ["k-exaone", "claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"]
 FEW = 30  # 이보다 적으면 우연과 실력을 가를 수 없다
 COLUMNS = [
@@ -34,6 +37,7 @@ COLUMNS = [
     "actions", "wrong_actions", "blocked_actions", "asked_user", "resumed", "wall_s", "net_s", "model_s", "ui_s",
     "refused_s", "retry_wait_s", "approval_s", "tokens_in", "tokens_out", "tokens_cache", "screens", "tool_fee_micro",
     "cost_micro", "cost_held_micro", "cost_unknown_calls", "cpu_avg", "cpu_max", "ram_avg_mb", "ram_max_mb", "battery_used", "note",
+    "round", "tokens_cache_write", "faults",
 ]  # fmt: skip
 
 
@@ -114,6 +118,65 @@ def _runs(rows: list[Row]) -> list[str]:
     return _table(head, body)
 
 
+def _faults(r: Row) -> str:
+    return ", ".join(f"{k} {n}" for k, n in (r.get("faults") or {}).items()) or "없음"
+
+
+def _tokens(r: Row) -> str:
+    return " / ".join("—" if r.get(k) is None else f"{r[k]:,}" for k in ("tokens_in", "tokens_cache_write", "tokens_cache"))
+
+
+def _asked(rows: list[Row]) -> str:
+    """서버가 붐벼 거절한 것은 모델이 쓴 호출이 아니다."""
+    return f"{statistics.fmean(r['calls'] - r['calls_refused'] for r in rows):.1f}"
+
+
+def duel(rows: list[Row]) -> str:
+    """같은 환경에서 돌린 두 모델. 둘 다 푼 같은 문제(번호와 회차)로만 비교한다."""
+    live = scored(rows)
+    out = ["### Phase 5.2: 같은 환경에서 다시 한 비교", ""]
+    if {r["model"] for r in live} >= set(DUEL) and (same := shared(live, DUEL)):
+        sides = [[r for r in same if r["model"] == m] for m in DUEL]
+        lines: list[tuple[str, Callable[[list[Row]], str]]] = [
+            ("공통 시험 수", lambda x: str(len(x))),
+            ("최초 성공률", lambda x: _rate(x, "first_try")),
+            ("최종 성공률", lambda x: _rate(x, "ok")),
+            ("평균 작업 시간(초)", lambda x: _avg(x, "wall_s")),
+            ("평균 순수 작업 시간(초)", lambda x: _avg(x, "net_s")),
+            ("평균 호출 횟수(거절 제외)", _asked),
+            ("작업당 평균 비용", lambda x: money(statistics.fmean(r["cost_micro"] for r in x)) + (" + 미확정" if any(r["cost_unknown_calls"] for r in x) else "")),
+            ("오류 복구 성공률", _recovered),
+            (f"한국어 문서 품질({'·'.join(WRITING)}에서 채운 조건)", lambda x: _avg([r for r in x if r["case"] in WRITING], "done", form="{:.0%}")),
+        ]  # fmt: skip
+        out += _table(["항목", *map(label, DUEL)], ([name, *map(f, sides)] for name, f in lines))
+        left = len(live) - len(same)
+        out += [f"두 모델이 모두 푼 같은 문제만 셌습니다. 한쪽만 돌려 뺀 시험은 {left}번입니다.", ""]
+        if len(sides[0]) < FEW:
+            out += [f"문제 수가 {len(sides[0])}개뿐이라 어느 모델이 낫다고 확정할 수 없습니다. 경향으로만 보십시오.", ""]
+        cases = [c for c in scenarios.IDS if any(r["case"] == c for r in same)]
+        by_case = [[[r for r in side if r["case"] == c] for side in sides] for c in cases]
+        out += ["#### 시험마다 견준 것", ""]
+        out += _table(
+            ["시험", *(f"{label(m)} {what}" for what in ("성공", "시간(초)", "호출") for m in DUEL)],
+            ([f"{c} {scenarios.TITLES[c][1]}", *(_rate(x, "ok") for x in two), *(_avg(x, "wall_s") for x in two), *(_asked(x) for x in two)]
+             for c, two in zip(cases, by_case, strict=True)),
+        )  # fmt: skip
+    else:
+        out += ["두 모델이 함께 푼 문제가 아직 없어 비교하지 않습니다.", ""]
+    everything = [r for r in rows if r["kind"] == "live"]
+    if everything:
+        out += ["#### 시험별 기록", "", "입력 토큰은 새로 보낸 것 / 캐시에 쓴 것 / 캐시에서 읽은 것입니다. 정확성은 채점 조건을 채운 비율입니다.", ""]
+        head = ["시험", "모델", "회차", "최초", "최종", "시간(초)", "호출(거절)", "입력 토큰", "출력 토큰", "비용", "행동(안 됨)", "오류 뒤 복구", "정확성", "오류 갈래", "메모"]
+        out += _table(head, ([
+            f"{r['case']} {r['title']}", label(r["model"]), str(r["take"]), "무효" if r["void"] else "성공" if r["first_try"] else "실패",
+            "무효" if r["void"] else "성공" if r["ok"] else "실패", str(r["wall_s"]), f"{r['calls']}({r['calls_refused']})", _tokens(r),
+            "—" if r["tokens_out"] is None else f"{r['tokens_out']:,}", money(r["cost_micro"]) + (" + 미확정" if r["cost_unknown_calls"] else ""),
+            f"{r.get('actions', 0)}({r['wrong_actions']})", {None: "오류 없음", True: "복구", False: "못 함"}[r.get("recovered")],
+            f"{r['done']:.0%}" + (f", 잘못 {r['wrong']}" if r["wrong"] else ""), _faults(r), r["note"],
+        ] for r in sorted(everything, key=lambda r: (r["case"], DUEL.index(r["model"]) if r["model"] in DUEL else 9, r["take"]))))  # fmt: skip
+    return "\n".join(out)
+
+
 def _not_run(rows: list[Row], reasons: dict[str, str]) -> list[str]:
     """시험마다 아직 하지 않은 모델과 까닭."""
     done = {(r["case"], r["model"]) for r in scored(rows)}
@@ -129,6 +192,8 @@ def _not_run(rows: list[Row], reasons: dict[str, str]) -> list[str]:
 
 
 def render(rows: list[Row], reasons: dict[str, str] | None = None) -> str:
+    whole, again = rows, [r for r in rows if r.get("round") == ROUND]
+    rows = [r for r in rows if not r.get("round")]
     out: list[str] = ["### 실제 모델로 돌린 결과", ""]
     live = scored(rows)
     if not live:
@@ -163,7 +228,9 @@ def render(rows: list[Row], reasons: dict[str, str] | None = None) -> str:
                 [MODE[m], _rate(x, "ok"), _avg(x, "wall_s"), _avg(x, "calls", form="{:.1f}"), money(sum(r["cost_micro"] for r in x))]
                 for m in MODE if (x := [r for r in both if r["mode"] == m])
             ))  # fmt: skip
-    out += ["### 미실행과 N/A", "", *_not_run(rows, reasons or {})]
+    if again:
+        out += [duel(again)]
+    out += ["### 미실행과 N/A", "", *_not_run(whole, reasons or {})]
     mock = [r for r in rows if r["kind"] == "mock"]
     out += ["### 모의 시험", "", "시험 도구가 제대로 도는지 본 것입니다. 정해진 각본대로 답하는 모의 모델이라 아래 결과는 모델의 성능이 아닙니다. 비용도 임시 장부에 적힌 가짜 값입니다.", ""]
     out += _table(["시험", "흉내 낸 모델", "환경", "보는 방식", "채점"], (
@@ -177,7 +244,8 @@ def write_csv(rows: list[Row], path: Path) -> None:
     with path.open("w", encoding="utf-8-sig", newline="") as f:
         w = csv.DictWriter(f, COLUMNS, extrasaction="ignore", restval="")
         w.writeheader()
-        w.writerows({k: "|".join(v) if isinstance(v, list) else v for k, v in r.items()} for r in rows)
+        for r in rows:  # 오류 갈래를 세기 전의 기록은 '없음'이 아니라 빈칸이다
+            w.writerow(r | {"response_models": "|".join(r.get("response_models", [])), "faults": _faults(r) if "faults" in r else ""})
 
 
 def update(doc: Path, text: str) -> None:
@@ -190,7 +258,8 @@ def update(doc: Path, text: str) -> None:
 def load(logs: Path = LOGS) -> list[Row]:
     from demo.benchmark.run import Book
 
-    return [r for kind in ("live", "mock") for r in Book(logs / f"{kind}.jsonl").rows]
+    rows = [r for kind in ("live", "mock") for r in Book(logs / f"{kind}.jsonl").rows]
+    return rows + [r | {"round": ROUND} for r in Book(logs / ROUND / "live.jsonl").rows]
 
 
 def main() -> None:

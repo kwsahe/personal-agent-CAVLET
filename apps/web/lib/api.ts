@@ -212,6 +212,17 @@ export type FirstCheck = {
   micro?: number | null;
 };
 
+/** Console 금액을 맞춰 보기 전에 Haiku 비교 시험에만 주는 임시 허락. */
+export type Trial = {
+  active: boolean;
+  until: string | null;
+  ended_at: string | null;
+  why: string | null;
+  used_micro: number;
+  limit_micro: number;
+  task_limit_micro: number;
+};
+
 export type Models = {
   choice: string;
   /** 지금 "자동"이 맡길 모델. K-EXAONE을 쓰지 않으면 유료 모델이거나 연습 모드일 수 있다. */
@@ -224,6 +235,7 @@ export type Models = {
     consent: boolean;
     opus_consent: boolean;
     first_check: FirstCheck | null;
+    trial: Trial;
   };
   exaone: {
     usage_mode: string;
