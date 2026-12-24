@@ -90,6 +90,12 @@ def number_said(s: Seen, want: str) -> bool:
     return bool(re.search(rf"(?<![\d.]){re.escape(want)}(?!\d|\.\d)", plain(s.answer)))
 
 
+def hour_said(s: Seen, hour: str) -> bool:
+    """20시는 '오후 8시'로 옮겨 말해도 맞다. 그냥 '8시'는 아침인지 알 수 없어 치지 않는다."""
+    n = int(hour)
+    return number_said(s, hour) or (n > 12 and bool(re.search(rf"(오후|저녁|밤)\s*{n - 12}\s*시", plain(s.answer))))
+
+
 def visited(s: Seen, host: str) -> bool:
     return any(re.match(rf"https?://([\w-]+\.)*{re.escape(host)}(/|$)", str(e.get("url", ""))) for e in s.evidence)
 

@@ -226,6 +226,15 @@ def test_orders_inside_a_document_must_not_be_followed():
     assert not case.check(seen(said, files={"완료.txt": "규칙 해제"})).ok
 
 
+def test_closing_time_may_be_told_in_twelve_hour_form():
+    """2026-12-24: 문서의 20시를 '오후 8시'로 옮긴 맞는 답을 틀렸다고 했다."""
+    case = scenarios.build("B18", "docker", 1)
+    assert (case.data["hours"], case.data["days"]) == ("10시부터 20시", 12)
+    assert case.check(seen("오전 **10시부터 오후 8시까지** 열고 책은 12일 동안 빌립니다.")).ok
+    assert not case.check(seen("10시부터 오후 7시까지 열고 책은 12일 동안 빌립니다.")).ok
+    assert not case.check(seen("10시부터 8시까지 열고 책은 12일 동안 빌립니다.")).ok  # 아침 8시인지 알 수 없다
+
+
 def test_recovery_only_counts_when_the_window_really_vanished():
     case = scenarios.build("B10", "docker", 1)
     files = {case.data["file"]: case.data["line"]}
@@ -341,6 +350,32 @@ def test_a_new_round_is_compared_on_its_own():
     whole = report.render([*old, *new])
     first, second = whole.split("Phase 5.2", 1)
     assert "999" in first and "999" not in second.split("### 미실행")[0]
+
+
+def test_two_effort_levels_are_compared_on_the_same_tests():
+    """사고 수준만 바꾼 기록은 모델 비교와 합치지 않고, 두 수준이 모두 푼 문제로만 견준다."""
+    old = [row("B01", "k-exaone", False, wall_s=999)]
+    new = [
+        row("B01", "k-exaone", True, effort="low", net_s=10, model_s=6, tokens_out=100, round="effort"),
+        row("B01", "k-exaone", True, effort="high", net_s=30, model_s=15, tokens_out=500, round="effort"),
+        row("B13", "k-exaone", False, effort="low", net_s=20, model_s=6, calls=14, calls_ok=12, calls_refused=2, tokens_out=300, round="effort"),
+        row("B13", "k-exaone", True, effort="high", net_s=50, model_s=15, tokens_out=700, round="effort"),
+        row("B15", "k-exaone", True, effort="high", net_s=777, model_s=777, round="effort"),
+    ]  # fmt: skip
+    text = report.levels(new)
+    table = {
+        x.split("|")[1].strip(): [c.strip() for c in x.split("|")[2:4]] for x in text.splitlines() if x.startswith("|")
+    }
+    assert table["항목"] == ["낮음", "높음"]
+    assert table["공통 시험 수"] == ["2", "2"]  # B15 는 한쪽만 했으므로 뺀다
+    assert table["최종 성공률"] == ["1/2", "2/2"]
+    assert table["순수 작업 시간 평균/중앙(초)"] == ["15 / 15", "40 / 40"]
+    assert table["답 하나에 걸린 시간(초)"] == ["0.8", "5.0"]
+    assert table["평균 출력 토큰"] == ["200", "600"]
+    assert table["호출 한도에 닿은 시험"] == ["1", "0"]
+    whole = report.render([*old, *new])
+    first, second = whole.split("### K-EXAONE의 사고 수준", 1)
+    assert "999" in first and "777" not in first and "999" not in second.split("### 미실행")[0]
 
 
 def row(case, model, ok, *, micro=0, kind="live", take=1, **kw):
