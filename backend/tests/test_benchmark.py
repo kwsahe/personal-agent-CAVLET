@@ -280,6 +280,9 @@ def test_waiting_is_separated_from_working():
     assert m["net_s"] == 40 - 5 - 8 - 5
     assert m["wrong_actions"] == 1
     assert (m["cost_micro"], m["tokens_in"]) == (0, None)  # 사용량을 알려 주지 않은 호출은 0 이 아니라 모른다
+    assert m["cap"] is None
+    asked = {"type": "model_call", "created_at": at(1), "payload": {"call": 1, "limit": 20}}
+    assert metrics.collect(TASK, calls, tools, approvals, [asked])["cap"] == 20  # 비서가 실제로 지킨 호출 한도
 
 
 def test_paid_calls_keep_tokens_and_money():
@@ -376,6 +379,32 @@ def test_two_effort_levels_are_compared_on_the_same_tests():
     whole = report.render([*old, *new])
     first, second = whole.split("### K-EXAONE의 사고 수준", 1)
     assert "999" in first and "777" not in first and "999" not in second.split("### 미실행")[0]
+
+
+def test_two_call_limits_are_compared_on_the_same_tests():
+    """호출 한도만 바꾼 기록도 다른 성적과 합치지 않는다. 늘린 덕에 통과한 것을 따로 센다."""
+    kw = {"round": "cap", "effort": "high", "net_s": 10, "model_s": 6}
+    new = [
+        row("B13", "k-exaone", False, cap=12, calls=13, calls_ok=12, calls_refused=1, code="LIMIT_MODEL_CALLS", **kw),
+        row("B13", "k-exaone", True, cap=12, calls=9, calls_ok=9, **kw),  # 같은 문제를 두 벌 돌린다
+        row("B13", "k-exaone", True, cap=20, calls=14, calls_ok=14, **kw),
+        row("B13", "k-exaone", True, cap=20, calls=12, calls_ok=12, **kw),
+        row("B15", "k-exaone", False, cap=12, calls=12, calls_ok=12, **kw),
+        row("B15", "k-exaone", False, cap=20, calls=17, calls_ok=17, code="LIMIT_ACTIONS", **kw),
+        row("B15", "k-exaone", True, take=2, cap=20, calls=13, calls_ok=13, **kw),
+    ]  # fmt: skip
+    text = report.limits(new)
+    table = {
+        x.split("|")[1].strip(): [c.strip() for c in x.split("|")[2:4]] for x in text.splitlines() if x.startswith("|")
+    }
+    assert table["항목"] == ["12번", "20번"]
+    assert table["공통 시험 수"] == ["3", "3"] and "뺀 시험은 1번" in text
+    assert table["최종 성공률"] == ["1/3", "2/3"]
+    assert table["호출 한도에 닿은 시험"] == ["2", "0"]
+    assert table["호출 12번을 넘겨 통과한 시험"] == ["0", "1"]
+    assert table["행동이나 시간 한도에 닿은 시험"] == ["0", "1"]
+    whole = report.render([row("B01", "k-exaone", True), *new])
+    assert "B13" not in whole.split("### K-EXAONE의 호출 한도", 1)[0]
 
 
 def row(case, model, ok, *, micro=0, kind="live", take=1, **kw):

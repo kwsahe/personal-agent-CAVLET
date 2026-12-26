@@ -30,7 +30,7 @@ from app.db.session import get_setting, read, write
 from app.memory import store
 from app.providers import exaone_policy, outbound
 from app.providers.base import ModelRequest, ProviderError
-from app.providers.models import label
+from app.providers.models import MODELS, label
 from app.providers.router import Route, Router, Unavailable
 from app.tools import desktop, files, gui, registry, windows
 from app.tools.base import Tool, ToolContext, ToolResult, fail
@@ -189,6 +189,16 @@ def _outdated(s: Session, m: Message) -> bool:
     return any(x is None or x.updated_at > m.created_at for x in used)
 
 
+def call_limit(task: Task) -> int:
+    """작업 하나에 모델을 부를 수 있는 횟수. 돈이 들지 않는 모델이 가상 데스크톱을 다룰 때만 넉넉하다(docs/adr/0012)."""
+    cfg = get_config()
+    picked = MODELS.get(task.model_choice)
+    free = task.model_choice == "auto" or (picked is not None and not picked.paid)  # "자동"은 언제나 무료다
+    if free and "gui" in task.capabilities and task.environment != "windows":
+        return cfg.max_gui_model_calls
+    return cfg.max_agent_model_calls
+
+
 class Runner:
     def __init__(self, task: Task, router: Router, backend: ExecutionBackend, runtime: Runtime) -> None:
         cfg = get_config()
@@ -202,6 +212,7 @@ class Runner:
         self.max_seconds = cfg.max_gui_task_seconds if self.gui else cfg.max_task_seconds
         if self.host:
             self.max_actions, self.max_seconds = cfg.max_windows_actions, cfg.max_windows_task_seconds
+        self.max_calls = call_limit(task)
         self.cap_usd = cfg.budget_gui_task_usd if self.gui else cfg.budget_task_usd
         self._t0 = awake_seconds()
 
@@ -371,9 +382,9 @@ class Runner:
 
     async def _model_step(self) -> None:
         cfg = get_config()
-        if self.cp["model_calls"] >= cfg.max_agent_model_calls:
-            raise Stop("FAILED", "LIMIT_MODEL_CALLS", f"모델 호출 한도 {cfg.max_agent_model_calls}번을 다 썼습니다.")
-        left = cfg.max_agent_model_calls - self.cp["model_calls"]
+        if self.cp["model_calls"] >= self.max_calls:
+            raise Stop("FAILED", "LIMIT_MODEL_CALLS", f"모델 호출 한도 {self.max_calls}번을 다 썼습니다.")
+        left = self.max_calls - self.cp["model_calls"]
         if left == 1:
             self.cp["notes"].append(
                 "[안내] 이번이 마지막 모델 호출입니다. 도구를 부르지 말고 지금까지 한 일로 답을 마무리하세요."
@@ -392,7 +403,7 @@ class Runner:
             model=route.model,
             system=prompts.CHAT
             if self.task.kind == "chat"
-            else prompts.work(self.cp.get("desktop_mode"), self.task.environment),
+            else prompts.work(self.cp.get("desktop_mode"), self.task.environment, self.max_calls),
             messages=self._hydrate(self.cp["messages"]),
             tools=registry.definitions(self.tools),
             max_tokens=cfg.exaone_max_output_tokens if route.provider.restricted else self._output_room(),
@@ -409,7 +420,7 @@ class Runner:
         with write() as s:
             s.get_one(Task, self.task.id).model = name
             emit_in(
-                s, self.task.id, "model_call", call=self.cp["model_calls"], limit=cfg.max_agent_model_calls,
+                s, self.task.id, "model_call", call=self.cp["model_calls"], limit=self.max_calls,
                 model=name, reason=route.reason,
             )  # fmt: skip
         asked = awake_seconds()

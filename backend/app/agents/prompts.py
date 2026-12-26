@@ -90,14 +90,15 @@ WORK = _WORK % _VISION
 WORK_ACCESSIBILITY = _WORK % _ACCESSIBILITY
 
 
-def work(desktop_mode: str | None, environment: str = "docker") -> str:
+def work(desktop_mode: str | None, environment: str = "docker", calls: int = 12) -> str:
+    text = WORK_ACCESSIBILITY if desktop_mode == "accessibility" else WORK
     if environment == "windows":
         from app.tools.windows import folder
 
         text = (_WORK % _WINDOWS).replace("/work 같은 내부 경로 없이", "폴더 경로 없이")
         text = text.replace("s3-12 모양", "s3-ac 또는 s3-저장 모양")  # 여기서는 이름이나 글자로 매긴다(uia.codes)
-        return text.replace("{folder}", str(folder())).replace("{actions}", str(get_config().max_windows_actions))
-    return WORK_ACCESSIBILITY if desktop_mode == "accessibility" else WORK
+        text = text.replace("{folder}", str(folder())).replace("{actions}", str(get_config().max_windows_actions))
+    return text.replace("최대 12번", f"최대 {calls}번")
 
 
 def context_block(memories: list[Memory], name: str) -> str:

@@ -266,6 +266,7 @@ export type Settings = {
   windows: { available: boolean; on: boolean; capture: boolean; folder: string; hotkey: string };
   limits: {
     model_calls: number;
+    gui_model_calls: number;
     actions: number;
     gui_actions: number;
     windows_actions: number;

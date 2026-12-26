@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.agents.backend import get_backend
-from app.agents.harness import ACTIVE, TERMINAL
+from app.agents.harness import ACTIVE, TERMINAL, call_limit
 from app.budget import guard
 from app.core import policy
 from app.core.config import get_config, micro
@@ -290,7 +290,7 @@ def get_task(task_id: str) -> dict[str, Any]:
         "memories": cp.get("memories", []),
         "progress": {
             "model_calls": cp.get("model_calls", 0),
-            "model_limit": cfg.max_agent_model_calls,
+            "model_limit": call_limit(t),
             "actions": cp.get("actions", 0),
             "action_limit": cfg.max_windows_actions if t.environment == "windows" else acts,
             "program": seen[-1].get("application") if seen else None,
@@ -418,7 +418,16 @@ def resume(task_id: str, body: ResumeIn) -> dict[str, Any]:
         if t.status not in RESUMABLE:
             raise problem(409, "NOT_PAUSED", "이어서 할 수 있는 상태가 아닙니다.")
         if body.model:
+            before = call_limit(t)
             t.model_choice = _model(s, body.model)
+            used, most = (t.checkpoint or {}).get("model_calls", 0), call_limit(t)
+            if used >= most < before:  # 그대로 이어 가면 곧바로 실패로 끝나 되살릴 수 없다
+                raise problem(
+                    409,
+                    "LIMIT_MODEL_CALLS",
+                    f"이 작업은 모델을 이미 {used}번 불렀습니다. 고른 모델은 작업 하나에 {most}번까지만 부를 수 있어 "
+                    "이어서 할 수 없습니다. 하던 모델로 이어서 하거나 새 작업으로 맡겨 주세요.",
+                )
         if text := redact(body.message.strip()):
             if t.checkpoint:
                 t.checkpoint = {**t.checkpoint, "notes": [*t.checkpoint["notes"], f"[사용자의 답] {text}"]}

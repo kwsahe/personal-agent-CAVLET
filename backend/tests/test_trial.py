@@ -1,5 +1,7 @@
 """Console 대조를 기다리는 동안 Haiku 비교 시험에만 주는 임시 허락. 서버가 범위와 금액을 지킨다."""
 
+from uuid import uuid4
+
 import pytest
 
 from app.budget import gateway, guard
@@ -27,7 +29,7 @@ def waiting(both):  # noqa: F811
 def bench(**kw):
     """시험 도구가 맡긴 작업."""
     row = {"purpose": "dev", "environment": "docker", "screen_mode": "accessibility", "caps": ["gui"],
-           "idempotency_key": f"bench-B01-{len(kw)}-{id(kw)}"} | kw  # fmt: skip
+           "idempotency_key": f"bench-B01-{uuid4()}"} | kw  # fmt: skip
     return make_task("계산해 줘", **row)
 
 

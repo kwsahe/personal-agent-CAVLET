@@ -86,6 +86,7 @@ def collect(task: Row, calls: list[Row], tools: list[Row], approvals: list[Row],
     cp = task["checkpoint"] or {}
     return {
         "response_models": sorted({c["response_model"] for c in calls if c["response_model"]}),
+        "cap": next((e["payload"]["limit"] for e in events if e["type"] == "model_call"), None),
         "calls": len(calls),
         "calls_ok": sum(ok),
         "calls_refused": sum(refused),

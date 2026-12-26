@@ -370,6 +370,7 @@ def settings() -> dict[str, Any]:
             },
             "limits": {
                 "model_calls": cfg.max_agent_model_calls,
+                "gui_model_calls": cfg.max_gui_model_calls,
                 "actions": cfg.max_tool_actions,
                 "gui_actions": cfg.max_gui_actions,
                 "minutes": cfg.max_task_seconds // 60,

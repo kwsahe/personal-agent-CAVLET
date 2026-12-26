@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from app.agents import prompts, verifier
+from app.agents import harness, prompts, verifier
 from app.agents.backend import Runtime
 from app.core import policy
 from app.core.config import Config, get_config
@@ -431,6 +431,61 @@ def press(i="s1-1"):
     return use("desktop_invoke_element", element_id=i)
 
 
+@pytest.mark.parametrize(
+    ("kw", "most"),
+    [
+        ({"caps": ("gui",)}, 20),  # "자동"은 언제나 무료다
+        ({"caps": ("gui",), "model_choice": EXAONE}, 20),
+        ({"caps": ("web", "gui")}, 20),
+        ({"caps": ("gui",), "model_choice": "claude-haiku-5-5"}, 12),
+        ({"caps": ("gui",), "model_choice": "claude-opus-5-6"}, 12),
+        ({"caps": ("gui",), "model_choice": "모르는-모델"}, 12),
+        ({"caps": ("gui",), "environment": "windows"}, 12),
+        ({"caps": ("gui",), "environment": "windows", "model_choice": EXAONE}, 12),
+        ({"caps": ("web",)}, 12),
+        ({"caps": (), "kind": "chat"}, 12),
+    ],
+)
+def test_only_free_work_on_the_virtual_desktop_gets_more_calls(kw, most):
+    """사용자가 2026-12-26 에 K-EXAONE 의 가상 데스크톱만 20번으로 늘렸다. 유료 모델과 다른 일의 한도는 그대로다."""
+    assert harness.call_limit(get(make_task("일", **kw))) == most
+
+
+async def test_the_longer_limit_is_told_shown_and_kept(screen):
+    """모델에게 알리는 값, 화면에 보이는 값, 실제로 멈추는 값이 같다."""
+    from app.api.system import settings
+    from app.api.work import get_task
+
+    tid = make_task("찾아 줘", caps=("gui",))
+    e, _, w = team([[use("desktop_find_element", query=f"찾을 말 {i}")] for i in range(30)])
+    await drain(w)
+    t = get(tid)
+    assert (t.status, t.error_code, len(e.requests)) == ("FAILED", "LIMIT_MODEL_CALLS", 20), t.status_detail
+    assert "20번을 다 썼습니다" in t.status_detail and "모델 호출은 최대 20번이다" in e.requests[0].system
+    said = [str(r.messages[-1]) for r in e.requests]
+    assert not any("남았습니다" in x and "모델 호출이" in x for x in said[:18])
+    assert "모델 호출이 2번 남았습니다" in said[18] and "마지막 모델 호출" in said[19]
+    assert events(tid, "model_call")[0].payload["limit"] == 20
+    assert get_task(tid)["progress"]["model_limit"] == 20
+    limits = settings()["limits"]
+    assert (limits["gui_model_calls"], limits["model_calls"]) == (20, 12)
+
+
+async def test_a_paused_task_is_not_lost_by_switching_to_a_model_with_fewer_calls(api):  # noqa: F811
+    """12번을 넘겨 쓴 작업을 유료 모델로 바꿔 이어 가면 곧바로 실패로 끝나 되살릴 수 없었다. 바꾸기 전에 알린다."""
+    busy = {"caps": ("gui",), "status": "WAITING_USER"}
+    late = make_task("일", checkpoint={"model_calls": 12, "notes": []}, **busy)
+    r = await api.post(f"/api/tasks/{late}/resume", json={"model": "claude-haiku-5-5", "message": "이어서"})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "LIMIT_MODEL_CALLS", r.text
+    assert "12번" in r.json()["error"]["message"]
+    t = get(late)
+    assert (t.status, t.model_choice, t.checkpoint["notes"]) == ("WAITING_USER", "auto", [])  # 아무것도 바뀌지 않는다
+    assert (await api.post(f"/api/tasks/{late}/resume", json={"model": EXAONE})).status_code == 200
+
+    early = make_task("일", checkpoint={"model_calls": 11, "notes": []}, **busy)
+    assert (await api.post(f"/api/tasks/{early}/resume", json={"model": "claude-haiku-5-5"})).status_code == 200
+
+
 async def test_exaone_runs_the_desktop_by_text(screen):
     tid = make_task("편집기를 열고 다음을 눌러 줘", caps=("gui",))
     e, c, w = team([[use("desktop_launch_application", application="editor")], [press()], "눌렀어요"])
@@ -438,7 +493,7 @@ async def test_exaone_runs_the_desktop_by_text(screen):
     t = get(tid)
     assert t.status == "COMPLETED", t.status_detail
     assert t.checkpoint["desktop_mode"] == "accessibility" and not c.requests
-    assert e.requests[0].system == prompts.WORK_ACCESSIBILITY
+    assert e.requests[0].system == prompts.work("accessibility", calls=20)
     assert {d["name"] for d in e.requests[0].tools} == TOOL_NAMES | {"ask_user"}
     assert results(e.requests[1])[0]["state"]["elements"][0]["name"] == "다음"
     texts = [x.payload["text"] for x in events(tid, "action")]

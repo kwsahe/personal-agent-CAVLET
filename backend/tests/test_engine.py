@@ -364,6 +364,15 @@ async def test_model_call_limit(monkeypatch):
     assert "2번 남았습니다" in said[10] and "마지막 모델 호출" in said[11]
 
 
+async def test_the_model_is_told_the_call_limit_that_is_really_set(monkeypatch):
+    """안내문에 12번이 글자로 박혀 있어, 설정을 바꿔도 모델에게는 12번이라고 알렸다."""
+    _, p = await play([[use("ask_user", question="?")]], make_task())
+    assert "모델 호출은 최대 12번이다" in p.requests[0].system
+    monkeypatch.setattr(get_config(), "max_agent_model_calls", 20)
+    _, p = await play([[use("ask_user", question="?")]], make_task())
+    assert "모델 호출은 최대 20번이다" in p.requests[0].system
+
+
 async def test_action_limit():
     script = [[use("files_read", name=f"{i}_{j}.txt") for j in range(11)] for i in range(5)]
     t, _ = await play(script, make_task())

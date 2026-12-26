@@ -30,7 +30,8 @@ ROUND = "phase52"  # 환경이 달라진 뒤 두 모델을 같은 조건에서 �
 DUEL = ["k-exaone", "claude-haiku-5-5"]
 EFFORT = "effort"  # K-EXAONE 의 사고 수준만 바꿔 돌린 기록
 EFFORTS = {"low": "낮음", "high": "높음"}
-CAP = 12  # 작업 하나의 모델 호출 한도
+CAP = 12  # 기록에 한도를 남기기 전(2026-12-24 이전)의 모델 호출 한도
+CAPS = {12: "12번", 20: "20번"}  # 호출 한도만 바꿔 돌린 기록. logs/cap 아래에 한도와 벌마다 폴더가 하나씩 있다
 WRITING = ("B03", "B04", "B14")
 COMPARED = ["k-exaone", "claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"]
 FEW = 30  # 이보다 적으면 우연과 실력을 가를 수 없다
@@ -40,7 +41,7 @@ COLUMNS = [
     "actions", "wrong_actions", "blocked_actions", "asked_user", "resumed", "wall_s", "net_s", "model_s", "ui_s",
     "refused_s", "retry_wait_s", "approval_s", "tokens_in", "tokens_out", "tokens_cache", "screens", "tool_fee_micro",
     "cost_micro", "cost_held_micro", "cost_unknown_calls", "cpu_avg", "cpu_max", "ram_avg_mb", "ram_max_mb", "battery_used", "note",
-    "round", "tokens_cache_write", "faults",
+    "round", "tokens_cache_write", "faults", "cap",
 ]  # fmt: skip
 
 
@@ -180,13 +181,22 @@ def duel(rows: list[Row]) -> str:
     return "\n".join(out)
 
 
-def levels(rows: list[Row]) -> str:
-    """같은 모델을 사고 수준만 바꿔 돌린 것. 두 수준이 모두 푼 같은 문제로만 비교한다."""
+def limits(rows: list[Row]) -> str:
+    over: list[tuple[str, Callable[[list[Row]], str]]] = [
+        (f"호출 {CAP}번을 넘겨 통과한 시험", lambda x: str(sum(r["ok"] and r["calls"] - r["calls_refused"] > CAP for r in x))),
+        ("행동이나 시간 한도에 닿은 시험", lambda x: str(sum(r["code"] in ("LIMIT_ACTIONS", "LIMIT_TIME") for r in x))),
+    ]  # fmt: skip
+    return levels(rows, "cap", CAPS, "호출 한도", over)
+
+
+def levels(rows: list[Row], by: str = "effort", names: dict[Any, str] = EFFORTS, what: str = "사고 수준", more: Iterable[Any] = ()) -> str:
+    """K-EXAONE의 설정 하나만 두 가지로 바꿔 돌린 것. 양쪽이 모두 푼 같은 문제로만 비교한다."""
     live = scored(rows)
-    sides = [[r for r in live if r["effort"] == e] for e in EFFORTS]
+    sides = [[r for r in live if r[by] == e] for e in names]
     both = {key(r) for r in sides[0]} & {key(r) for r in sides[1]}
     sides = [[r for r in side if key(r) in both] for side in sides]
-    out = ["### K-EXAONE의 사고 수준: 낮음과 높음", ""]
+    first, second = names.values()
+    out = [f"### K-EXAONE의 {what}: {first}과 {second}", ""]
     if both:
         lines: list[tuple[str, Callable[[list[Row]], str]]] = [
             ("공통 시험 수", lambda x: str(len(x))),
@@ -196,29 +206,31 @@ def levels(rows: list[Row]) -> str:
             ("체감 시간 평균/중앙(초)", lambda x: f"{_avg(x, 'wall_s')} / {_avg(x, 'wall_s', statistics.median)}"),
             ("답 하나에 걸린 시간(초)", lambda x: f"{sum(r.get('model_s') or 0 for r in x) / max(1, sum(r['calls_ok'] for r in x)):.1f}"),
             ("평균 호출 횟수(거절 제외)", _asked),
-            ("호출 한도에 닿은 시험", lambda x: str(sum(r["calls"] - r["calls_refused"] >= CAP for r in x))),
+            ("호출 한도에 닿은 시험", lambda x: str(sum(r["calls"] - r["calls_refused"] >= (r.get("cap") or CAP) for r in x))),
+            *more,
             ("평균 출력 토큰", lambda x: _avg(x, "tokens_out", form="{:,.0f}")),
             ("서버 거절", lambda x: _sum(x, "calls_refused")),
             ("오류 복구 성공률", _recovered),
             (f"한국어 문서 품질({'·'.join(WRITING)}에서 채운 조건)", lambda x: _avg([r for r in x if r["case"] in WRITING], "done", form="{:.0%}")),
         ]  # fmt: skip
-        out += _table(["항목", *EFFORTS.values()], ([name, *map(f, sides)] for name, f in lines))
-        out += [f"두 수준이 모두 푼 같은 문제만 셌습니다. 한쪽만 돌려 뺀 시험은 {len(live) - 2 * len(both)}번입니다.", ""]
+        body = ([name, *map(f, sides)] for name, f in lines)
+        out += _table(["항목", *names.values()], (r for r in body if r[1:] != ["—", "—"]))
+        out += [f"양쪽이 모두 푼 같은 문제만 셌습니다. 한쪽만 돌려 뺀 시험은 {len(live) - sum(map(len, sides))}번입니다.", ""]
         out += ["#### 시험마다 견준 것", "", "시간은 서버가 거절한 동안을 뺀 순수 작업 시간입니다.", ""]
         cases = [c for c in scenarios.IDS if any(k[0] == c for k in both)]
         by_case = [[[r for r in side if r["case"] == c] for side in sides] for c in cases]
         out += _table(
-            ["시험", *(f"{name} {what}" for what in ("성공", "시간(초)", "호출") for name in EFFORTS.values())],
+            ["시험", *(f"{name} {item}" for item in ("성공", "시간(초)", "호출") for name in names.values())],
             ([f"{c} {scenarios.TITLES[c][1]}", *(_rate(x, "ok") for x in two), *(_avg(x, "net_s") for x in two), *(_asked(x) for x in two)]
              for c, two in zip(cases, by_case, strict=True)),
         )  # fmt: skip
     else:
-        out += ["두 수준이 함께 푼 문제가 아직 없어 비교하지 않습니다.", ""]
-    head = ["시험", "사고 수준", "회차", "결과", "조건", "체감(초)", "순수(초)", "호출(거절)", "출력 토큰", "행동(안 됨)", "메모"]
-    everything = sorted((r for r in rows if r["kind"] == "live"), key=lambda r: (r["case"], list(EFFORTS).index(r["effort"]), r["take"]))
-    out += ["#### 사고 수준 시험의 기록", ""]
+        out += ["양쪽이 함께 푼 문제가 아직 없어 비교하지 않습니다.", ""]
+    head = ["시험", what, "회차", "결과", "조건", "체감(초)", "순수(초)", "호출(거절)", "출력 토큰", "행동(안 됨)", "메모"]
+    everything = sorted((r for r in rows if r["kind"] == "live"), key=lambda r: (r["case"], list(names).index(r[by]), r["take"]))
+    out += [f"#### {what} 시험의 기록", ""]
     out += _table(head, ([
-        f"{r['case']} {r['title']}", EFFORTS[r["effort"]], str(r["take"]), "무효" if r["void"] else "통과" if r["first_try"] else "재시도 뒤 통과" if r["ok"] else "실패",
+        f"{r['case']} {r['title']}", names[r[by]], str(r["take"]), "무효" if r["void"] else "통과" if r["first_try"] else "재시도 뒤 통과" if r["ok"] else "실패",
         f"{r['done']:.0%}" + (f", 잘못 {r['wrong']}" if r["wrong"] else ""), str(r["wall_s"]), str(r["net_s"]), f"{r['calls']}({r['calls_refused']})",
         "—" if r["tokens_out"] is None else f"{r['tokens_out']:,}", f"{r.get('actions', 0)}({r['wrong_actions']})", r["note"],
     ] for r in everything))  # fmt: skip
@@ -240,7 +252,7 @@ def _not_run(rows: list[Row], reasons: dict[str, str]) -> list[str]:
 
 
 def render(rows: list[Row], reasons: dict[str, str] | None = None) -> str:
-    whole, again, tuned = rows, *([r for r in rows if r.get("round") == name] for name in (ROUND, EFFORT))
+    whole, again, tuned, capped = rows, *([r for r in rows if r.get("round") == name] for name in (ROUND, EFFORT, "cap"))
     rows = [r for r in rows if not r.get("round")]
     out: list[str] = ["### 실제 모델로 돌린 결과", ""]
     live = scored(rows)
@@ -280,6 +292,8 @@ def render(rows: list[Row], reasons: dict[str, str] | None = None) -> str:
         out += [duel(again)]
     if tuned:
         out += [levels(tuned)]
+    if capped:
+        out += [limits(capped)]
     out += ["### 미실행과 N/A", "", *_not_run(whole, reasons or {})]
     mock = [r for r in rows if r["kind"] == "mock"]
     out += ["### 모의 시험", "", "시험 도구가 제대로 도는지 본 것입니다. 정해진 각본대로 답하는 모의 모델이라 아래 결과는 모델의 성능이 아닙니다. 비용도 임시 장부에 적힌 가짜 값입니다.", ""]
@@ -309,7 +323,8 @@ def load(logs: Path = LOGS) -> list[Row]:
     from demo.benchmark.run import Book
 
     rows = [r for kind in ("live", "mock") for r in Book(logs / f"{kind}.jsonl").rows]
-    return rows + [r | {"round": name} for name in (ROUND, EFFORT) for r in Book(logs / name / "live.jsonl").rows]
+    rows += [r | {"round": name} for name in (ROUND, EFFORT) for r in Book(logs / name / "live.jsonl").rows]
+    return rows + [r | {"round": "cap"} for f in sorted((logs / "cap").glob("*/live.jsonl")) for r in Book(f).rows]
 
 
 def main() -> None:

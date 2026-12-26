@@ -58,6 +58,7 @@ class Config(BaseSettings):
     max_output_tokens: int = 2_048
     max_output_tokens_retry: int = 8_192  # 생각하다 답이 잘린 뒤에만 여기까지 늘린다
     max_agent_model_calls: int = 12
+    max_gui_model_calls: int = 20  # 무료 모델이 가상 데스크톱을 다룰 때만. 까닭은 docs/adr/0012
     max_tool_actions: int = 30
     max_gui_actions: int = 25
     max_task_seconds: int = 300
