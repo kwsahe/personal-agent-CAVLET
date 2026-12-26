@@ -407,6 +407,25 @@ def test_two_call_limits_are_compared_on_the_same_tests():
     assert "B13" not in whole.split("### K-EXAONE의 호출 한도", 1)[0]
 
 
+def test_the_longer_limit_on_every_test_is_compared_with_the_old_high_effort_runs():
+    """12문제를 새 한도로 다시 돌린 것은, 한도만 다르고 나머지가 같은 '높음' 기록과 견준다."""
+    kw = {"effort": "high", "net_s": 10, "model_s": 6}
+    old = [
+        row("B03", "k-exaone", False, round="effort", **kw),  # 한도를 적기 전의 기록이다
+        row("B03", "k-exaone", True, round="effort", **kw | {"effort": "low"}),
+        row("B15", "k-exaone", False, round="effort", **kw | {"calls": 12, "calls_ok": 12}),
+    ]
+    new = [
+        row("B03", "k-exaone", True, round="full20", cap=20, **kw),
+        row("B15", "k-exaone", True, round="full20", cap=20, **kw | {"calls": 15, "calls_ok": 15}),
+    ]
+    text = report.render([row("B01", "k-exaone", True), *old, *new])
+    head = "### K-EXAONE의 호출 한도(12문제 전체): 12번과 20번"
+    assert "| 최종 성공률 | 0/2 | 2/2 |" in text.split(head, 1)[1]
+    assert "| 최종 성공률 | 1/1 | 0/1 |" in text.split(head, 1)[0]  # 사고 수준의 비교는 그대로다
+    assert head not in report.render(old)
+
+
 def row(case, model, ok, *, micro=0, kind="live", take=1, **kw):
     base = {
         "kind": kind, "case": case, "title": case, "model": model, "place": "docker", "mode": "accessibility",

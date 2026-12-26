@@ -32,6 +32,7 @@ EFFORT = "effort"  # K-EXAONE 의 사고 수준만 바꿔 돌린 기록
 EFFORTS = {"low": "낮음", "high": "높음"}
 CAP = 12  # 기록에 한도를 남기기 전(2026-12-24 이전)의 모델 호출 한도
 CAPS = {12: "12번", 20: "20번"}  # 호출 한도만 바꿔 돌린 기록. logs/cap 아래에 한도와 벌마다 폴더가 하나씩 있다
+FULL = "full20"  # 앱의 한도를 20으로 늘린 뒤 12문제를 모두 다시 돌린 기록. 한도만 다른 사고 수준 '높음' 기록과 견준다
 WRITING = ("B03", "B04", "B14")
 COMPARED = ["k-exaone", "claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"]
 FEW = 30  # 이보다 적으면 우연과 실력을 가를 수 없다
@@ -181,12 +182,12 @@ def duel(rows: list[Row]) -> str:
     return "\n".join(out)
 
 
-def limits(rows: list[Row]) -> str:
+def limits(rows: list[Row], what: str = "호출 한도") -> str:
     over: list[tuple[str, Callable[[list[Row]], str]]] = [
         (f"호출 {CAP}번을 넘겨 통과한 시험", lambda x: str(sum(r["ok"] and r["calls"] - r["calls_refused"] > CAP for r in x))),
         ("행동이나 시간 한도에 닿은 시험", lambda x: str(sum(r["code"] in ("LIMIT_ACTIONS", "LIMIT_TIME") for r in x))),
     ]  # fmt: skip
-    return levels(rows, "cap", CAPS, "호출 한도", over)
+    return levels(rows, "cap", CAPS, what, over)
 
 
 def levels(rows: list[Row], by: str = "effort", names: dict[Any, str] = EFFORTS, what: str = "사고 수준", more: Iterable[Any] = ()) -> str:
@@ -252,7 +253,7 @@ def _not_run(rows: list[Row], reasons: dict[str, str]) -> list[str]:
 
 
 def render(rows: list[Row], reasons: dict[str, str] | None = None) -> str:
-    whole, again, tuned, capped = rows, *([r for r in rows if r.get("round") == name] for name in (ROUND, EFFORT, "cap"))
+    whole, again, tuned, capped, full = rows, *([r for r in rows if r.get("round") == name] for name in (ROUND, EFFORT, "cap", FULL))
     rows = [r for r in rows if not r.get("round")]
     out: list[str] = ["### 실제 모델로 돌린 결과", ""]
     live = scored(rows)
@@ -294,6 +295,8 @@ def render(rows: list[Row], reasons: dict[str, str] | None = None) -> str:
         out += [levels(tuned)]
     if capped:
         out += [limits(capped)]
+    if full:
+        out += [limits([r | {"cap": CAP} for r in tuned if r["effort"] == "high"] + full, "호출 한도(12문제 전체)")]
     out += ["### 미실행과 N/A", "", *_not_run(whole, reasons or {})]
     mock = [r for r in rows if r["kind"] == "mock"]
     out += ["### 모의 시험", "", "시험 도구가 제대로 도는지 본 것입니다. 정해진 각본대로 답하는 모의 모델이라 아래 결과는 모델의 성능이 아닙니다. 비용도 임시 장부에 적힌 가짜 값입니다.", ""]
@@ -323,7 +326,7 @@ def load(logs: Path = LOGS) -> list[Row]:
     from demo.benchmark.run import Book
 
     rows = [r for kind in ("live", "mock") for r in Book(logs / f"{kind}.jsonl").rows]
-    rows += [r | {"round": name} for name in (ROUND, EFFORT) for r in Book(logs / name / "live.jsonl").rows]
+    rows += [r | {"round": name} for name in (ROUND, EFFORT, FULL) for r in Book(logs / name / "live.jsonl").rows]
     return rows + [r | {"round": "cap"} for f in sorted((logs / "cap").glob("*/live.jsonl")) for r in Book(f).rows]
 
 
