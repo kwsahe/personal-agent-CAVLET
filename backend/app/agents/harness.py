@@ -356,6 +356,9 @@ class Runner:
     def _elapsed(self) -> int:
         return self.task.elapsed_ms + int((awake_seconds() - self._t0) * 1000)
 
+    def _late(self) -> bool:
+        return self._elapsed() > self.max_seconds * 1000
+
     def _save(self) -> None:
         with write() as s:
             t = s.get_one(Task, self.task.id)
@@ -375,7 +378,8 @@ class Runner:
             raise Stop("WAITING_USER", "USER_PAUSED", "잠시 멈췄습니다. '이어서 하기'를 누르면 계속합니다.")
         if self.host and self.host.paused:  # 모델이 생각하는 동안 사용자가 마우스나 키보드를 썼다
             raise Stop("WAITING_USER", "USER_INPUT", self.host.paused)
-        if self._elapsed() > self.max_seconds * 1000:
+        # 다 쓴 답이 늦게 왔으면 점검까지는 마친다. 모델을 더 부르거나 새 행동을 하지는 않는다(docs/adr/0013).
+        if self.cp["answer"] is None and self._late():
             raise Stop("FAILED", "LIMIT_TIME", f"제한 시간 {self.max_seconds // 60}분을 넘겨 멈췄습니다.")
 
     # ── 모델 단계 ────────────────────────────────────────────
@@ -902,9 +906,12 @@ class Runner:
         emit(t.id, "verified", checks=checks, ok=not bad)
         if bad:
             reason = " / ".join(f"{c['name']}: {c['detail']}" for c in bad)
-            if self.cp["verify_fails"]:
+            late = not self.cp["verify_fails"] and self._late()  # 다시 맡길 시간이 없다. 온 답은 지우지 않고 남긴다
+            if self.cp["verify_fails"] or late:
                 if why := self.cp.get("last_error"):
                     reason += f" / 마지막 오류: {why}"
+                if late:
+                    reason += f" / 제한 시간 {self.max_seconds // 60}분이 지나 다시 맡기지 않았습니다."
                 raise Stop("FAILED", "VERIFY_FAILED", f"결과 점검을 통과하지 못했습니다. {reason}")
             # 같은 모델에게 한 번만 다시 맡긴다. 더 비싼 모델로 바꾸는 것은 사용자가 정한다.
             self.cp["verify_fails"] = 1
