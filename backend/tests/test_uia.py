@@ -305,7 +305,8 @@ def host(tmp_path):
 def test_the_control_process_reads_and_acts_only_when_started(host, probe):
     assert host.ask("act", turn=2, verb="invoke", element_id="s1-a", args={})["error"] == "NOT_ARMED"
     assert host.ask("start", folder=str(host.folder), windows={}).get("ok") == {}
-    assert host.ask("arm", model="시험 모델", visible=False, capture=False)["ok"] == {}
+    arm = {"model": "시험 모델", "visible": False, "capture": False, "folder": str(host.folder)}
+    assert host.ask("arm", **arm)["ok"] == {}
     host.ask("tell", text="시험 창을 읽고 있습니다.")
     host.ask("adopt", hwnd=probe, app="editor")
     s = host.ask("state", turn=1, menus=False, detail=False)["ok"]
@@ -339,13 +340,14 @@ async def test_the_worker_side_talks_to_a_real_process(env, probe):
     """일꾼 쪽 HostClient 가 진짜 프로세스를 띄워 읽고, 쉬게 하고, 끝낸다."""
     from app.db import session
     from app.host.client import HostClient
+    from app.tools import windows
     from app.tools.ui_driver import UiError
 
     with session.write() as s:
         session.put_setting(s, "windows_control", {"at": "now"})
     client = HostClient()
     client.model = "시험 모델"
-    client.begin(visible=False)
+    client.begin(visible=False, folder=windows.folder())
     try:
         await client.ready()
         await client._ask("adopt", hwnd=probe, app="editor")

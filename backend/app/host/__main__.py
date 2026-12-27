@@ -125,8 +125,12 @@ class Service:
                 self.ui.mine[hwnd] = app
         return {}
 
-    def op_arm(self, model: str, visible: bool, capture: bool) -> dict[str, Any]:
+    def op_arm(self, model: str, visible: bool, capture: bool, folder: str) -> dict[str, Any]:
         self.ui.visible, self.may_capture = visible, capture
+        if Path(folder) != self.folder:  # 이어지지 않는 다른 일이다. 창은 닫지 않고, 읽지도 만지지도 않는다
+            self.folder = self.ui.folder = Path(folder)
+            self.ui.mine.clear()
+            self.ui.seen.clear()
         if self.guard.state != "armed":
             self.panel.show("waiting", model=model)
             self.ui.led = False

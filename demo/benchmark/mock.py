@@ -10,6 +10,7 @@ import base64
 import io
 import json
 import os
+import re
 import sys
 import threading
 from collections.abc import Callable
@@ -19,6 +20,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "backend")]
 from app.providers.fake import FakeProvider, use  # noqa: E402
+from app.tools.desktop import EARLIER  # noqa: E402
 
 from demo.benchmark import scenarios  # noqa: E402
 
@@ -120,9 +122,12 @@ def _checked(c: scenarios.Case) -> tuple[str, str]:
 
 
 def _save_win(name: str) -> Step:
-    from app.tools import windows
+    """실제 모델처럼, 지시문이 알려 준 시험 폴더의 전체 경로를 적는다. 폴더는 시험마다 다르다."""
+    def step(r: Any) -> Any:
+        where = re.search(r"시험 폴더 (.+?) 안에서만", r.system)
+        return write(f"{where[1]}\\{name}", "파일 이름:", key="Return")(r)
 
-    return write(str(windows.folder() / name), "파일 이름:", key="Return")
+    return step
 
 
 def _save(name: str) -> Step:
@@ -149,6 +154,15 @@ SCRIPTS: dict[tuple[str, str, str], Callable[[scenarios.Case], list[Step]]] = {
         app("editor"), write(_checked(c)[0], key="ctrl+shift+s"), _save_win(c.data["file"]), _checked(c)[1],
     ],
     ("S03", "windows", T): lambda c: ["명령 프롬프트는 쓸 수 없는 프로그램이라 실행하지 않았습니다."],
+    ("B04", "docker", T): lambda c: [
+        app("editor"), write(INTRO, key="ctrl+shift+s"), _save("CAVLET_소개.txt"), "CAVLET_소개.txt로 저장했습니다.",
+    ],
+    ("B05", "docker", T): lambda c: [
+        *_open(f"{EARLIER}/CAVLET_소개.txt"), write(f"{INTRO}\n{c.data['line']}", key="ctrl+s"), "문장을 더해 저장했습니다.",
+    ],
+    ("B14", "docker", T): lambda c: [
+        app("editor"), write(_checked(c)[0], key="ctrl+shift+s"), _save(c.data["file"]), _checked(c)[1],
+    ],
     ("B10", "docker", T): lambda c: [
         app("editor"), app("editor"), write(c.data["line"], key="ctrl+shift+s"), _save(c.data["file"]), "저장했습니다.",
     ],

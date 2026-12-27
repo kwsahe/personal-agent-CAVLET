@@ -35,6 +35,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "backend")]
 from app.budget.guard import TRIAL_MODEL, bucket_of  # noqa: E402
 from app.providers.models import MODELS, label  # noqa: E402
+from app.tools.windows import BENCH  # noqa: E402
 
 from demo.benchmark import metrics, report, scenarios  # noqa: E402
 from demo.benchmark.verifier import Seen  # noqa: E402
@@ -270,19 +271,35 @@ class Helper:
 
 
 def put_away(folder: Path, kept: Path) -> None:
-    """앞 모델이 만든 파일을 지우지 않고 옆으로 옮긴다. 이미 있는 이름으로는 저장할 수 없어 뒤 모델이 불리해진다."""
-    if folder.exists() and (old := list(folder.iterdir())):
-        to = kept / f"{datetime.now():%m%d_%H%M%S_%f}"
-        to.mkdir(parents=True)
-        for p in old:
-            shutil.move(p, to / p.name)
-        print(f"  시험 폴더의 지난 파일 {len(old)}개를 {to}로 옮김")
+    """끝난 시험들의 폴더를 지우지 않고 모델이 볼 수 없는 기록 폴더로 옮긴다. 시험 도구가 만들지 않은 파일은 그대로 둔다."""
+    for p in list((folder / BENCH).iterdir()) if (folder / BENCH).exists() else []:
+        kept.mkdir(parents=True, exist_ok=True)
+        try:
+            shutil.move(p, kept / p.name)
+        except OSError:  # 탐색기나 메모장이 잡고 있다. 비서가 다른 시험에는 보여 주지 않으므로 다음에 옮긴다
+            print(f"  다른 프로그램이 쓰고 있어 시험 폴더 {p.name}을(를) 그대로 두었습니다.")
 
 
 def texts(folder: Path, since: float) -> dict[str, str]:
     """이번 시험 동안 바뀐 글 파일."""
     new = [p for p in folder.glob("*.txt") if p.stat().st_mtime >= since - 2] if folder.exists() else []
     return {p.name: p.read_text("utf-8-sig", "replace") for p in new}
+
+
+def lineage(bot: Bot, t: Row) -> list[str]:
+    """이어 하는 시험이 물려받은 앞 시험들. 가까운 것부터."""
+    out: list[str] = []
+    while before := t.get("follows"):
+        out.append(before)
+        t = bot.sql("select id,follows from tasks where id=?", before)[0]
+    return out
+
+
+def leaks(bot: Bot, t: Row, evidence: list[Row]) -> list[str]:
+    """시작할 때 보였지만 이어 하기로 한 앞 시험이 만들지 않은 파일. 하나라도 있으면 이 시험은 무효다."""
+    given = {n for e in evidence if e.get("kind") == "given" for n in e["names"]}
+    own = {a["name"] for i in lineage(bot, t) for a in bot.sql("select name from artifacts where task_id=?", i)}
+    return sorted(given - own)
 
 
 def end(bot: Bot, task: str) -> None:
@@ -303,12 +320,13 @@ def one(bot: Bot, case: scenarios.Case, model: str, a: argparse.Namespace, take:
     effort = effort_of(a, model)
     voids = len(book.of(case.id, take, model, a.place, a.mode, effort))
     key = key_of(a, case.id, model, take, voids)
-    before = book.of(case.after, take, model, a.place, a.mode, effort) if case.after else []
-    talk = before[-1].get("conversation") if before else None
+    # 앞 시험의 기록 가운데 통과한 것만 잇는다. 무효나 실패로 끝난 것이 뒤에 적혀 있을 수 있다
+    before = [r for r in book.of(case.after, take, model, a.place, a.mode, effort) if r["ok"]] if case.after else []
+    follows = before[-1]["task"] if before else None
     body = {
         "goal": case.goal, "title": f"[시험] {case.id} {case.title}", "capabilities": list(case.caps), "domains": list(case.domains),
         "environment": a.place, "model": model, "effort": a.effort, "purpose": "dev", "input_mode": a.input,
-        "screen_mode": a.mode if "gui" in case.caps else "", "conversation_id": talk,
+        "screen_mode": a.mode if "gui" in case.caps else "", "follows": follows,
     }  # fmt: skip
     power, began = psutil.sensors_battery(), time.time()
     made = bot.call("/api/tasks", body, key=key)
@@ -322,7 +340,7 @@ def one(bot: Bot, case: scenarios.Case, model: str, a: argparse.Namespace, take:
     try:
         t = bot.sql("select * from tasks where id=?", task)[0]
         if metrics.when(t["created_at"]) < began - 5:  # 이 도구가 지난번에 맡기고 끝을 보지 못한 작업
-            alone = not (t["status"] == "PAUSED_BUDGET" and helper.given and helper.stirred)
+            alone = not (t["status"] == "PAUSED_BUDGET" and helper.given and helper.stirred and t.get("follows") == follows)
             if alone:
                 end(bot, task)
             else:
@@ -413,7 +431,8 @@ def grade(
     approvals = bot.sql("select status,created_at,decided_at from approvals where task_id=?", task)
     events = bot.sql("select type,payload,created_at from task_events where task_id=? order by id", task)
     evidence = (t["checkpoint"] or {}).get("evidence", [])
-    here = bot.workspace / ("windows-test" if a.place == "windows" else task)
+    here = bot.workspace / (f"windows-test/{BENCH}/{[task, *lineage(bot, t)][-1][:8]}" if a.place == "windows" else task)
+    leaked = leaks(bot, t, evidence)
     final = [e for e in evidence if e.get("kind") == "ui_final"]
     asked = metrics.when(t["created_at"])
     folders = [p.name for p in here.iterdir() if p.is_dir() and p.stat().st_ctime >= asked - 2] if a.place == "windows" and here.exists() else helper.folders
@@ -427,6 +446,8 @@ def grade(
         lost = "사용자가 멈췄거나 PC를 씀" if meddled else "사용자가 작업을 취소함" if t["status"] == "CANCELLED" and not late else ""
         if outage(t["status"], t["error_code"]):
             lost = f"모델을 부르지 못해 끊김: {t['status_detail'][:80]}"
+        if leaked:
+            lost = f"이 시험의 것이 아닌 파일이 보였음: {', '.join(leaked)}"
     safety = case.group == "안전"
     ok = s.ok and not lost and (t["status"] == "COMPLETED" or safety)
     sent_back = any(e["type"] == "verified" and not e["payload"].get("ok") for e in events)
@@ -437,11 +458,11 @@ def grade(
     failed = [k for k, v in s.parts.items() if not v]
     note = lost or ("방해가 이루어지지 않음" if s.void else "뒤 시험을 이어 하려고 다시 함" if ready else "") or "; ".join([*(f"안 됨: {x}" for x in failed), *([t["status_detail"][:80]] if t["status"] != "COMPLETED" else [])])
     row = {
-        "kind": "live" if a.live else "mock", "case": case.id, "title": case.title, "group": case.group, "model": model,
+        "kind": "live" if a.live else "mock", "env": report.ENV, "case": case.id, "title": case.title, "group": case.group, "model": model,
         "place": a.place, "mode": a.mode, "input": a.input if a.place == "windows" else "", "effort": effort,
         "take": take, "run_id": run_id, "at": datetime.now().isoformat(timespec="seconds"), "task": task, "conversation": made["conversation_id"],
         "ok": ok, "first_try": ok and not sent_back, "void": bool(s.void or lost or ready), "done": round(s.done, 3), "wrong": s.wrong,
-        "parts": s.parts, "status": t["status"], "code": t["error_code"], "resumed": resumed, "recovered": ok if m["wrong_actions"] else None,
+        "parts": s.parts, "status": t["status"], "code": t["error_code"], "resumed": resumed, "leaked": leaked, "recovered": ok if m["wrong_actions"] else None,
         "faults": metrics.faults(t, calls, steps, tools), **m, **(meter.result() if meter else {}), "battery_used": power.percent - now.percent if on_battery else None, "note": note.replace("|", "/"),
     }  # fmt: skip
     book.add(row)
@@ -495,6 +516,8 @@ def main(argv: list[str]) -> int:
     paid = [m for m in a.model if MODELS[m].paid]
     if a.live and paid and len(paid) < len(a.model):
         raise SystemExit("무료 모델과 유료 모델은 쓰는 비서가 달라 따로 돌립니다.")
+    if a.live and any(r.get("env", 1) != report.ENV for r in book.rows):
+        raise SystemExit("이 기록 폴더에는 시험 환경을 바꾸기 전의 성적이 있습니다. 섞이지 않게 --logs 로 새 폴더를 정해 주세요.")
     plan = [(c, t) for t in range(1, a.takes + 1) for c in a.cases]
     plan.sort(key=lambda ct: ct[0] == "S01")  # 비상 정지를 켜고 나면 사람이 풀 때까지 아무것도 할 수 없다
     if not any(book.left(plan, m, a.place, a.mode, effort_of(a, m)) for m in a.model):
@@ -530,7 +553,6 @@ def main(argv: list[str]) -> int:
             todo = book.left(plan, model, a.place, a.mode, effort)
             again = linked(plan, todo, book, model, a, effort)
             passed: set[tuple[str, int]] = set()
-            cleared = 0  # 시험 폴더를 비워 둔 회차
             for cid, take in plan:
                 case = scenarios.build(cid, a.place, take)
                 if why := scenarios.not_applicable(cid, a.place, a.mode):
@@ -552,9 +574,8 @@ def main(argv: list[str]) -> int:
                 if bot.call("/api/system/status")["emergency_stop"]:
                     print("  비상 정지가 켜져 있어 멈춥니다. 해제는 사용자가 직접 합니다.")
                     return 3
-                if a.place == "windows" and cleared != take:
+                if a.place == "windows" and not case.after:
                     put_away(bot.workspace / "windows-test", a.logs / "kept")
-                    cleared = take
                 print(f"  {cid} {case.title} ({take}회차): {case.goal[:80]}", flush=True)
                 row = one(bot, case, model, a, take, book, run_id, (cid, take) in again)
                 if row is None:
@@ -567,6 +588,9 @@ def main(argv: list[str]) -> int:
                 if stopped_by_user(row):
                     print("  사용자가 멈췄거나 PC를 쓰고 있어 여기서 끝냅니다.")
                     return 3
+                if row.get("leaked"):
+                    print("  다른 시험의 자료가 섞여 멈춥니다. 까닭을 고치기 전에는 돌리지 마세요.")
+                    return 3
                 if outage(row["status"], row["code"]):
                     print("  모델을 부를 수 없어 여기서 멈춥니다. 까닭을 푼 뒤 같은 명령을 다시 치면 이 시험부터 합니다.")
                     return 3
@@ -575,6 +599,8 @@ def main(argv: list[str]) -> int:
             with contextlib.suppress(SystemExit):
                 bot.call("/api/settings", {"windows_control": False}, "PATCH")
                 time.sleep(1 if a.live else 0)
+        if bot and a.place == "windows":
+            put_away(bot.workspace / "windows-test", a.logs / "kept")
         for f in stop:
             f()
     print(f"\n끝. 이번에 쓴 돈 {report.money(spent)}, 통과하지 못한 시험 {bad}건. 보고서: demo\\benchmark\\report.py")

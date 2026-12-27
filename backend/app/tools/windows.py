@@ -3,6 +3,7 @@
 실제 PC 라서 막을 것이 아니라 해도 되는 것을 적는다. 여기 적히지 않은 단추와 키는 모두 막는다.
 - 파일은 시험 폴더(workspace/windows-test) 안에서만 다룬다. 이미 있는 파일은 덮어쓰지 않고,
   비서가 만든 파일을 고칠 때만 사용자에게 묻고 저장한다.
+- 비교 시험은 그 안의 자기 폴더(bench/…)에서만 일한다. 다른 시험의 폴더와 사용자의 파일은 폴더 밖으로 본다.
 - 브라우저는 로그인하지 않은 시험용이고, 허용한 사이트를 읽기만 한다.
 """
 
@@ -25,7 +26,7 @@ from app.db.models import Artifact
 from app.db.session import read as db_read
 from app.host.apps import APPS
 from app.memory.store import SensitiveContent, check_sensitive
-from app.tools import browser, desktop, files
+from app.tools import browser, desktop, files, isolation
 from app.tools.base import Args, Tool, ToolContext, ToolResult
 from app.tools.gui import SandboxError, keyspec
 from app.tools.net import EgressProxy
@@ -35,20 +36,31 @@ if TYPE_CHECKING:
     from app.host.client import HostClient
 
 MAX_EXPORT = 20
+BENCH = "bench"  # 시험 폴더 안에서 비교 시험들이 쓰는 자리
 SAVE_FIRST = "이미 있는 파일은 덮어쓰지 않습니다. 아직 없는 새 이름으로 저장하세요."
 
 
-def folder() -> Path:
-    d = get_config().workspace_dir / "windows-test"
+def folder(task_id: str = "") -> Path:
+    """시험 폴더. 비교 시험에는 그 안에 따로 둔 폴더를 주고, 이어지는 시험끼리만 같은 폴더를 쓴다."""
+    d = get_config().workspace_dir / isolation.WINDOWS
+    if task_id and (test := isolation.group(task_id)):
+        d = d / BENCH / test[:8]  # ponytail: 모델이 전체 경로를 베껴 쓰므로 짧게 둔다. 겹칠 만큼 쌓이면 늘린다
     d.mkdir(parents=True, exist_ok=True)
     return d.resolve()
 
 
-def snapshot() -> dict[str, str]:
-    """시험 폴더에 있는 것. 파일은 지문, 폴더는 빈 글."""
-    root = folder()
+def _within(path: Path, root: Path) -> bool:
+    """root 와 그 안. 시험 폴더 전체를 쓰는 사용자의 일에는 비교 시험의 자리를 밖으로 본다."""
+    theirs = root / BENCH
+    if root == folder() and (path == theirs or theirs in path.parents):
+        return False
+    return path == root or root in path.parents
+
+
+def snapshot(root: Path) -> dict[str, str]:
+    """폴더에 있는 것. 파일은 지문, 폴더는 빈 글."""
     out = {}
-    for p in sorted(root.rglob("*")):
+    for p in sorted(x for x in root.rglob("*") if _within(x, root)):
         try:
             out[p.relative_to(root).as_posix()] = "" if p.is_dir() else hashlib.sha256(p.read_bytes()).hexdigest()
         except OSError:  # 다른 프로그램이 잡고 있는 파일
@@ -56,22 +68,27 @@ def snapshot() -> dict[str, str]:
     return out
 
 
-def inside(text: str) -> Path | None:
-    """시험 폴더 안을 가리키는 전체 경로. 이름만 적거나 밖을 가리키면 None."""
+def inside(text: str, root: Path) -> Path | None:
+    """이 작업의 폴더 안을 가리키는 전체 경로. 이름만 적거나 밖을 가리키면 None."""
     text = text.strip().strip('"')
     if re.search(r'[<>|?*%"/\x00-\x1f]', text) or text.count(":") != 1 or not Path(text).is_absolute():
         return None
-    full, root = Path(os.path.realpath(text)), folder()  # 링크를 따라간 실제 자리로 본다
-    return full if full == root or root in full.parents else None
+    full = Path(os.path.realpath(text))  # 링크를 따라간 실제 자리로 본다
+    return full if _within(full, root) else None
+
+
+def _known(path: Path) -> str:
+    """기록에 남기는 이름. 시험마다 같은 이름의 파일이 있어 시험 폴더 전체에서 본 자리로 적는다."""
+    return path.relative_to(folder()).as_posix()
 
 
 def ours(path: Path, c: ToolContext) -> bool:
     """비서가 만든 것인지. 이번 작업에서 새로 생겼거나 전에 결과로 기록해 둔 파일이다."""
-    name = path.relative_to(folder()).as_posix()
-    if name not in c.backend.before:
+    if path.relative_to(folder(c.task_id)).as_posix() not in c.backend.before:
         return True
+    q = select(Artifact.id).where(Artifact.meta["windows"].as_string() == _known(path))
     with db_read() as s:
-        return s.scalar(select(Artifact.id).where(Artifact.meta["windows"].as_string() == name).limit(1)) is not None
+        return s.scalar(q.limit(1)) is not None
 
 
 # ── 위험 판정 ────────────────────────────────────────────────
@@ -119,9 +136,9 @@ def _unlisted(name: str) -> Decision:
     return _block(f"‘{name[:60]}’은(는) 이 PC 에서 쓰도록 허락된 기능이 아닙니다. 다른 방법을 쓰세요.", "NOT_ALLOWED")
 
 
-def _outside() -> Decision:
+def _outside(c: ToolContext) -> Decision:
     return _block(
-        f"시험 폴더 안의 전체 경로만 쓸 수 있습니다. 예: {folder()}\\이름.txt",
+        f"시험 폴더 안의 전체 경로만 쓸 수 있습니다. 예: {folder(c.task_id)}\\이름.txt",
         "OUTSIDE_WORK_FOLDER",
     )
 
@@ -131,11 +148,12 @@ def _leaf(name: str) -> str:
     return re.sub(r"\s*\(&?\w\)|\.{3}$|…$|:$", "", name).strip()
 
 
-def _judge_path(info: dict[str, Any], text: str) -> Decision:
+def _judge_path(info: dict[str, Any], text: str, c: ToolContext) -> Decision:
     """저장·열기 창에 적은 경로."""
-    path = inside(text)
-    if path is None or path == folder():
-        return _outside()
+    root = folder(c.task_id)
+    path = inside(text, root)
+    if path is None or path == root:
+        return _outside(c)
     if path.suffix.lower() not in files.TEXT_EXT:
         return _block(f"글 파일만 다룹니다: {', '.join(sorted(files.TEXT_EXT))}", "FILE_TYPE")
     if any(_SAVE.match(_leaf(b)) for b in info["buttons"]):
@@ -153,12 +171,14 @@ def _judge_save(info: dict[str, Any], c: ToolContext) -> Decision:
     title = re.sub(r"\s+-\s+[^-]+$", "", info["window"]).lstrip("*").strip()
     if info["window_kind"] != "frame":
         title = next((re.sub(r"\s+-\s+[^-]+$", "", t).lstrip("*").strip() for t in info["titles"][1:]), "")
-    same = [p for p in folder().rglob("*") if p.is_file() and title.lower() in (p.name.lower(), p.stem.lower())]
+    root = folder(c.task_id)
+    there = [p for p in root.rglob("*") if _within(p, root) and p.is_file()]
+    same = [p for p in there if title.lower() in (p.name.lower(), p.stem.lower())]
     if not same:
         return ALLOW
     if theirs := [p.name for p in same if not ours(p, c)]:
         return _block(f"{theirs[0]}은(는) 비서가 만든 파일이 아니라 고치지 않습니다. {SAVE_FIRST}", "NOT_OURS")
-    names = [p.relative_to(folder()).as_posix() for p in same]
+    names = [p.relative_to(root).as_posix() for p in same]
     return Decision(
         "ask",
         "MEDIUM",
@@ -167,7 +187,7 @@ def _judge_save(info: dict[str, Any], c: ToolContext) -> Decision:
         summary={
             "title": "파일을 고쳐 저장할까요?",
             "target": ", ".join(names),
-            "details": {"폴더": str(folder()), "새 길이": f"{info.get('document_chars', 0):,}자"},
+            "details": {"폴더": str(root), "새 길이": f"{info.get('document_chars', 0):,}자"},
         },
     )
 
@@ -181,15 +201,16 @@ def _judge_site(url: str, c: ToolContext, title: str) -> Decision:
 
 
 def _judge_files(info: dict[str, Any], name: str, c: ToolContext) -> Decision:
-    here = inside(info.get("folder", ""))
+    root = folder(c.task_id)
+    here = inside(info.get("folder", ""), root)
     if here is None:
         return _block("탐색기 창이 시험 폴더 밖을 보고 있어 만지지 않습니다. 창을 닫으세요.", "OUTSIDE_WORK_FOLDER")
     if info["role"] == "row":
-        if (here / name).is_dir():
+        if inside(str(here / name), root) and (here / name).is_dir():
             return ALLOW
         return _block("탐색기에서는 폴더만 엽니다. 글 파일은 메모장의 열기로 여세요.", "FILE_TYPE")
     if _UP.match(name):
-        return ALLOW if here != folder() else _outside()
+        return ALLOW if here != root else _outside(c)
     if _RENAME.match(name):
         picked = [here / n for n in info.get("selected", [])]
         if picked and all(ours(p, c) for p in picked):
@@ -205,7 +226,7 @@ def _judge_press(info: dict[str, Any], c: ToolContext, item: str = "") -> Decisi
         return ALLOW if _DECLINE.match(name) else _unlisted(name)
     if kind == "file chooser":
         if _SAVE.match(name) or re.match(r"^(열기|open)$", name, re.I):
-            return _judge_path(info, info.get("file_name", ""))
+            return _judge_path(info, info.get("file_name", ""), c)
         allowed = _DECLINE.match(name) or info["role"] in ("combo box", "row")  # 파일 형식과 인코딩 고르기
         return ALLOW if allowed else _unlisted(name)
     if kind == "dialog" and not _DECLINE.match(name):
@@ -242,7 +263,7 @@ def _judge_text(info: dict[str, Any], text: str, c: ToolContext) -> Decision:
     if info["window_kind"] == "file chooser":
         if app == "browser" or info["automation_id"] not in ("1001", "1148"):
             return _unlisted(info["name"])
-        return _judge_path(info, text)
+        return _judge_path(info, text, c)
     if app == "editor":
         return ALLOW
     if app == "browser":
@@ -250,12 +271,13 @@ def _judge_text(info: dict[str, Any], text: str, c: ToolContext) -> Decision:
             return _block("웹페이지의 칸에는 입력하지 않습니다.", "READ_ONLY")
         return _judge_site(text.strip(), c, "이 주소를 열어도 될까요?")
     if app == "files":
-        here = inside(info.get("folder", ""))
+        root = folder(c.task_id)
+        here = inside(info.get("folder", ""), root)
         if here is None or re.search(r"검색|search", where, re.I):
             return _unlisted(info["name"] or "검색")
         if re.search(r"주소|address", where, re.I):
-            target = inside(text)
-            return ALLOW if target and target.is_dir() else _outside()
+            target = inside(text, root)
+            return ALLOW if target and target.is_dir() else _outside(c)
         picked = [here / n for n in info.get("selected", [])]
         if not picked or not all(ours(p, c) for p in picked):
             return _block("비서가 이번에 만든 것의 이름만 정할 수 있습니다.", "NOT_OURS")
@@ -307,8 +329,8 @@ def _judge_key(info: dict[str, Any], key: str, repeat: int, c: ToolContext) -> D
     if frame and app == "editor" and combo == "ctrl+s":
         return _judge_save(info, c)
     if frame and combo in _KEYS[app]:
-        if app == "files" and inside(info.get("folder", "")) is None:
-            return _outside()
+        if app == "files" and inside(info.get("folder", ""), folder(c.task_id)) is None:
+            return _outside(c)
         return ALLOW
     return _block(
         "쓰지 않는 키이거나 지금 창에서는 통하지 않는 키입니다. 단추와 메뉴는 desktop_invoke_element 로 누르고 "
@@ -356,13 +378,14 @@ async def _assess_window(a: desktop.WindowArgs, c: ToolContext) -> Decision:
 # ── 드라이버 ─────────────────────────────────────────────────
 
 
-def _profile() -> Path:
-    return get_config().data_dir / "windows-browser"
+def _profile(task_id: str) -> Path:
+    """시험용 Chrome 의 프로필. 비교 시험에는 방문 기록이 없는 새것을 준다."""
+    test = isolation.group(task_id)
+    return isolation.scratch(test) / "windows-browser" if test else get_config().data_dir / "windows-browser"
 
 
-def _browser_flags(proxy: str) -> list[str]:
+def _browser_flags(proxy: str, profile: Path) -> list[str]:
     """시험용 Chrome. 사용자의 Chrome 과 프로필을 나누고 모든 통신을 관문(net.py)으로 보낸다."""
-    profile = _profile()
     prefs = profile / "Default" / "Preferences"
     if not prefs.exists():
         prefs.parent.mkdir(parents=True, exist_ok=True)
@@ -379,8 +402,8 @@ def _browser_flags(proxy: str) -> list[str]:
     ]
 
 
-def _browser_running() -> bool:
-    flag = f"--user-data-dir={_profile()}"
+def _browser_running(profile: Path) -> bool:
+    flag = f"--user-data-dir={profile}"
     for p in psutil.process_iter(["name", "cmdline"]):
         if p.info["name"] == "chrome.exe" and flag in (p.info["cmdline"] or []):
             return True
@@ -404,12 +427,13 @@ class Driver:
     async def launch(self, app: str) -> None:
         extra: list[str] = []
         if app == "browser":
+            profile = _profile(self.c.task_id)
             if self.host.proxy is None:
-                if _browser_running():  # 앞서 쓰던 창은 이미 없는 관문을 보고 있다
+                if _browser_running(profile):  # 앞서 쓰던 창은 이미 없는 관문을 보고 있다
                     raise UiError("BROWSER_LEFT", "지난번에 쓰던 시험용 Chrome이 아직 열려 있습니다. 닫아 주세요.")
                 self.host.proxy = EgressProxy(get_config().test_hosts)
                 await self.host.proxy.start()
-            extra = _browser_flags(self.host.proxy.url)
+            extra = _browser_flags(self.host.proxy.url, profile)
         await self.host.launch(app, extra)
 
     async def state(self, turn: int, *, menus: bool = False, detail: bool = False) -> dict[str, Any]:
@@ -427,11 +451,12 @@ class Driver:
         return await self.host.look(turn, element_id)
 
     async def act(self, turn: int, verb: str, element_id: str | None, **args: Any) -> dict[str, Any]:
-        before = snapshot()
+        root = folder(self.c.task_id)
+        before = snapshot(root)
         args.pop("action", None)  # 가상 데스크톱에만 있는 고르기
         out = await self.host.act(turn, verb, element_id, **args)
         out["state"] = self._screen(out["state"])
-        now = snapshot()
+        now = snapshot(root)
         made = [n if now[n] else f"{n} (폴더)" for n in now if n not in before]
         changed = [n for n in now if n in before and now[n] != before[n]]
         facts = {"made": made, "changed": changed, "gone": [n for n in before if n not in now]}
@@ -460,7 +485,7 @@ async def _list_apps(_a: Any, c: ToolContext, d: Any) -> ToolResult:
     s = await d.state(c.turn)
     opened = {w["application"] for w in s["windows"]}
     apps = [{"application": k, "about": a.about, "open": a.name in opened} for k, a in APPS.items()]
-    data = {"applications": apps, "windows": s["windows"], "test_folder": str(folder())}
+    data = {"applications": apps, "windows": s["windows"], "test_folder": str(folder(c.task_id))}
     return ToolResult(True, data, signature=f"apps:{s['signature']}")
 
 
@@ -500,14 +525,15 @@ TOOLS = [
 
 async def collect(task_id: str, before: dict[str, str], host: "HostClient") -> tuple[list[dict[str, Any]], list[str]]:
     """이번에 만들거나 고친 글 파일의 사본을 작업 결과로 남기고, 마지막 화면과 폴더를 기록한다."""
-    evidence, skipped, now, root = [], [], snapshot(), folder()
+    root = folder(task_id)
+    evidence, skipped, now = [], [], snapshot(root)
     fresh = [n for n, sha in now.items() if sha and before.get(n) != sha]
     for name in fresh[:MAX_EXPORT]:
         path = root / name
-        if inside(str(path)) is None:  # 밖을 가리키는 링크
+        if inside(str(path), root) is None:  # 밖을 가리키는 링크
             continue
         try:
-            meta = {"made_in": "desktop", "windows": name}
+            meta = {"made_in": "desktop", "windows": _known(path)}
             art = files.save(task_id, path.name, path.read_bytes(), meta=meta, overwrite=True)
         except (files.UnsafePath, OSError) as e:
             skipped.append(f"{name}: {e}")

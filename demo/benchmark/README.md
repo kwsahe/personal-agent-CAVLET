@@ -15,13 +15,13 @@
 K-EXAONE의 실제 시험은 `--live`를 붙인다. 무료이고 가상 데스크톱에서만 움직인다. Docker Desktop을 켜 두어야 한다.
 
 ```powershell
-.venv\Scripts\python.exe demo\benchmark\run.py --live 1차
+.venv\Scripts\python.exe demo\benchmark\run.py --live --logs demo\benchmark\logs\새이름 1차
 ```
 
 Claude는 유료다. 평소 쓰는 비서를 켜 두고 [첫 연결 시험](../../docs/CLAUDE_LIVE_REPORT.md)을 마친 뒤에만 돌아간다. 이번에 쓸 수 있는 가장 큰 돈을 꼭 적는다.
 
 ```powershell
-.venv\Scripts\python.exe demo\benchmark\run.py --live --model claude-haiku-5-5 --budget 0.5 1차
+.venv\Scripts\python.exe demo\benchmark\run.py --live --logs demo\benchmark\logs\새이름 --model claude-haiku-5-5 --budget 0.5 1차
 ```
 
 Claude Console의 금액을 아직 맞춰 보지 못했다면 가상 데스크톱을 글로 다루는 Haiku 시험만 할 수 있다. 웹만 쓰는 B07과 B08은 해당하지 않는다. 먼저 설정 화면에서 "Haiku 비교 시험 허락하기"를 누른다. 허락은 도구가 끝나면 함께 끝나므로, 이어서 하려면 다시 눌러야 한다([ADR 0011](../../docs/adr/0011-haiku-임시-허락.md)).
@@ -29,7 +29,7 @@ Claude Console의 금액을 아직 맞춰 보지 못했다면 가상 데스크�
 이 PC에서 하는 시험은 실제 마우스와 키보드가 움직인다. 하던 일을 저장하고 손을 뗀 뒤에만 `--allow-mouse`를 붙인다.
 
 ```powershell
-.venv\Scripts\python.exe demo\benchmark\run.py --live --place windows --allow-mouse 1차
+.venv\Scripts\python.exe demo\benchmark\run.py --live --logs demo\benchmark\logs\새이름 --place windows --allow-mouse 1차
 ```
 
 보고서와 CSV를 새로 만든다.
@@ -76,6 +76,14 @@ Remove-Item Env:MAX_GUI_MODEL_CALLS
 - 방해가 일어나지 않았거나, 사람이 마우스를 건드리거나 작업을 멈추거나 취소한 시험은 "무효"로 적고 다시 한다.
 - 이 PC의 B04와 B05는 앞 시험의 창을 이어서 쓴다. 끊긴 뒤에 이어 하면 통과했던 앞 시험을 준비로 한 번 더 하고, 그 결과는 성적에 넣지 않는다.
 - 금액이 정해지지 않은 호출이 있으면 예약했던 금액만큼 쓴 것으로 보고 `--budget`에서 뺀다.
+
+## 시험끼리 섞이지 않게
+
+- **독립 시험은 빈 환경에서 시작한다.** 지난 시험의 파일, 다른 모델과 회차의 답, 사용자의 파일은 들어가지 않는다. 앱이 막는다([ADR 0014](../../docs/adr/0014-시험마다-자료를-나눈다.md)).
+- **B03 → B04 → B05만 이어진다.** 같은 모델, 같은 회차에서 통과한 앞 시험의 결과만 물려받는다. 앞 시험의 파일이 바뀌었거나 없으면 시작하지 않는다. 가상 데스크톱에서는 B04 → B05다.
+- 이 PC에서는 시나리오마다 `windows-test\bench` 안에 폴더를 따로 쓴다. 다음 독립 시험을 시작하기 전에 `logs/kept/<실행 번호>`로 옮긴다. 시험 폴더에 있던 다른 파일은 그대로 둔다.
+- 그래도 다른 파일이 보였으면 그 시험은 "무효"로 적고 멈춘다.
+- 자료를 나누기 전(2026-12-26까지)의 기록이 있는 폴더에는 실제 시험을 덧붙이지 못한다. `--logs`로 새 폴더를 적는다. 기본 폴더가 그렇다.
 
 ## 공평하게 하려고 정한 것
 

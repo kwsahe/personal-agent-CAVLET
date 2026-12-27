@@ -25,7 +25,7 @@ from app.db.session import get_setting, read, write
 from app.host.client import switched_on
 from app.providers.models import MODELS, label
 from app.providers.router import unsuitable
-from app.tools import gui
+from app.tools import gui, isolation
 from app.tools.browser import normalize_domain
 from app.tools.ui_driver import AtspiDriver, UiError
 
@@ -57,6 +57,9 @@ class TaskIn(BaseModel):
     )
     effort: Literal["", "low", "medium", "high"] = Field("", description="사고 수준. 비우면 모델의 기본")
     purpose: Literal["user", "dev"] = Field("user", description="dev=개발 검증. 개발 예산의 용도별 상한을 함께 지킨다")
+    follows: str | None = Field(
+        None, description="dev 에서만. 이어 할 앞 시험의 작업 번호. 그 시험의 결과만 물려받는다"
+    )
     input_mode: Literal["visible", "accessibility"] = Field(
         "visible", description="이 PC 에서만. visible=커서를 옮겨 누르기, accessibility=요소의 기능을 바로 부르기"
     )
@@ -98,6 +101,24 @@ def _suits(model: str, body: TaskIn) -> None:
         raise problem(422, "MODEL_UNSUITABLE", why)
     if info and body.effort and body.effort not in info.efforts:
         raise problem(422, "BAD_EFFORT", f"{info.label}은 고른 사고 수준을 쓸 수 없습니다.")
+
+
+def _followed(s: Session, body: TaskIn, model: str) -> Task | None:
+    """이어 하겠다는 앞 시험. 같은 모델과 같은 조건으로 끝난 시험이고, 그 결과가 그대로 남아 있을 때만 잇는다."""
+    if body.follows is None:
+        if body.purpose == "dev" and body.conversation_id:
+            raise problem(
+                422, "BAD_FOLLOW", "개발 시험은 대화를 고를 수 없습니다. 이어 할 앞 시험을 follows 로 적으세요."
+            )
+        return None
+    t = s.get(Task, body.follows)
+    want = (model, body.environment, body.screen_mode, body.effort)
+    twin = t and t.purpose == body.purpose == "dev" and t.status == "COMPLETED"
+    if not (t and twin and (t.model_choice, t.environment, t.screen_mode, t.effort) == want):
+        raise problem(422, "BAD_FOLLOW", "같은 모델과 같은 조건으로 끝난 앞 시험만 이어 할 수 있습니다.")
+    if bad := isolation.altered(s, [t.id, *isolation.lineage(s, t.id)]):
+        raise problem(409, "FOLLOW_CHANGED", f"앞 시험의 결과가 없거나 바뀌어 이어 할 수 없습니다: {', '.join(bad)}")
+    return t
 
 
 def _conversation(s: Session, cid: str | None, title: str) -> Conversation:
@@ -158,13 +179,15 @@ def create_task(body: TaskIn, key: Key = None) -> dict[str, Any]:
         # 이 PC 는 따로 고르지 않으면 무료 모델이 맡는다. 평소 모델로 골라 둔 Claude 가 저절로 다루지 않게 한다.
         model = _model(s, body.model or ("auto" if body.environment == "windows" else None))
         _suits(model, body)
+        before = _followed(s, body, model)
         title = body.title.strip() or " ".join(body.goal.split())[:60]
-        c = _conversation(s, body.conversation_id, title)
+        c = _conversation(s, before.conversation_id if before else body.conversation_id, title)
         t = Task(
             user_id=OWNER_ID, conversation_id=c.id, kind="work", title=title, goal=body.goal,
             capabilities=list(dict.fromkeys(body.capabilities)), domains=domains, idempotency_key=key,
             model_choice=model, environment=body.environment, input_mode=body.input_mode,
             screen_mode=body.screen_mode, effort=body.effort, purpose=body.purpose,
+            follows=body.follows,
         )  # fmt: skip
         s.add(t)
         s.flush()

@@ -372,8 +372,8 @@ def tidy(since: int) -> None:
         if program_of(int(h))[0] == app and not (app == "editor" and win32.title(int(h)).startswith("*")):
             win32.ask_close(int(h))
     # 여는 도중에 멈추면 위의 기록이 남지 않는다. 시험용 프로필로 뜬 Chrome 은 비서만 쓰므로 함께 닫는다
-    flag = f"--user-data-dir={STUDIO / 'data' / 'windows-browser'}"
-    ours = {p.pid for p in psutil.process_iter(["cmdline"]) if flag in (p.info["cmdline"] or [])}
+    flag = f"--user-data-dir={STUDIO / 'data'}"
+    ours = {p.pid for p in psutil.process_iter(["cmdline"]) if any(x.startswith(flag) for x in p.info["cmdline"] or [])}
     for h in win32.windows():
         if win32.process_of(h) in ours:
             win32.ask_close(h)

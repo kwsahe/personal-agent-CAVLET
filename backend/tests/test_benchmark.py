@@ -437,6 +437,27 @@ def row(case, model, ok, *, micro=0, kind="live", take=1, **kw):
     return base | kw
 
 
+def test_runs_that_opened_old_files_are_shown_apart(monkeypatch):
+    """옛 기록은 고치지 않는다. 지난 시험의 글을 본 회차를 따로 적고, 넣은 성적과 뺀 성적을 나란히 보인다."""
+    monkeypatch.setattr(report, "OPENED", {"t-peek": "지난 시험의 글을 읽음"})
+    kw = {"effort": "high", "net_s": 10, "model_s": 6}
+    old = [row("B14", "k-exaone", True, round="effort", **kw), row("B15", "k-exaone", False, round="effort", **kw)]
+    new = [
+        row("B14", "k-exaone", True, round="full20", cap=20, task="t-peek", **kw),
+        row("B15", "k-exaone", True, round="full20", cap=20, **kw),
+    ]
+    text = report.render([*old, *new]).split("12문제 전체", 1)[1]
+    assert "| 최종 성공률 | 1/2 | 2/2 |" in text  # 앞서 발표한 값은 그대로 둔다
+    assert "| 지난 시험의 자료를 연 회차를 양쪽에서 뺀 최종 성공률 | 0/1 | 1/1 |" in text
+    assert "| 무효로 봄(채점은 통과) |" in text and "지난 시험의 글을 읽음" in text
+    monkeypatch.setattr(report, "OPENED", {})
+    assert "지난 시험의 자료" not in report.render([*old, *new])
+
+
+def test_the_marked_runs_are_the_ones_on_record():
+    assert len(report.OPENED) == 4 and all(len(t) == 36 for t in report.OPENED)
+
+
 def test_report_never_mixes_mock_and_live():
     text = report.render([row("B01", "k-exaone", True), row("B02", "k-exaone", True, kind="mock")])
     live, mock = text.split("모의 시험", 1)
@@ -486,6 +507,12 @@ def test_csv_has_one_line_per_run(tmp_path):
         rows = list(csv.DictReader(f))
     assert [r["kind"] for r in rows] == ["live", "mock", "mock"]
     assert [r["faults"] for r in rows] == ["", "도구 호출 2", "없음"]  # 세지 않은 것과 없는 것은 다르다
+    report.write_csv(
+        [row("B01", "k-exaone", True), row("B01", "k-exaone", True, env=2, leaked=["a.txt", "b.txt"])], out
+    )
+    with out.open(encoding="utf-8-sig", newline="") as f:
+        rows = list(csv.DictReader(f))
+    assert [(r["env"], r["leaked"]) for r in rows] == [("1", ""), ("2", "a.txt|b.txt")]  # 환경이 다른 기록을 가른다
 
 
 def test_only_the_marked_part_of_the_document_changes(tmp_path):
@@ -682,6 +709,94 @@ def test_what_the_model_did_still_counts(tmp_path, end):
     assert not row["void"] and not row["ok"]
 
 
+# ── 시험끼리 섞이지 않게 ─────────────────────────────────────
+
+
+class Given(Desk):
+    """시작할 때 어떤 파일이 있었는지 남기는 비서."""
+
+    def __init__(self, names, *, made=()):
+        super().__init__(("COMPLETED",))
+        self.names, self.made, self.bodies = names, dict(made), []
+
+    def call(self, path, body=None, method=None, key=""):
+        if path == "/api/tasks":
+            self.bodies.append(body)
+        return super().call(path, body, method, key)
+
+    def sql(self, q, *a):
+        if "from artifacts" in q:
+            return [{"name": n} for n in self.made.get(a[0], [])]
+        if "from tasks" in q and a[0] in self.made:
+            return [{"id": a[0], "follows": None}]
+        evidence = [{"kind": "given", "names": self.names}]
+        follows = self.bodies[-1].get("follows") if self.bodies else None
+        return [t | {"checkpoint": {"evidence": evidence}, "follows": follows} for t in super().sql(q, *a)]
+
+
+def test_a_test_that_saw_other_files_is_void(tmp_path):
+    """서버가 막지만, 그래도 섞였으면 성적에 넣지 않고 까닭을 남긴다."""
+    r = attempt(Given(["걷기.txt"]), run.Book(tmp_path / "live.jsonl"), "B14")
+    assert r["void"] and not r["ok"] and r["leaked"] == ["걷기.txt"] and "걷기.txt" in r["note"]
+    assert attempt(Given([]), run.Book(tmp_path / "clean.jsonl"), "B14")["leaked"] == []
+
+
+def test_a_mixed_up_run_goes_no_further(pc, tmp_path, monkeypatch):
+    """한 번 섞였으면 다음 시험도 같은 까닭으로 섞인다. 유료 모델이면 무효가 될 시험에 돈을 쓴다."""
+    ran = []
+    monkeypatch.setattr(run, "mock_can", lambda *_a: True)
+    pc(
+        True,
+        lambda _b, case, *_a: ran.append(case.id) or row(case.id, "k-exaone", False, void=True, leaked=["걷기.txt"]),
+    )
+    assert run.main(["--logs", str(tmp_path), "B01", "B02"]) == 3 and ran == ["B01"]
+
+
+def test_a_linked_test_follows_the_run_that_passed(tmp_path):
+    """앞 시험의 마지막 기록이 무효나 실패면 그 뒤를 이을 수 없다. 다른 모델과 회차의 것도 아니다."""
+    book = run.Book(tmp_path / "live.jsonl")
+    passed = {"task": "t-good", "conversation": "c1"}
+    book.add(row("B04", "k-exaone", True, **passed))
+    book.add(row("B04", "k-exaone", False, void=True, task="t-void", conversation="c2"))
+    book.add(row("B04", "k-exaone", True, take=2, task="t-other-take", conversation="c3"))
+    book.add(row("B04", "claude-haiku-5-5", True, task="t-other-model", conversation="c4"))
+    desk = Given(["CAVLET_소개.txt"], made={"t-good": ["CAVLET_소개.txt"]})
+    r = attempt(desk, book, "B05")
+    assert desk.bodies[0]["follows"] == "t-good" and "conversation_id" not in desk.bodies[0]
+    assert r["leaked"] == [] and not r["void"]  # 앞 시험이 만든 파일은 보여도 된다
+    r = attempt(
+        Given(["CAVLET_소개.txt", "걷기.txt"], made={"t-good": ["CAVLET_소개.txt"]}), run.Book(book.path), "B05"
+    )
+    assert r["leaked"] == ["걷기.txt"]
+
+
+def test_runs_from_before_the_isolation_are_not_added_to(tmp_path, monkeypatch):
+    """환경이 다른 성적이 한 폴더에 섞이면 나중에 가를 수 없다. 옛 기록은 두고 새 폴더에서 시작하게 한다."""
+    monkeypatch.setattr(run.studio, "serve", lambda: pytest.fail("비서를 켜기 전에 멈춰야 한다"))
+    old = run.Book(tmp_path / "live.jsonl")
+    old.add(row("B01", "k-exaone", True))
+    before = old.path.read_bytes()
+    with pytest.raises(SystemExit, match="--logs"):
+        run.main(["--live", "--logs", str(tmp_path), "B02"])
+    assert old.path.read_bytes() == before
+
+
+def test_only_the_tests_own_folders_are_put_away(tmp_path):
+    """사용자가 시험 폴더에 둔 파일은 옮기지도 지우지도 않는다."""
+    base, kept = tmp_path / "windows-test", tmp_path / "kept"
+    (base / "bench/1a2b3c4d").mkdir(parents=True)
+    (base / "bench/1a2b3c4d/걷기.txt").write_text("시험의 글", "utf-8")
+    (base / "일기.txt").write_text("사용자의 글", "utf-8")
+    run.put_away(base, kept)
+    assert (kept / "1a2b3c4d/걷기.txt").read_text("utf-8") == "시험의 글" and not list((base / "bench").iterdir())
+    assert (base / "일기.txt").read_text("utf-8") == "사용자의 글"
+    (base / "bench/5e6f7a8b").mkdir()
+    with pytest.MonkeyPatch.context() as m:  # 탐색기가 폴더를 열어 두고 있으면 옮기지 못한다. 시험을 망치지는 않는다
+        m.setattr(run.shutil, "move", lambda *_a: (_ for _ in ()).throw(PermissionError()))
+        run.put_away(base, kept)
+    assert (base / "bench/5e6f7a8b").exists()
+
+
 class Pc:
     """이 PC 시험을 돌리는 비서. 설정과 비상 정지를 바꾼 요청을 적어 둔다."""
 
@@ -816,13 +931,14 @@ def test_only_our_own_leftover_server_is_ended():
     studio.end_leftover(port)  # 아무도 쓰지 않으면 할 일이 없다
 
 
-def test_every_take_starts_with_an_empty_test_folder(pc, tmp_path, monkeypatch):
-    """앞 회차의 파일이 남아 있으면 같은 이름으로 저장할 수 없다."""
-    cleared = []
-    pc(False, lambda *_a: row("B01", "k-exaone", True))
-    monkeypatch.setattr(run, "put_away", lambda *_a: cleared.append(1))
-    run.main(["--place", "windows", "--takes", "2", "--logs", str(tmp_path), "B01", "B02"])
-    assert len(cleared) == 2
+def test_results_leave_the_test_folder_before_the_next_test(pc, tmp_path, monkeypatch):
+    """이어지는 시험(B03 → B04 → B05) 사이에는 치우지 않고, 독립 시험을 시작하기 전과 모두 끝난 뒤에 치운다."""
+    order = []
+    monkeypatch.setattr(run, "mock_can", lambda *_a: True)
+    monkeypatch.setattr(run, "put_away", lambda *_a: order.append("치움"))
+    pc(False, lambda _bot, case, *_a: order.append(case.id) or row(case.id, "k-exaone", True, place="windows"))
+    run.main(["--place", "windows", "--logs", str(tmp_path), "B01", "B03", "B04", "B05"])
+    assert order == ["치움", "B01", "치움", "B03", "B04", "B05", "치움"]
 
 
 def test_paid_runs_stop_before_any_limit_could_be_crossed():
@@ -964,6 +1080,9 @@ def test_mock_run_on_a_pretend_pc(tmp_path):
     assert {k: r["ok"] for k, r in rows.items()} == {
         (c, m): True for c in ("B01", "B03", "B04", "B14", "S03") for m in ("k-exaone", "claude-sonnet-5-6")
     }, p.stdout  # fmt: skip
+    kept = [p for p in (tmp_path / "logs/kept").rglob("CAVLET_소개.txt")]
+    assert len({p.parent.name for p in kept}) == len(kept) == 2  # 두 모델이 같은 이름으로 저장해도 섞이지 않는다
+    assert all(r["leaked"] == [] for r in rows.values())
     free, paid = rows["B01", "k-exaone"], rows["B01", "claude-sonnet-5-6"]
     assert free["kind"] == "mock" and free["cost_micro"] == 0 < paid["cost_micro"]
     assert free["calls_refused"] == 1 and free["retry_wait_s"] > 0  # 모의 서버가 한 번 거절한다
@@ -986,3 +1105,15 @@ def test_mock_run_by_text_on_the_real_sandbox(tmp_path):
     p, rows = bench(tmp_path, "--model", "k-exaone", *read, timeout=300)
     assert p.returncode == 0, p.stdout + p.stderr
     assert {k[0]: r["ok"] for k, r in rows.items()} == dict.fromkeys(read, True), p.stdout
+
+
+@pytest.mark.gui
+def test_mock_linked_tests_on_the_real_sandbox(tmp_path):
+    """이어 하는 시험은 앞 시험의 파일을 쓰고, 같은 문제를 다른 모델이 다시 풀 때는 앞의 답이 보이지 않는다."""
+    models = ["--model", "k-exaone", "--model", "claude-sonnet-5-6"]
+    p, rows = bench(tmp_path, *models, "B04", "B05", "B14", timeout=300)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert {k: r["ok"] for k, r in rows.items()} == {
+        (c, m): True for c in ("B04", "B05", "B14") for m in ("k-exaone", "claude-sonnet-5-6")
+    }, p.stdout  # fmt: skip
+    assert all(r["leaked"] == [] for r in rows.values())

@@ -174,5 +174,5 @@ def test_tests_and_the_users_work_do_not_see_each_others_files(waiting):
     """시험은 유료 모델로도 하므로 사용자의 글이 들어가면 안 된다. 시험 자료가 사용자의 일에 섞여도 안 된다."""
     files.save(make_task("일기 정리"), "일기.txt", "사용자만 아는 내용".encode())
     files.save(bench(), "CAVLET_소개.txt", "시험 글".encode())
-    assert [n for n, *_ in desktop.earlier_results(bench())] == ["CAVLET_소개.txt"]
+    assert desktop.earlier_results(bench()) == []
     assert [n for n, *_ in desktop.earlier_results(make_task("다른 일"))] == ["일기.txt"]

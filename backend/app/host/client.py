@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import sys
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -20,6 +21,7 @@ from app.core.config import ROOT
 from app.db.session import get_setting, put_setting, read, write
 from app.tools.net import EgressProxy
 from app.tools.ui_driver import UiError
+from app.tools.windows import folder
 
 log = logging.getLogger("worker")
 HELD = ("KEY", "TOKEN", "SECRET", "PASSWORD")  # 이런 이름의 환경 변수는 물려주지 않는다
@@ -46,12 +48,15 @@ class HostClient:
         self._n = 0
         self._armed = False
         self._windows: dict[str, str] = {}
+        self._folder: Path | None = None  # 지금 작업이 쓰는 시험 폴더
 
     # ── 켜고 끄기 ────────────────────────────────────────────
 
-    def begin(self, *, visible: bool) -> None:
-        """작업을 시작하거나 이어서 한다."""
+    def begin(self, *, visible: bool, folder: Path) -> None:
+        """작업을 시작하거나 이어서 한다. 폴더가 다르면 이어지는 일이 아니라서 앞서 연 창을 잊는다."""
         self.visible, self.paused, self._armed = visible, "", False
+        if folder != self._folder:
+            self._folder, self._windows = folder, {}
 
     @property
     def alive(self) -> bool:
@@ -71,7 +76,9 @@ class HostClient:
         if not self._armed:
             with read() as s:
                 capture = bool(get_setting(s, "windows_capture", False))
-            await self._ask("arm", model=self.model, visible=self.visible, capture=capture)
+            await self._ask(
+                "arm", model=self.model, visible=self.visible, capture=capture, folder=str(self._folder or folder())
+            )
             self._armed = True
         return self
 
@@ -84,10 +91,8 @@ class HostClient:
         )  # fmt: skip
         self._stop_heard = False
         self._listener = asyncio.create_task(self._listen(self._p))
-        from app.tools.windows import folder
-
         try:
-            await self._ask("start", folder=str(folder()), windows=self._windows)
+            await self._ask("start", folder=str(self._folder or folder()), windows=self._windows)
         except UiError:
             await self.close()
             raise

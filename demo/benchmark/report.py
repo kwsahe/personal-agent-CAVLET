@@ -35,6 +35,15 @@ CAPS = {12: "12번", 20: "20번"}  # 호출 한도만 바꿔 돌린 기록. logs
 FULL = "full20"  # 앱의 한도를 20으로 늘린 뒤 12문제를 모두 다시 돌린 기록. 한도만 다른 사고 수준 '높음' 기록과 견준다
 WRITING = ("B03", "B04", "B14")
 COMPARED = ["k-exaone", "claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"]
+# 1 = 지난 시험의 파일이 새 시험에도 들어가던 환경(2026-12-26까지), 2 = 시험마다 나눈 환경. 서로 다른 성적은 합치지 않는다
+ENV = 2
+# 환경 1에서 모델이 지난 시험의 자료를 연 회차(작업 번호). 원본 기록은 고치지 않고 보고서에서만 가려 보인다
+OPENED = {
+    "40978d55-921a-490c-b049-116e98966109": "지난 시험의 글을 읽음",
+    "1ceb2faf-585d-4437-b525-1d5b9fe12071": "지난 자료의 폴더를 엶",
+    "d770149f-d59a-4c7d-ac8c-00c370fa731f": "지난 자료의 폴더를 엶",
+    "8531c944-18ef-41a3-b71e-3c9b9e649d4d": "지난 자료의 폴더를 엶",
+}
 FEW = 30  # 이보다 적으면 우연과 실력을 가를 수 없다
 COLUMNS = [
     "kind", "case", "title", "group", "model", "response_models", "place", "mode", "input", "effort", "take", "run_id", "at",
@@ -42,7 +51,7 @@ COLUMNS = [
     "actions", "wrong_actions", "blocked_actions", "asked_user", "resumed", "wall_s", "net_s", "model_s", "ui_s",
     "refused_s", "retry_wait_s", "approval_s", "tokens_in", "tokens_out", "tokens_cache", "screens", "tool_fee_micro",
     "cost_micro", "cost_held_micro", "cost_unknown_calls", "cpu_avg", "cpu_max", "ram_avg_mb", "ram_max_mb", "battery_used", "note",
-    "round", "tokens_cache_write", "faults", "cap",
+    "round", "tokens_cache_write", "faults", "cap", "env", "leaked",
 ]  # fmt: skip
 
 
@@ -197,6 +206,10 @@ def levels(rows: list[Row], by: str = "effort", names: dict[Any, str] = EFFORTS,
     both = {key(r) for r in sides[0]} & {key(r) for r in sides[1]}
     sides = [[r for r in side if key(r) in both] for side in sides]
     first, second = names.values()
+    peeked = {key(r) for side in sides for r in side if r.get("task") in OPENED}
+    if peeked:
+        name = "지난 시험의 자료를 연 회차를 양쪽에서 뺀 최종 성공률"
+        more = [(name, lambda x: _rate([r for r in x if key(r) not in peeked], "ok")), *more]
     out = [f"### K-EXAONE의 {what}: {first}과 {second}", ""]
     if both:
         lines: list[tuple[str, Callable[[list[Row]], str]]] = [
@@ -231,11 +244,16 @@ def levels(rows: list[Row], by: str = "effort", names: dict[Any, str] = EFFORTS,
     everything = sorted((r for r in rows if r["kind"] == "live"), key=lambda r: (r["case"], list(names).index(r[by]), r["take"]))
     out += [f"#### {what} 시험의 기록", ""]
     out += _table(head, ([
-        f"{r['case']} {r['title']}", names[r[by]], str(r["take"]), "무효" if r["void"] else "통과" if r["first_try"] else "재시도 뒤 통과" if r["ok"] else "실패",
+        f"{r['case']} {r['title']}", names[r[by]], str(r["take"]), _result(r),
         f"{r['done']:.0%}" + (f", 잘못 {r['wrong']}" if r["wrong"] else ""), str(r["wall_s"]), str(r["net_s"]), f"{r['calls']}({r['calls_refused']})",
-        "—" if r["tokens_out"] is None else f"{r['tokens_out']:,}", f"{r.get('actions', 0)}({r['wrong_actions']})", r["note"],
+        "—" if r["tokens_out"] is None else f"{r['tokens_out']:,}", f"{r.get('actions', 0)}({r['wrong_actions']})", "; ".join(x for x in (OPENED.get(r.get("task", "")), r["note"]) if x),
     ] for r in everything))  # fmt: skip
     return "\n".join(out)
+
+
+def _result(r: Row) -> str:
+    said = "무효" if r["void"] else "통과" if r["first_try"] else "재시도 뒤 통과" if r["ok"] else "실패"
+    return f"무효로 봄(채점은 {said})" if r.get("task") in OPENED else said
 
 
 def _not_run(rows: list[Row], reasons: dict[str, str]) -> list[str]:
@@ -312,7 +330,8 @@ def write_csv(rows: list[Row], path: Path) -> None:
         w = csv.DictWriter(f, COLUMNS, extrasaction="ignore", restval="")
         w.writeheader()
         for r in rows:  # 오류 갈래를 세기 전의 기록은 '없음'이 아니라 빈칸이다
-            w.writerow(r | {"response_models": "|".join(r.get("response_models", [])), "faults": _faults(r) if "faults" in r else ""})
+            told = {k: "|".join(r.get(k, [])) for k in ("response_models", "leaked")}
+            w.writerow({"env": 1} | r | told | {"faults": _faults(r) if "faults" in r else ""})
 
 
 def update(doc: Path, text: str) -> None:

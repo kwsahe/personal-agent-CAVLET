@@ -282,7 +282,7 @@ class Runner:
             "schema_fails": 0,
         }
         if self.host:
-            self.cp |= {"desktop_mode": "accessibility", "before": windows.snapshot()}
+            self.cp |= {"desktop_mode": "accessibility", "before": windows.snapshot(windows.folder(self.task.id))}
             self.runtime.before = self.cp["before"]
         if memories:
             emit(t.id, "memory_used", items=self.cp["memories"])
@@ -407,7 +407,7 @@ class Runner:
             model=route.model,
             system=prompts.CHAT
             if self.task.kind == "chat"
-            else prompts.work(self.cp.get("desktop_mode"), self.task.environment, self.max_calls),
+            else prompts.work(self.cp.get("desktop_mode"), self.task.environment, self.max_calls, self.task.id),
             messages=self._hydrate(self.cp["messages"]),
             tools=registry.definitions(self.tools),
             max_tokens=cfg.exaone_max_output_tokens if route.provider.restricted else self._output_room(),
