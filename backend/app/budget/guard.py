@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.budget import pricing
 from app.core.config import Config, get_config, micro
 from app.core.util import new_id, now_iso
-from app.db.models import LedgerEntry, ModelCall, Task
+from app.db.models import LedgerEntry, ModelCall
 from app.db.session import get_setting, put_setting, read, write
 from app.providers.models import MODELS
 
@@ -30,8 +30,6 @@ PHASE_LABEL = {
 }  # fmt: skip
 # 시험 하나가 용도별 상한을 혼자 다 쓰지 못하게 하는 작업별 상한. 적지 않은 용도는 BUDGET_GUI_TASK_USD 를 따른다.
 TASK_LIMITS = {"haiku": 50_000}
-# Console 금액을 맞춰 보기 전에 사용자가 따로 허락한 시험(ADR 0011). 이 모델의 가상 데스크톱 글 방식 비교 시험에만 쓴다.
-TRIAL_MODEL, TRIAL_BUCKET, TRIAL_HOURS = "claude-haiku-5-5", "haiku", 2
 FILE_TRIES = 20
 
 
@@ -159,84 +157,8 @@ def _phase(cfg: Config, s: Session) -> dict[str, int]:
     return {b: max(_dev_used(s, b), marks.get(b, 0) + _dev_used(s, b, "RESERVED")) for b in PHASE_LIMITS}
 
 
-# ── 임시 허락 ────────────────────────────────────────────────
-
-
-def trial(s: Session) -> dict[str, Any] | None:
-    """지금 살아 있는 임시 허락. 시간이 지나면 저절로 끝난다."""
-    t: dict[str, Any] = get_setting(s, "haiku_trial") or {}
-    return t if t and not t["ended_at"] and t["until"] > now_iso() else None
-
-
 def _unknown_bill(s: Session) -> bool:
     return bool(s.scalar(select(ModelCall.id).where(ModelCall.status == "UNRECONCILED", ModelCall.billable).limit(1)))
-
-
-def start_trial(s: Session) -> None:
-    """쓴 돈은 용도별 장부에 남아 있으므로 다시 허락해도 $0.50 이 새로 생기지 않는다."""
-    cfg = get_config()
-    first = get_setting(s, "claude_check") or {}
-    if first.get("ok") and first["console"] == "match":
-        raise BudgetBlocked("TRIAL_NOT_NEEDED", "Claude Console의 금액을 이미 확인해 임시 허락이 필요 없습니다.")
-    if not first.get("ok") or first["console"] != "waiting":
-        raise BudgetBlocked("A02_FIRST", "먼저 Claude 첫 연결 시험을 마쳐야 합니다.")
-    if _unknown_bill(s):
-        why = "요금이 나갔는지 알 수 없는 호출이 있습니다. 비용 화면에서 먼저 확인해 주세요."
-        raise BudgetBlocked("TRIAL_UNKNOWN_BILL", why)
-    if _phase(cfg, s)[TRIAL_BUCKET] + TASK_LIMITS[TRIAL_BUCKET] > PHASE_LIMITS[TRIAL_BUCKET]:
-        raise BudgetBlocked("BUDGET_PHASE", f"{PHASE_LABEL[TRIAL_BUCKET]}에 쓸 수 있는 돈이 거의 남지 않았습니다.")
-    if trial(s):
-        return  # 두 번 눌러도 시작한 때와 끝나는 때는 그대로다
-    until = now_iso(TRIAL_HOURS * 3600)
-    put_setting(s, "haiku_trial", {"at": now_iso(), "until": until, "ended_at": None, "why": None})
-
-
-def end_trial(s: Session, why: str) -> None:
-    if t := trial(s):
-        put_setting(s, "haiku_trial", {**t, "ended_at": now_iso(), "why": why})
-
-
-def trial_status(s: Session) -> dict[str, Any]:
-    """화면과 시험 도구에 보여 줄 임시 허락의 상태. 쓴 돈은 허락한 횟수와 상관없이 처음부터 센 값이다."""
-    try:
-        used = _phase(get_config(), s)[TRIAL_BUCKET]
-    except BudgetBlocked:  # 기록 파일을 읽지 못하면 남은 돈이 없는 것으로 본다
-        used = PHASE_LIMITS[TRIAL_BUCKET]
-    last: dict[str, Any] = get_setting(s, "haiku_trial") or {}
-    return {
-        "active": trial(s) is not None,
-        "until": last.get("until"),
-        "ended_at": last.get("ended_at"),
-        "why": last.get("why"),
-        "used_micro": used,
-        "limit_micro": PHASE_LIMITS[TRIAL_BUCKET],
-        "task_limit_micro": TASK_LIMITS[TRIAL_BUCKET],
-    }
-
-
-def _on_trial(s: Session, task_id: str | None, model: str, bucket: str) -> None:
-    """임시 허락으로 할 수 있는 호출이 아니면 막는다."""
-    if not trial(s):
-        raise BudgetBlocked(
-            "A02_FIRST",
-            "유료 시험을 하려면 설정에서 Claude 첫 연결 시험을 마치고 Claude Console의 금액과 맞는지 "
-            "먼저 확인해 주세요. Haiku 비교 시험만은 같은 화면에서 임시로 허락할 수 있습니다.",
-        )
-    t = s.get(Task, task_id) if task_id else None
-    if not (
-        t
-        and (model, bucket) == (TRIAL_MODEL, TRIAL_BUCKET)
-        and is_benchmark(t)
-        and (t.environment, t.screen_mode) == ("docker", "accessibility")
-        and "gui" in t.capabilities
-    ):
-        why = "임시 허락은 Haiku 5.5가 가상 데스크톱을 글로 읽는 비교 시험에만 쓸 수 있습니다."
-        raise BudgetBlocked("TRIAL_SCOPE", why)
-
-
-def is_benchmark(t: Task) -> bool:
-    """비교 시험 도구(demo/benchmark)가 맡긴 작업."""
-    return t.purpose == "dev" and (t.idempotency_key or "").startswith("bench-")
 
 
 def _spent(s: Session) -> int:
@@ -306,7 +228,17 @@ def reserve(
                 bucket = bucket or bucket_of(model, False)
                 first = get_setting(s, "claude_check") or {}
                 if bucket != "a02" and not (first.get("ok") and first.get("console") == "match"):
-                    _on_trial(s, task_id, model, bucket)
+                    raise BudgetBlocked(
+                        "A02_FIRST",
+                        "유료 시험을 하려면 설정에서 Claude 첫 연결 시험을 마치고 Claude Console의 금액과 맞는지 "
+                        "먼저 확인해 주세요.",
+                    )
+                if _unknown_bill(s):
+                    raise BudgetBlocked(
+                        "DEV_UNKNOWN_BILL",
+                        "요금이 나갔는지 알 수 없는 호출이 있어 유료 시험을 멈췄습니다. "
+                        "비용 화면에서 실제 금액을 적으면 다시 할 수 있습니다.",
+                    )
                 if task_id and (less := TASK_LIMITS.get(bucket)):
                     limits.append(("BUDGET_TASK", _sum(s, LedgerEntry.task_id == task_id), less, "이 시험의 예산"))
                 phase = _phase(cfg, s)
@@ -383,7 +315,6 @@ def settle(call_id: str, usage: dict[str, Any], request_id: str | None, answered
         except pricing.UnknownPrice as e:
             call.status, call.error = "UNRECONCILED", str(e)
             put_setting(s, "budget_hold", str(e))
-            end_trial(s, "요금을 계산할 수 없는 답을 받았습니다.")
             s.flush()
             _follow_highwater(cfg, _spent(s))
             _follow_marks(cfg, s, call, call.reserved_micro)
@@ -423,7 +354,6 @@ def mark_unreconciled(call_id: str, reason: str) -> None:
         if call.status != "RESERVED":
             return
         call.status, call.error = "UNRECONCILED", reason
-        end_trial(s, "요금이 나갔는지 알 수 없는 호출이 생겼습니다.")
         s.flush()
         _follow_highwater(get_config(), _spent(s))
         _follow_marks(get_config(), s, call, call.reserved_micro)

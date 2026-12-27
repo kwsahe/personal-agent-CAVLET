@@ -16,7 +16,6 @@ from typing import Any
 
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.budget import guard
 from app.core.config import ROOT
 from app.db.session import get_setting, put_setting, read, write
 from app.tools.net import EgressProxy
@@ -151,7 +150,6 @@ class HostClient:
             with write() as s:
                 put_setting(s, "emergency_stop", True)
                 put_setting(s, "windows_control", None)
-                guard.end_trial(s, "비상 정지를 눌렀습니다.")
         except SQLAlchemyError:
             log.exception("비상 정지를 적지 못했습니다. 적을 때까지 다시 합니다.")
         else:

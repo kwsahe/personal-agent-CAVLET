@@ -1,6 +1,5 @@
 """벤치마크 도구. 채점과 기록이 맞는지 본다. 실제 모델은 부르지 않고, 끝까지 돌리는 시험도 모의 모델을 쓴다."""
 
-import contextlib
 import csv
 import inspect
 import json
@@ -557,7 +556,7 @@ class Bot:
             return self.budget | {"phase": [
                 {"key": "haiku", "used_micro": 0, "limit_micro": 500_000, "task_limit_micro": 50_000},
                 {"key": "vision", "used_micro": 1_400_001, "limit_micro": 1_500_000, "task_limit_micro": 500_000},
-            ], "block": None}  # fmt: skip
+            ], "block": None, "unreconciled": []}  # fmt: skip
         raise AssertionError(path)
 
 
@@ -958,6 +957,7 @@ def test_paid_runs_go_on_after_the_first_test(env):
     from app.budget import guard
     from tests.test_phase5 import put, used
 
+    put("claude_check", {"ok": True, "console": "match"})
     bot = SimpleNamespace(call=lambda path: guard.summary())
     room = lambda: run.room(bot, "claude-haiku-5-5", "accessibility", 1_000_000, 0)  # noqa: E731
     assert room() == ""
@@ -965,6 +965,11 @@ def test_paid_runs_go_on_after_the_first_test(env):
     assert room() == ""  # 상한은 장부가 호출마다 지킨다
     used("haiku", 0.09)
     assert "용도" in room()  # 곧 끊길 시험은 시작하지 않는다
+    held = guard.reserve(
+        task_id=None, model="claude-haiku-5-5", provider="x", est_input=100, max_output=100, purpose="dev"
+    )
+    guard.mark_unreconciled(held, "답을 받지 못함")
+    assert "알 수 없는 호출" in room()  # 확인하기 전에는 시험을 새로 시작하지 않는다
     put("budget_hold", "금액이 다릅니다.")
     assert "막고" in room()
 
@@ -1009,56 +1014,22 @@ def test_a_separate_round_asks_for_new_tasks(tmp_path):
 HAIKU = ["--live", "--model", "claude-haiku-5-5", "--budget", "0.5"]
 
 
-@pytest.mark.parametrize(
-    ("check", "trial", "argv", "why"),
-    [
-        (None, False, HAIKU, "첫 연결"),
-        ("waiting", False, HAIKU, "임시로 허락"),
-        ("mismatch", True, HAIKU, "다릅니다"),
-        ("waiting", True, [*HAIKU, "--mode", "vision"], "글 방식"),
-        ("waiting", True, [*HAIKU, "--place", "windows", "--allow-mouse"], "글 방식"),
-        ("waiting", True, [*HAIKU, "--model", "claude-sonnet-5-6"], "글 방식"),
-    ],
-)
-def test_a_trial_covers_only_haiku_by_text_in_the_sandbox(check, trial, argv, why):
-    claude = {"first_check": check and {"ok": True, "console": check}, "trial": {"active": trial}}
-    with pytest.raises(SystemExit) as e:
-        run.permitted(claude, run.parse([*argv, "B01"]))
-    assert why in str(e.value)
-
-
-def test_a_checked_bill_needs_no_trial():
-    claude = {"first_check": {"ok": True, "console": "match"}, "trial": {"active": False}}
-    assert run.permitted(claude, run.parse([*HAIKU, "--model", "claude-sonnet-5-6", "B01"])) is False
-    waiting = {"first_check": {"ok": True, "console": "waiting"}, "trial": {"active": True}}
-    assert run.permitted(waiting, run.parse([*HAIKU, "B01"])) is True
-    with pytest.raises(SystemExit, match="B07"):  # 웹만 쓰는 시험은 장부가 막으므로 시작하기 전에 알려 준다
-        run.permitted(waiting, run.parse([*HAIKU, "B01", "B07"]))
-
-
-@pytest.mark.parametrize("breaks", [False, True])
-def test_the_trial_ends_with_the_run(pc, tmp_path, monkeypatch, breaks):
-    """시험이 끝나거나 끊기면 허락도 끝난다. 다음에 또 하려면 사용자가 다시 허락한다."""
+@pytest.mark.parametrize(("check", "why"), [(None, "첫 연결"), ("waiting", "첫 연결"), ("mismatch", "다릅니다")])
+def test_paid_tests_wait_for_the_console_check(tmp_path, monkeypatch, check, why):
+    """금액을 맞춰 보기 전에는 어느 유료 모델도 시작하지 않는다. 임시로 허락하는 길은 없다."""
     asked = []
 
     class Real(Pc):
         def call(self, path, body=None, method=None, key=None):
-            asked.append((method or "", path))
-            if path == "/api/models":
-                return {"claude": {"first_check": {"ok": True, "console": "waiting"}, "trial": {"active": True}}}
-            return super().call(path, body, method, key)
+            asked.append(path)
+            return {"claude": {"first_check": check and {"ok": True, "console": check}}}
 
-    def one(*_a):
-        if breaks:
-            raise KeyboardInterrupt
-        return row("B01", "claude-haiku-5-5", True)
-
-    monkeypatch.setattr(run, "one", one)
-    monkeypatch.setattr(run, "room", lambda *_a: "")
     monkeypatch.setattr(run, "real_bot", lambda: Real(True))
-    with pytest.raises(KeyboardInterrupt) if breaks else contextlib.nullcontext():
+    monkeypatch.setattr(run, "one", lambda *_a: pytest.fail("시작하면 안 된다"))
+    with pytest.raises(SystemExit, match=why):
         run.main([*HAIKU, "--logs", str(tmp_path), "B01"])
-    assert asked[-1] == ("DELETE", "/api/models/claude/trial")
+    assert asked == ["/api/models"]
+    assert run.permitted({"first_check": {"ok": True, "console": "match"}}) is None
 
 
 # ── 끝까지 ───────────────────────────────────────────────────

@@ -24,7 +24,7 @@ Claude는 유료다. 평소 쓰는 비서를 켜 두고 [첫 연결 시험](../.
 .venv\Scripts\python.exe demo\benchmark\run.py --live --logs demo\benchmark\logs\새이름 --model claude-haiku-5-5 --budget 0.5 1차
 ```
 
-Claude Console의 금액을 아직 맞춰 보지 못했다면 가상 데스크톱을 글로 다루는 Haiku 시험만 할 수 있다. 웹만 쓰는 B07과 B08은 해당하지 않는다. 먼저 설정 화면에서 "Haiku 비교 시험 허락하기"를 누른다. 허락은 도구가 끝나면 함께 끝나므로, 이어서 하려면 다시 눌러야 한다([ADR 0011](../../docs/adr/0011-haiku-임시-허락.md)).
+첫 연결 시험의 금액을 Claude Console과 맞춰 보고 설정 화면에서 "같습니다"를 누른 뒤에만 시작한다. 건너뛰는 길은 없다. 요금이 나갔는지 알 수 없는 호출이 남아 있어도 시작하지 않는다. 비용 화면에서 실제 금액을 적으면 풀린다.
 
 이 PC에서 하는 시험은 실제 마우스와 키보드가 움직인다. 하던 일을 저장하고 손을 뗀 뒤에만 `--allow-mouse`를 붙인다.
 

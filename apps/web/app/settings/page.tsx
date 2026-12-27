@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Act, Confirm, Loading, Switch } from "@/components/bits";
 import { autoOf } from "@/components/ModelPicker";
 import { useStatus, useToast } from "@/components/Shell";
-import { api, useApi, type FirstCheck, type Models, type Settings, type Trial } from "@/lib/api";
+import { api, useApi, type FirstCheck, type Models, type Settings } from "@/lib/api";
 import { num, when } from "@/lib/words";
 
 // 1초 한도는 앱이 간격을 두고 지키며, 부른 직후에는 늘 0으로 보이므로 화면에 적지 않는다
@@ -170,7 +170,6 @@ function Claude({ m, set, reload }: { m: Models; set: (m: Models) => void; reloa
           가장 저렴한 모델을 한 번만 불러 봅니다(1센트도 들지 않습니다). 앱이 계산한 요금이 Claude Console과 맞는지 확인하기
           전에는 유료 시험을 더 하지 않습니다.
           {c.first_check && <FirstCall r={c.first_check} set={set} />}
-          {c.first_check?.ok && c.first_check.console === "waiting" && <HaikuTrial t={c.trial} off={!!off} set={set} />}
           {!(c.first_check?.micro != null && c.first_check.console === "waiting") && (
             <Act
               disabled={!!off}
@@ -195,48 +194,6 @@ function Claude({ m, set, reload }: { m: Models; set: (m: Models) => void; reloa
         </Step>
       </ol>
     </div>
-  );
-}
-
-/** Console 금액을 기다리는 동안 Haiku 비교 시험만 따로 허락한다. 범위와 금액은 서버가 지킨다. */
-function HaikuTrial({ t, off, set }: { t: Trial; off: boolean; set: (m: Models) => void }) {
-  const toast = useToast();
-  const usd = (micro: number, digits = 2) => `$${(micro / 1_000_000).toFixed(digits)}`;
-  const ask = (method: "POST" | "DELETE", done: string) => async () => {
-    set(await api<Models>("/api/models/claude/trial", method));
-    toast(done);
-  };
-  return (
-    <>
-      <h4>기다리는 동안 Haiku 비교 시험만 허락하기</h4>
-      <p>
-        Haiku 5.5가 가상 데스크톱을 글로 읽고 푸는 비교 시험에만 돈을 쓰게 합니다. 지금까지 쓴 것을 모두 더해 최대{" "}
-        {usd(t.limit_micro)}, 시험 하나에 최대 {usd(t.task_limit_micro)}입니다. 다른 모델과 평소에 맡기는 일에는 쓰지 않습니다.
-      </p>
-      <p className="hint">
-        지금까지 {usd(t.used_micro, 4)}를 썼고, 다시 허락해도 이 금액은 0으로 돌아가지 않습니다. 허락은 시험이 끝나거나 취소되면
-        바로 끝납니다. 그대로 두어도 2시간 뒤에 끝납니다.
-      </p>
-      {t.active && t.until ? (
-        <>
-          <p role="status">
-            <b>허락한 상태입니다.</b> {when(t.until)}에 저절로 끝납니다.
-          </p>
-          <Act run={ask("DELETE", "Haiku 비교 시험 허락을 거두었습니다.")}>허락 거두기</Act>
-        </>
-      ) : (
-        <>
-          {t.ended_at && (
-            <p className="hint">
-              지난 허락은 {when(t.ended_at)}에 끝났습니다. {t.why}
-            </p>
-          )}
-          <Act disabled={off} run={ask("POST", "Haiku 비교 시험을 허락했습니다.")}>
-            Haiku 비교 시험 허락하기
-          </Act>
-        </>
-      )}
-    </>
   );
 }
 

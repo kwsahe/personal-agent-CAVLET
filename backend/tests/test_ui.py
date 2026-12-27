@@ -190,21 +190,11 @@ def checked(monkeypatch):
         put_setting(s, "claude_check", first)
 
 
-def test_only_the_user_starts_and_ends_the_haiku_trial(checked, page, tmp_path):
+def test_nothing_but_the_console_check_opens_paid_tests(checked, page):
     page.get_by_role("link", name="설정", exact=True).click()
     section = page.locator("#models")
-    start = section.get_by_role("button", name="Haiku 비교 시험 허락하기")
-    expect(start).to_be_enabled()
-    expect(section.get_by_text("최대 $0.50, 시험 하나에 최대 $0.05")).to_be_visible()
-    start.click()
-    expect(section.get_by_text("허락한 상태입니다")).to_be_visible()
-    expect(
-        section.get_by_role("button", name="같습니다", exact=True)
-    ).to_be_visible()  # Console 확인은 그대로 남아 있다
-    section.screenshot(path=tmp_path / "trial.png")
-    section.get_by_role("button", name="허락 거두기").click()
-    expect(section.get_by_text("지난 허락은")).to_be_visible()
-    expect(start).to_be_enabled()
+    expect(section.get_by_role("button", name="같습니다", exact=True)).to_be_visible()
+    expect(section.get_by_text("Haiku 비교 시험")).to_have_count(0)
 
 
 def test_only_possible_combinations_can_be_chosen(page, tmp_path):

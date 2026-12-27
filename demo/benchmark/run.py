@@ -33,7 +33,7 @@ import psutil
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "backend")]
-from app.budget.guard import TRIAL_MODEL, bucket_of  # noqa: E402
+from app.budget.guard import bucket_of  # noqa: E402
 from app.providers.models import MODELS, label  # noqa: E402
 from app.tools.windows import BENCH  # noqa: E402
 
@@ -172,6 +172,8 @@ def room(bot: Any, model: str, mode: str, budget: int, spent: int) -> str:
     b = bot.call("/api/budget")
     if b["block"]:
         return f"비서가 유료 호출을 막고 있습니다: {b['block']['message']}"
+    if b["unreconciled"]:
+        return "요금이 나갔는지 알 수 없는 호출이 있습니다. 비용 화면에서 실제 금액을 적은 뒤 다시 해 주세요."
     use = next(x for x in b["phase"] if x["key"] == bucket_of(model, mode == "vision"))
     most = use["task_limit_micro"]  # 장부가 작업마다 지키는 한도
     if spent + most > budget:
@@ -183,30 +185,13 @@ def room(bot: Any, model: str, mode: str, budget: int, spent: int) -> str:
     return ""
 
 
-def permitted(claude: Row, a: argparse.Namespace) -> bool:
-    """유료 시험을 해도 되는지 본다. 임시 허락으로 하는 것이면 True. 같은 규칙을 비서의 장부가 호출마다 다시 지킨다."""
+def permitted(claude: Row) -> None:
+    """유료 시험을 해도 되는지 먼저 본다. 같은 규칙을 비서의 장부가 호출마다 다시 지킨다."""
     first = claude["first_check"] or {}
-    if first.get("ok") and first.get("console") == "match":
-        return False
     if first.get("console") == "mismatch":
         raise SystemExit("첫 연결 시험(A02)의 요금이 Console 과 다릅니다. 까닭을 찾기 전에는 유료 시험을 하지 않습니다.")
-    if not first.get("ok"):
-        raise SystemExit("설정 화면에서 Claude 첫 연결 시험(A02)을 먼저 해 주세요.")
-    if (a.model, a.place, a.mode) != ([TRIAL_MODEL], "docker", "accessibility"):
-        raise SystemExit("Console 의 금액을 맞춰 보기 전에는 Haiku 5.5 의 가상 데스크톱 글 방식 시험만 임시 허락으로 할 수 있습니다.")
-    if web := [c for c in a.cases if (case := scenarios.build(c, a.place, 1)) and "gui" not in case.caps]:
-        raise SystemExit(f"임시 허락은 가상 데스크톱을 쓰는 시험에만 줍니다. 웹만 쓰는 {', '.join(web)}을(를) 빼고 다시 해 주세요.")
-    if not claude["trial"]["active"]:
-        raise SystemExit("설정 화면의 Claude 부분에서 Haiku 비교 시험을 임시로 허락한 뒤 다시 해 주세요.")
-    return True
-
-
-def end_trial(bot: Any) -> None:
-    try:
-        bot.call("/api/models/claude/trial", method="DELETE")
-        print("  Haiku 임시 허락을 끝냈습니다.")
-    except SystemExit as e:
-        print(f"  임시 허락을 끝내지 못했습니다. 설정 화면에서 거둬 주세요. ({e})")
+    if not (first.get("ok") and first.get("console") == "match"):
+        raise SystemExit("설정 화면에서 Claude 첫 연결 시험(A02)을 마치고 Console 의 금액과 같은지 먼저 확인해 주세요.")
 
 
 def key_of(a: argparse.Namespace, cid: str, model: str, take: int, voids: int) -> str:
@@ -532,8 +517,7 @@ def main(argv: list[str]) -> int:
             stop = [lambda: (server.stdin.close(), server.wait(15)), tmp.cleanup]
         elif paid:
             bot = real_bot()
-            if permitted(bot.call("/api/models")["claude"], a):
-                stop = [lambda: end_trial(bot)]
+            permitted(bot.call("/api/models")["claude"])
         else:
             studio.prepare()
             log = studio.LOGS / "server.log"

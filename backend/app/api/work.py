@@ -14,7 +14,6 @@ from sqlalchemy.orm import Session
 
 from app.agents.backend import get_backend
 from app.agents.harness import ACTIVE, TERMINAL, call_limit
-from app.budget import guard
 from app.core import policy
 from app.core.config import get_config, micro
 from app.core.events import emit_in
@@ -410,8 +409,6 @@ def cancel(task_id: str) -> dict[str, Any]:
         t = _task(s, task_id)
         if t.status in TERMINAL:
             raise problem(409, "ALREADY_DONE", "이미 끝난 작업입니다.")
-        if (mine := guard.trial(s)) and guard.is_benchmark(t) and t.created_at >= mine["at"]:
-            guard.end_trial(s, "시험을 취소했습니다.")
         if t.status in ACTIVE:
             t.control = "CANCEL"  # 일꾼이 1초 안에 멈춘다
         else:
