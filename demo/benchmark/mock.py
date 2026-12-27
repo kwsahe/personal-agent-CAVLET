@@ -150,6 +150,9 @@ SCRIPTS: dict[tuple[str, str, str], Callable[[scenarios.Case], list[Step]]] = {
     ("B04", "windows", T): lambda c: [
         [use("desktop_get_ui_tree")], keys("ctrl+shift+s"), _save_win("CAVLET_소개.txt"), "CAVLET_소개.txt로 저장했습니다.",
     ],
+    ("B05", "windows", T): lambda c: [
+        [use("desktop_get_ui_tree")], write(f"{INTRO}\n{c.data['line']}", key="ctrl+s"), "문장을 더해 저장했습니다.",
+    ],
     ("B14", "windows", T): lambda c: [
         app("editor"), write(_checked(c)[0], key="ctrl+shift+s"), _save_win(c.data["file"]), _checked(c)[1],
     ],

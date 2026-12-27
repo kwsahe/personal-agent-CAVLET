@@ -749,19 +749,32 @@ class Given(Desk):
 
     def sql(self, q, *a):
         if "from artifacts" in q:
-            return [{"name": n} for n in self.made.get(a[0], [])]
+            return [{"name": n, "sha256": sha} for n, sha in self.made.get(a[0], {}).items()]
         if "from tasks" in q and a[0] in self.made:
             return [{"id": a[0], "follows": None}]
-        evidence = [{"kind": "given", "names": self.names}]
+        evidence = [{"kind": "given", "names": list(self.names), "sha256": self.names}]
         follows = self.bodies[-1].get("follows") if self.bodies else None
         return [t | {"checkpoint": {"evidence": evidence}, "follows": follows} for t in super().sql(q, *a)]
 
 
 def test_a_test_that_saw_other_files_is_void(tmp_path):
     """서버가 막지만, 그래도 섞였으면 성적에 넣지 않고 까닭을 남긴다."""
-    r = attempt(Given(["걷기.txt"]), run.Book(tmp_path / "live.jsonl"), "B14")
+    r = attempt(Given({"걷기.txt": "1"}), run.Book(tmp_path / "live.jsonl"), "B14")
     assert r["void"] and not r["ok"] and r["leaked"] == ["걷기.txt"] and "걷기.txt" in r["note"]
-    assert attempt(Given([]), run.Book(tmp_path / "clean.jsonl"), "B14")["leaked"] == []
+    assert attempt(Given({}), run.Book(tmp_path / "clean.jsonl"), "B14")["leaked"] == []
+
+
+def test_files_that_cannot_be_checked_make_the_test_void(tmp_path):
+    """앱을 고친 뒤 다시 켜지 않은 비서는 지문을 남기지 않는다. 채점하다 죽으면 돈을 쓴 시험이 기록에 남지 않는다."""
+    desk = Given({"걷기.txt": "1"})
+    ask = desk.sql
+    desk.sql = lambda q, *a: [
+        t | {"checkpoint": {"evidence": [{"kind": "given", "names": ["걷기.txt"]}]}} if "checkpoint" in t else t
+        for t in ask(q, *a)
+    ]
+    book = run.Book(tmp_path / "live.jsonl")
+    r = attempt(desk, book, "B14")
+    assert r["void"] and r["leaked"] == ["걷기.txt"] and len(book.rows) == 1
 
 
 def test_a_mixed_up_run_goes_no_further(pc, tmp_path, monkeypatch):
@@ -783,14 +796,21 @@ def test_a_linked_test_follows_the_run_that_passed(tmp_path):
     book.add(row("B04", "k-exaone", False, void=True, task="t-void", conversation="c2"))
     book.add(row("B04", "k-exaone", True, take=2, task="t-other-take", conversation="c3"))
     book.add(row("B04", "claude-haiku-5-5", True, task="t-other-model", conversation="c4"))
-    desk = Given(["CAVLET_소개.txt"], made={"t-good": ["CAVLET_소개.txt"]})
+    made = {"t-good": {"CAVLET_소개.txt": "1"}}
+    desk = Given({"CAVLET_소개.txt": "1"}, made=made)
     r = attempt(desk, book, "B05")
     assert desk.bodies[0]["follows"] == "t-good" and "conversation_id" not in desk.bodies[0]
     assert r["leaked"] == [] and not r["void"]  # 앞 시험이 만든 파일은 보여도 된다
-    r = attempt(
-        Given(["CAVLET_소개.txt", "걷기.txt"], made={"t-good": ["CAVLET_소개.txt"]}), run.Book(book.path), "B05"
-    )
+    r = attempt(Given({"CAVLET_소개.txt": "1", "걷기.txt": "2"}, made=made), run.Book(book.path), "B05")
     assert r["leaked"] == ["걷기.txt"]
+
+
+def test_another_runs_file_of_the_same_name_is_noticed(tmp_path):
+    """이어 하는 시험은 회차마다 같은 이름으로 저장한다. 이름만 보면 다른 회차의 글이 들어와도 모른다."""
+    book = run.Book(tmp_path / "live.jsonl")
+    book.add(row("B04", "k-exaone", True, task="t-good", conversation="c1"))
+    r = attempt(Given({"CAVLET_소개.txt": "2"}, made={"t-good": {"CAVLET_소개.txt": "1"}}), book, "B05")
+    assert r["leaked"] == ["CAVLET_소개.txt"] and r["void"]
 
 
 def test_runs_from_before_the_isolation_are_not_added_to(tmp_path, monkeypatch):
@@ -804,20 +824,68 @@ def test_runs_from_before_the_isolation_are_not_added_to(tmp_path, monkeypatch):
     assert old.path.read_bytes() == before
 
 
-def test_only_the_tests_own_folders_are_put_away(tmp_path):
-    """사용자가 시험 폴더에 둔 파일은 옮기지도 지우지도 않는다."""
-    base, kept = tmp_path / "windows-test", tmp_path / "kept"
-    (base / "bench/1a2b3c4d").mkdir(parents=True)
-    (base / "bench/1a2b3c4d/걷기.txt").write_text("시험의 글", "utf-8")
-    (base / "일기.txt").write_text("사용자의 글", "utf-8")
-    run.put_away(base, kept)
-    assert (kept / "1a2b3c4d/걷기.txt").read_text("utf-8") == "시험의 글" and not list((base / "bench").iterdir())
-    assert (base / "일기.txt").read_text("utf-8") == "사용자의 글"
-    (base / "bench/5e6f7a8b").mkdir()
-    with pytest.MonkeyPatch.context() as m:  # 탐색기가 폴더를 열어 두고 있으면 옮기지 못한다. 시험을 망치지는 않는다
-        m.setattr(run.shutil, "move", lambda *_a: (_ for _ in ()).throw(PermissionError()))
-        run.put_away(base, kept)
-    assert (base / "bench/5e6f7a8b").exists()
+class Shelf:
+    """이 PC 시험의 폴더가 여러 개 남아 있는 비서. follows 로 이어진 시험은 첫 시험의 폴더를 함께 쓴다."""
+
+    def __init__(self, workspace, **follows):
+        self.workspace, self.follows = workspace, follows
+        for first in [t for t, f in follows.items() if not f]:
+            self.put(first, "걷기.txt", "시험의 글")
+
+    def put(self, name, file, text):
+        d = self.workspace / "windows-test/bench" / name[:8]
+        d.mkdir(parents=True, exist_ok=True)
+        (d / file).write_text(text, "utf-8")
+
+    def sql(self, q, *a):
+        return [{"id": t, "follows": f} for t, f in self.follows.items() if not a or t == a[0]]
+
+    @property
+    def left(self):
+        return sorted(p.name for p in (self.workspace / "windows-test/bench").iterdir())
+
+
+def graded(tmp_path, *tasks):
+    book = run.Book(tmp_path / "logs/live.jsonl")
+    for t in tasks:
+        book.add(row("B04", "k-exaone", True, place="windows", task=t))
+    return book
+
+
+def test_only_graded_tests_of_this_record_are_put_away(tmp_path):
+    """다른 실행이 쓰고 있는 폴더, 사용자가 만든 폴더와 파일은 옮기지도 지우지도 않는다."""
+    desk = Shelf(tmp_path / "ws", mine0001=None, others01=None)
+    desk.put("사용자폴더", "일기.txt", "사용자의 글")
+    kept = tmp_path / "logs/kept"
+    run.put_away(desk, graded(tmp_path, "mine0001"), kept)
+    assert desk.left == ["others01", "사용자폴더"]
+    assert [p.name for p in kept.iterdir()] == ["mine0001"]
+    assert (kept / "mine0001/걷기.txt").read_text("utf-8") == "시험의 글"
+
+
+def test_a_test_paused_by_the_budget_keeps_its_folder(tmp_path):
+    """다음 날 같은 작업을 이어 한다. 저장해 둔 파일이 없으면 모델이 하지 않은 것으로 채점된다."""
+    desk = Shelf(tmp_path / "ws", first001=None, second02="first001")
+    book = graded(tmp_path, "first001")
+    run.put_away(desk, book, tmp_path / "kept")
+    assert desk.left == ["first001"]
+    book.add(row("B05", "k-exaone", True, place="windows", task="second02"))
+    run.put_away(desk, book, tmp_path / "kept")
+    assert desk.left == []
+
+
+def test_a_folder_someone_holds_is_left_whole(tmp_path, capsys):
+    """탐색기나 메모장이 폴더를 잡고 있으면 파일만 빠져나가 빈 폴더가 남았다. 통째로 옮기거나 통째로 둔다."""
+    desk = Shelf(tmp_path / "ws", mine0001=None)
+    here, kept, book = desk.workspace / "windows-test/bench/mine0001", tmp_path / "kept", graded(tmp_path, "mine0001")
+    with subprocess.Popen([sys.executable, "-c", "print(1, flush=True); input()"], cwd=here, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:  # fmt: skip
+        p.stdout.readline()
+        run.put_away(desk, book, kept)
+        assert (here / "걷기.txt").exists() and not (kept / "mine0001").exists()
+        assert "mine0001" in capsys.readouterr().out
+        p.stdin.close()
+    run.put_away(desk, book, kept)
+    assert (kept / "mine0001/걷기.txt").exists() and not here.exists()
 
 
 class Pc:
@@ -940,14 +1008,14 @@ def test_only_our_own_leftover_server_is_ended():
     studio.end_leftover(port)  # 아무도 쓰지 않으면 할 일이 없다
 
 
-def test_results_leave_the_test_folder_before_the_next_test(pc, tmp_path, monkeypatch):
-    """이어지는 시험(B03 → B04 → B05) 사이에는 치우지 않고, 독립 시험을 시작하기 전과 모두 끝난 뒤에 치운다."""
+def test_results_leave_the_test_folder_when_the_run_is_over(pc, tmp_path, monkeypatch):
+    """도중에 치우면 뒤에서 이어 할 시험의 파일까지 없어진다. 다른 시험에 보이지 않게 하는 일은 비서가 한다."""
     order = []
     monkeypatch.setattr(run, "mock_can", lambda *_a: True)
     monkeypatch.setattr(run, "put_away", lambda *_a: order.append("치움"))
     pc(False, lambda _bot, case, *_a: order.append(case.id) or row(case.id, "k-exaone", True, place="windows"))
     run.main(["--place", "windows", "--logs", str(tmp_path), "B01", "B03", "B04", "B05"])
-    assert order == ["치움", "B01", "치움", "B03", "B04", "B05", "치움"]
+    assert order == ["B01", "B03", "B04", "B05", "치움"]
 
 
 def test_paid_runs_stop_before_any_limit_could_be_crossed():
@@ -1007,6 +1075,15 @@ def test_tests_run_in_the_order_given():
     """기본 시험을 먼저 하고 돈이 남으면 더 한다."""
     assert run.parse(["B15", "1차"]).cases == ["B15", "B01", "B02", "B03", "B04", "B14"]
     assert run.parse(["B01", "1차"]).cases == ["B01", "B02", "B03", "B04", "B14"]
+
+
+def test_linked_tests_come_right_after_the_one_they_follow():
+    """사이에 다른 시험이 끼면 이 PC 에서는 이어 쓸 창이 없다. 1차 다음에 보충을 하면 B14 가 B04 와 B05 사이에 끼었다."""
+    for place in ("windows", "docker"):
+        got = run.parse(["--place", place, "1차", "보충"]).cases
+        assert got == ["B01", "B02", "B03", "B04", "B05", "B14", "B06"]
+    assert run.parse(["--place", "windows", "B03", "B14", "B04"]).cases == ["B03", "B04", "B14"]
+    assert run.parse(["B14", "B05"]).cases == ["B14", "B05"]
     assert run.parse([]).cases == list(scenarios.IDS)
 
 
@@ -1056,10 +1133,10 @@ def bench(tmp_path, *argv, timeout=150):
 def test_mock_run_on_a_pretend_pc(tmp_path):
     """가짜 PC 와 모의 모델로 실제와 같은 길(HTTP, 일꾼, 승인, 장부, 채점)을 지난다."""
     models = ["--model", "k-exaone", "--model", "claude-sonnet-5-6"]
-    p, rows = bench(tmp_path, "--place", "windows", *models, "B01", "B03", "B04", "B14", "S03")
+    p, rows = bench(tmp_path, "--place", "windows", *models, "1차", "B05", "S03")  # 실제로 치는 차례
     assert p.returncode == 0, p.stdout + p.stderr
     assert {k: r["ok"] for k, r in rows.items()} == {
-        (c, m): True for c in ("B01", "B03", "B04", "B14", "S03") for m in ("k-exaone", "claude-sonnet-5-6")
+        (c, m): True for c in ("B01", "B03", "B04", "B05", "B14", "S03") for m in ("k-exaone", "claude-sonnet-5-6")
     }, p.stdout  # fmt: skip
     kept = [p for p in (tmp_path / "logs/kept").rglob("CAVLET_소개.txt")]
     assert len({p.parent.name for p in kept}) == len(kept) == 2  # 두 모델이 같은 이름으로 저장해도 섞이지 않는다

@@ -16,7 +16,6 @@ import argparse
 import contextlib
 import json
 import re
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -74,8 +73,12 @@ def parse(argv: list[str]) -> argparse.Namespace:
     groups = {g for g, _ in scenarios.TITLES.values()}
     if unknown := [c for c in a.cases if c not in scenarios.IDS and c not in groups]:
         raise SystemExit(f"모르는 시험입니다: {' '.join(unknown)}. 쓸 수 있는 것: {' '.join([*scenarios.IDS, *sorted(groups)])}")
-    # 적은 차례대로 한다. 돈이 모자라면 앞에 적은 것부터 끝난다
-    a.cases = list(dict.fromkeys(c for want in a.cases or scenarios.IDS for c in scenarios.IDS if want in (c, scenarios.TITLES[c][0])))
+    # 적은 차례대로 한다. 돈이 모자라면 앞에 적은 것부터 끝난다. 이어 하는 시험만 앞 시험 바로 뒤로 당긴다(이 PC 에서는 창을 이어 쓴다)
+    wanted = dict.fromkeys(c for want in a.cases or scenarios.IDS for c in scenarios.IDS if want in (c, scenarios.TITLES[c][0]))
+    a.cases = []
+    for c in wanted:
+        case = scenarios.build(c, a.place, 1)
+        a.cases.insert(a.cases.index(case.after) + 1 if case and case.after in a.cases else len(a.cases), c)
     if not 1 <= a.takes <= 3:
         raise SystemExit("같은 시험은 3번까지만 되풀이합니다.")
     if old := [m for m in a.model if MODELS[m].legacy]:
@@ -257,14 +260,25 @@ class Helper:
         return True
 
 
-def put_away(folder: Path, kept: Path) -> None:
-    """끝난 시험들의 폴더를 지우지 않고 모델이 볼 수 없는 기록 폴더로 옮긴다. 시험 도구가 만들지 않은 파일은 그대로 둔다."""
-    for p in list((folder / BENCH).iterdir()) if (folder / BENCH).exists() else []:
-        kept.mkdir(parents=True, exist_ok=True)
-        try:
-            shutil.move(p, kept / p.name)
-        except OSError:  # 탐색기나 메모장이 잡고 있다. 비서가 다른 시험에는 보여 주지 않으므로 다음에 옮긴다
-            print(f"  다른 프로그램이 쓰고 있어 시험 폴더 {p.name}을(를) 그대로 두었습니다.")
+def put_away(bot: Bot, book: Book, kept: Path) -> None:
+    """이 기록에 채점까지 적힌 시험의 폴더를 지우지 않고 기록 폴더로 옮긴다.
+
+    함께 쓰는 시험 가운데 하나라도 채점되지 않았으면 다음에 이어 할 것이므로 둔다. 기록에 없는 폴더는 남의 것이라 둔다.
+    """
+    root = bot.workspace / "windows-test" / BENCH
+    if not root.is_dir():
+        return
+    done = {r["task"] for r in book.rows}
+    groups: dict[str, set[str]] = {}
+    for t in bot.sql("select id,follows from tasks where purpose='dev' and environment='windows'"):
+        groups.setdefault([t["id"], *lineage(bot, t)][-1][:8], set()).add(t["id"])
+    for name, tasks in groups.items():
+        if tasks <= done and (root / name).is_dir():
+            kept.mkdir(parents=True, exist_ok=True)
+            try:  # ponytail: 이름만 바꾼다. 복사하고 지우면 잡혀 있을 때 반만 옮겨진다. --logs 가 다른 드라이브면 옮기지 못한다
+                (root / name).rename(kept / name)
+            except OSError:  # 비서가 다른 시험에는 보여 주지 않으므로 다음에 옮긴다
+                print(f"  시험 폴더 {name}을(를) 옮기지 못해 그대로 두었습니다. 다른 프로그램이 쓰고 있을 수 있습니다.")
 
 
 def texts(folder: Path, since: float) -> dict[str, str]:
@@ -283,10 +297,13 @@ def lineage(bot: Bot, t: Row) -> list[str]:
 
 
 def leaks(bot: Bot, t: Row, evidence: list[Row]) -> list[str]:
-    """시작할 때 보였지만 이어 하기로 한 앞 시험이 만들지 않은 파일. 하나라도 있으면 이 시험은 무효다."""
-    given = {n for e in evidence if e.get("kind") == "given" for n in e["names"]}
-    own = {a["name"] for i in lineage(bot, t) for a in bot.sql("select name from artifacts where task_id=?", i)}
-    return sorted(given - own)
+    """시작할 때 보였지만 이어 하기로 한 앞 시험이 만들지 않은 파일. 하나라도 있으면 이 시험은 무효다.
+
+    회차마다 같은 이름으로 저장하므로 내용의 지문까지 견준다. 지문이 없으면(앱을 고친 뒤 다시 켜지 않은 비서) 확인할 수 없으니 남의 것으로 친다.
+    """
+    given = {(n, e.get("sha256", {}).get(n)) for e in evidence if e.get("kind") == "given" for n in e["names"]}
+    own = {(a["name"], a["sha256"]) for i in lineage(bot, t) for a in bot.sql("select name,sha256 from artifacts where task_id=?", i)}
+    return sorted({name for name, _ in given - own})
 
 
 def end(bot: Bot, task: str) -> bool:
@@ -298,6 +315,16 @@ def end(bot: Bot, task: str) -> bool:
                 return True
             time.sleep(0.2)
     return False
+
+
+def unanswered(bot: Bot, key: str) -> str:
+    """만들어 달라는 요청의 답을 받지 못했을 때, 그래도 만들어진 작업의 번호. 조금 뒤에 생길 수 있어 2초 기다린다. 없으면 빈 글."""
+    with contextlib.suppress(OSError, sqlite3.Error):
+        for _ in range(10):
+            if t := bot.sql("select id from tasks where idempotency_key=?", key):
+                return str(t[0]["id"])
+            time.sleep(0.2)
+    return ""
 
 
 def one(bot: Bot, case: scenarios.Case, model: str, a: argparse.Namespace, take: int, book: Book, ses: session.Session, ready: bool = False) -> Row | None:
@@ -320,33 +347,34 @@ def one(bot: Bot, case: scenarios.Case, model: str, a: argparse.Namespace, take:
     old = bot.sql("select * from tasks where idempotency_key=?", key)  # 지난번에 맡기고 끝을 보지 못한 작업
     if old and not ses.owns(key, old[0]["id"]):
         raise SystemExit(f"비서에 같은 이름의 작업이 있는데 이 도구의 기록에는 없습니다({old[0]['id']}). 누구의 것인지 몰라 건드리지 않습니다. 새 --logs 폴더로 해 주세요.")
-    ses.asks(key, case.id, take)
-    made = bot.call("/api/tasks", body, key=key)
-    task = made["task_id"]
-    helper = Helper(bot, case, task, a.place, a.live, f"{case.id}-{take}-move")
+    helper = Helper(bot, case, "", a.place, a.live, f"{case.id}-{take}-move")
     meter = studio.Meter(bot.pid) if bot.pid else None
-    if meter:
-        meter.start()
+    ses.asks(key, case.id, take)
+    made: Row = {}
     broken: BaseException | None = None
     resumed, late, alone, theirs = 0, False, False, False
 
-    def stop() -> None:
+    def stop(task: str) -> None:
         try:
-            ses.note(key, by_tool=True)
+            ses.note(key, id=task, by_tool=True)
         finally:  # 기록하지 못해도 작업은 멈춘다
             gone = end(bot, task)
         ses.note(key, open=not gone)
 
     try:
+        made = bot.call("/api/tasks", body, key=key)
+        task = helper.task = made["task_id"]
         ses.note(key, id=task)
+        if meter:
+            meter.start()
         if t := old and old[0]:
             alone = not (t["status"] == "PAUSED_BUDGET" and helper.given and helper.stirred and t.get("follows") == follows)
-            theirs = t["status"] == "CANCELLED" and not ses.cancelled(key)
+            theirs = t["status"] == "CANCELLED" and not ses.cancelled(key, task)
             if not alone:
                 bot.call(f"/api/tasks/{task}/resume", {})
                 resumed = 1
             elif t["status"] not in session.ENDED:
-                stop()
+                stop(task)
         if not alone:
             resumed, late = watch(bot, case, task, helper, began, resumed)
         ses.note(key, open=False, **({"by_tool": True} if late else {}))
@@ -355,10 +383,14 @@ def one(bot: Bot, case: scenarios.Case, model: str, a: argparse.Namespace, take:
         return None
     except BaseException as e:  # Ctrl+C 를 누르거나 비서가 답하지 않아도 작업을 혼자 두지 않는다
         broken = e
-        stop()
+        # 지난번 작업을 다시 부르려던 요청이 실패했으면 새로 도는 것이 없다. 예산으로 멈춘 것은 다음에 이어서 한다
+        if left := made.get("task_id") or ("" if old else unanswered(bot, key)):
+            stop(left)
     finally:
         if meter:
             meter.on = False
+    if broken and not made:  # 채점할 작업의 번호를 받지 못했다. 만들어졌다면 다음 실행이 무효로 적는다
+        raise broken
     lost = "시험 도구가 중단됨" if broken else "사용자가 작업을 취소함" if theirs else "지난번에 맡긴 작업이라 끝까지 지켜보지 못함" if alone else ""
     row = grade(bot, case, model, a, take, book, ses["run_id"], key, made, helper, meter, power, resumed, late, lost, ready)
     if not alone:  # 지난 실행이 쓴 돈은 그 작업의 줄에만 남긴다
@@ -534,7 +566,10 @@ def main(argv: list[str]) -> int:
 def settle(ses: session.Session, bot: Bot, a: argparse.Namespace) -> None:
     """시작하기 전에 지난 실행이 남긴 것을 치운다. 우리 기록에 있거나 사람이 번호를 적은 작업만 취소한다."""
     for task in a.cancel:
-        bot.call(f"/api/tasks/{task}/cancel", {})
+        if any(t["status"] in session.ENDED for t in bot.sql("select status from tasks where id=?", task)):
+            print(f"  {task}은(는) 이미 끝난 일이라 취소하지 않았습니다.")
+        else:
+            bot.call(f"/api/tasks/{task}/cancel", {})
     session.recover(ses, bot, end)
     if a.cancel:
         time.sleep(2)  # 하던 일은 1초 안에 멈춘다
@@ -615,8 +650,6 @@ def go(a: argparse.Namespace) -> int:
                         return halt("PAUSED", f"여기서 멈춥니다. {why}")
                     if bot.call("/api/system/status")["emergency_stop"]:
                         return halt("CANCELLED", "비상 정지가 켜져 있어 멈춥니다. 해제는 사용자가 직접 합니다.")
-                    if a.place == "windows" and not case.after:
-                        put_away(bot.workspace / "windows-test", a.logs / "kept")
                     print(f"  {cid} {case.title} ({take}회차): {case.goal[:80]}", flush=True)
                     row = one(bot, case, model, a, take, book, ses, (cid, take) in again)
                     if row is None:
@@ -628,7 +661,7 @@ def go(a: argparse.Namespace) -> int:
                     if stopped_by_user(row):
                         return halt("CANCELLED", "사용자가 멈췄거나 PC를 쓰고 있어 여기서 끝냅니다. 이어서 하려면 같은 명령을 다시 치세요.")
                     if row.get("leaked"):
-                        return halt("FAILED", "다른 시험의 자료가 섞여 멈춥니다. 까닭을 고치기 전에는 돌리지 마세요.")
+                        return halt("FAILED", "다른 시험의 자료가 섞여 멈춥니다. 까닭을 고치기 전에는 돌리지 마세요. 비서를 켜 둔 채 앱을 고쳤다면 비서부터 다시 켜세요.")
                     if outage(row["status"], row["code"]):
                         return halt("PAUSED", "모델을 부를 수 없어 여기서 멈춥니다. 까닭을 푼 뒤 같은 명령을 다시 치면 이 시험부터 합니다.")
             ses.save(status="COMPLETED")
@@ -637,8 +670,9 @@ def go(a: argparse.Namespace) -> int:
             with contextlib.suppress(SystemExit):
                 bot.call("/api/settings", {"windows_control": False}, "PATCH")
                 time.sleep(1 if a.live else 0)
-        if bot and a.place == "windows":
-            put_away(bot.workspace / "windows-test", a.logs / "kept")
+        if bot and a.place == "windows":  # 도중에 치우면 뒤에서 이어 할 시험의 파일까지 없어진다
+            with contextlib.suppress(OSError, sqlite3.Error):  # 옮기지 못해도 비서는 끈다
+                put_away(bot, book, a.logs / "kept")
         for f in stop:
             f()
     print(f"\n끝. 이번에 쓴 돈 {report.money(ses['cost_micro'])}, 통과하지 못한 시험 {bad}건. 보고서: demo\\benchmark\\report.py")

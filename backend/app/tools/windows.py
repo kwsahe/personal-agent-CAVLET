@@ -84,6 +84,8 @@ def _known(path: Path) -> str:
 
 def ours(path: Path, c: ToolContext) -> bool:
     """비서가 만든 것인지. 이번 작업에서 새로 생겼거나 전에 결과로 기록해 둔 파일이다."""
+    if not _within(path, folder(c.task_id)):  # 처음 목록에 없지만 새로 생긴 것이 아니라 볼 수 없던 것이다
+        return False
     if path.relative_to(folder(c.task_id)).as_posix() not in c.backend.before:
         return True
     q = select(Artifact.id).where(Artifact.meta["windows"].as_string() == _known(path))
@@ -550,7 +552,8 @@ async def collect(task_id: str, before: dict[str, str], host: "HostClient") -> t
             written = max((x.get("text_length", len(x.get("text", ""))) for x in s["elements"]), default=0)
         except UiError:  # 읽지 못했으면 모른다고 남긴다
             titles = None
-    evidence.append({"kind": "given", "names": [n.rpartition("/")[2] for n, sha in before.items() if sha]})
+    given = {n.rpartition("/")[2]: sha for n, sha in before.items() if sha}
+    evidence.append({"kind": "given", "names": list(given), "sha256": given})
     evidence.append(
         {
             "kind": "ui_final",

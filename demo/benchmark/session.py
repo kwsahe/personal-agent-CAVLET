@@ -102,12 +102,15 @@ class Session:
         return [s["tasks"][key] for s in [self.about, *others] if s["data"] == self["data"] and key in s["tasks"]]
 
     def owns(self, key: str, task: str) -> bool:
-        """이 비서에서 우리 도구가 만든 작업인가. 이름은 아무나 적을 수 있어 작업 번호까지 견준다."""
-        return any(t["id"] in (None, task) for t in self._known(key))
+        """이 비서에서 우리 도구가 만든 작업인가. 이름은 아무나 적을 수 있어 작업 번호까지 견준다.
 
-    def cancelled(self, key: str) -> bool:
+        만들어 달라고 하고 답을 받지 못한 것만 이름으로 본다. 적기 전에 같은 이름의 작업이 없던 것을 확인했기 때문이다.
+        """
+        return any(t["id"] == task or (t["id"] is None and t["open"]) for t in self._known(key))
+
+    def cancelled(self, key: str, task: str) -> bool:
         """도구가 취소한 작업인가. 아니면 사용자가 취소한 것이다."""
-        return any(t["by_tool"] for t in self._known(key))
+        return any(t["by_tool"] and t["id"] == task for t in self._known(key))
 
     @contextlib.contextmanager
     def closing(self) -> Iterator[None]:
@@ -145,6 +148,8 @@ def recover(mine: Session, bot: Any, end: Callable[[Any, str], bool]) -> None:
 def _tidy(s: Row, key: str, t: Row, mine: Session, bot: Any, end: Callable[[Any, str], bool]) -> None:
     found = bot.sql("select id,status from tasks where idempotency_key=?", key)
     ours = found and t["id"] in (None, found[0]["id"])
+    if ours:
+        t["id"] = found[0]["id"]
     if ours and found[0]["status"] not in (*ENDED, "PAUSED_BUDGET"):  # 돈 한도로 멈춘 것은 다음에 이어서 한다
         t["by_tool"] = True
         _write(mine.folder or FOLDER, s)  # 취소하기 전에 적는다. 거꾸로면 사용자가 취소한 것으로 보일 수 있다

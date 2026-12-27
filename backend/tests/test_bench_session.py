@@ -368,6 +368,117 @@ def test_how_it_ended_is_written_down(live, boom, status):
     assert s["status"] == status and desk.cancelled and all(t["by_tool"] for t in s["tasks"].values())
 
 
+@pytest.mark.parametrize("why", [KeyboardInterrupt(), SystemExit("비서가 답하지 않습니다.")])
+@pytest.mark.parametrize("late", [False, True])
+def test_a_task_made_without_an_answer_is_cancelled(live, tmp_path, why, late):
+    """비서는 작업을 만들었는데 그 답을 받기 전에 끊겼다. 비서는 켜져 있어 보는 사람 없이 돈을 쓴다."""
+    desk = Office(("RUNNING",), ("COMPLETED",))
+    ask = desk.call
+
+    def call(path, *a, **kw):
+        if path != "/api/tasks" or desk.tasks:
+            return ask(path, *a, **kw)
+        threading.Timer(0.5 if late else 0, ask, (path, *a), kw).start()  # 요청은 이미 비서에 닿았다
+        if not late:
+            time.sleep(0.1)
+        raise why
+
+    desk.call = call
+    with pytest.raises(type(why)):
+        live(desk, "B01")
+    ((key, t),) = latest()["tasks"].items()
+    assert desk.cancelled == [key] and t["by_tool"] and not t["open"]
+    assert live(desk, "B01") == 0  # 무효로 적고 한 번 더 한다
+    assert [r["void"] for r in run.Book(tmp_path / "logs/live.jsonl").rows] == [True, False]
+
+
+def test_a_paused_test_is_not_lost_when_the_first_request_fails(live, tmp_path):
+    """예산으로 멈춘 작업을 이어 하려는데 첫 요청이 실패했다. 새로 도는 것이 없으니 취소하지 않는다. 이미 쓴 돈이 버려진다."""
+    desk = Office(("COMPLETED",))
+    key = run.key_of(run.parse(["--live", "--logs", str(tmp_path / "logs"), "B01"]), "B01", "k-exaone", 1, 0)
+    desk.tasks[key] = desk._new("PAUSED_BUDGET", "BUDGET_DAILY")
+    left_by("어제", desk, status="PAUSED", **{key: False})
+    ask, fails = desk.call, [SystemExit("비서가 답하지 않습니다.")]
+
+    def call(path, *a, **kw):
+        if path == "/api/tasks" and fails:
+            raise fails.pop()
+        return ask(path, *a, **kw)
+
+    desk.call = call
+    with pytest.raises(SystemExit, match="답하지"):
+        live(desk, "B01")
+    assert desk.tasks[key]["status"] == "PAUSED_BUDGET"
+    assert live(desk, "B01") == 0 and list(desk.tasks) == [key]  # 다음에 같은 작업을 이어서 끝낸다
+
+
+def test_a_refusal_is_not_remembered_as_our_cancel(live, tmp_path):
+    """비서가 거절해 취소할 작업이 없었는데 취소했다고 적으면, 나중에 사용자가 취소한 것을 저절로 다시 시작한다."""
+    desk = Office()
+    ask = desk.call
+
+    def refuse(path, *a, **kw):
+        if path == "/api/tasks":
+            raise SystemExit("비서가 거절했습니다")
+        return ask(path, *a, **kw)
+
+    desk.call = refuse
+    with pytest.raises(SystemExit, match="거절"):
+        live(desk, "B01")
+    ((key, t),) = latest()["tasks"].items()
+    assert t == {"id": None, "open": True, "by_tool": False}
+    desk.call = ask
+    desk.tasks[key] = desk._new("CANCELLED")  # 다음 실행이 맡긴 뒤 꺼졌고, 사용자가 화면에서 취소했다
+    s = left_by("두 번째", desk, **{key: True})
+    s.save(logs=str(tmp_path / "logs"))
+    assert live(desk, "B01") == 3 and list(desk.tasks) == [key]
+
+
+def test_a_refused_name_gives_no_right_to_someone_elses_task(live, tmp_path):
+    """우리는 만들지 못했다. 그 뒤에 같은 이름으로 생긴 작업은 우리 것이 아니다."""
+    desk = Office(("COMPLETED",))
+    key = run.key_of(run.parse(["--live", "--logs", str(tmp_path / "logs"), "B01"]), "B01", "k-exaone", 1, 0)
+    s = session.Session("지난", session.FOLDER, data=str(desk.data))
+    s.asks(key, "B01", 1)
+    s.save(status="FAILED", process_id=4, process_started=1.0)
+    now = mine(desk)
+    session.recover(now, desk, run.end)  # 만들어지지 않은 것을 확인했다
+    now.save(status="COMPLETED")
+    desk.tasks[key] = desk._new("PAUSED_BUDGET", "BUDGET_DAILY")
+    with pytest.raises(SystemExit, match="t0"):
+        live(desk, "B01")
+    assert desk.cancelled == []
+
+
+def test_a_refused_task_is_not_waited_for(live):
+    """비서가 거절했으면 작업이 없다. 취소할 것이 생기기를 오래 기다리지 않는다."""
+    desk = Office()
+    ask = desk.call
+    desk.call = lambda path, *a, **kw: refuse() if path == "/api/tasks" else ask(path, *a, **kw)
+
+    def refuse():
+        raise SystemExit("비서가 거절했습니다")
+
+    began = time.time()
+    with pytest.raises(SystemExit, match="거절"):
+        live(desk, "B01")
+    assert time.time() - began < 5 and desk.asked.count("cancel") == 0
+
+
+def test_cancelling_a_task_that_is_already_over_does_not_stop_the_run(live, capsys):
+    """같은 명령을 그대로 다시 치면 지난번에 취소한 번호가 또 온다. 비서는 끝난 작업의 취소를 거절한다."""
+    desk = Office(("COMPLETED",), users_work="COMPLETED")
+    ask = desk.call
+
+    def call(path, *a, **kw):
+        if path.endswith("/cancel"):
+            raise SystemExit("비서가 거절했습니다: 이미 끝난 작업입니다.")
+        return ask(path, *a, **kw)
+
+    desk.call = call
+    assert live(desk, "--cancel", "t0", "B01") == 0 and "이미 끝난" in capsys.readouterr().out
+
+
 def test_the_name_is_written_before_the_task_is_made(live):
     """만든 다음에 적으면 그 사이에 꺼졌을 때 주인 없는 작업이 된다."""
     seen = []

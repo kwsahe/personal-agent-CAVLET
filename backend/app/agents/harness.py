@@ -882,8 +882,8 @@ class Runner:
             await d.start()  # 프로그램을 다시 켠 뒤라면 켜져 있던 데스크톱을 이어받는다
             given = await desktop.given_files(d)
             evidence, skipped = await gui.export_files(d, given)
-            names = [path.rpartition("/")[2] for path in given]
-            evidence += [{"kind": "given", "names": names}, await desktop.final_windows(d)]
+            shas = {path.rpartition("/")[2]: sha for path, sha in given.items()}
+            evidence += [{"kind": "given", "names": list(shas), "sha256": shas}, await desktop.final_windows(d)]
         except (gui.SandboxError, UiError, TimeoutError) as e:
             emit(self.task.id, "action_failed", tool="export", code="EXPORT_FAILED", text=str(e))
             return

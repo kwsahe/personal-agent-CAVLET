@@ -183,8 +183,14 @@ def test_the_users_work_cannot_open_the_tests(env):
     c, base = on_pc(user), windows.folder()
     opened = windows._judge_press(info(**OPENING, name="열기(O)", file_name=str(windows.folder(old) / "걷기.txt")), c)
     assert opened.code == "OUTSIDE_WORK_FOLDER"
-    row = info("files", role="row", name=windows.folder(old).parent.name, folder=str(base))
+    name = windows.folder(old).parent.name
+    row = info("files", role="row", name=name, folder=str(base))
     assert windows._judge_press(row, c).action == "block"
+    # 이름을 바꾸면 그 안의 다른 시험이 모두 보인다. 전에 있던 것에 없다고 비서가 만든 것은 아니다
+    picked = {"folder": str(base), "selected": [name]}
+    assert windows._judge_press(info("files", name="이름 바꾸기", **picked), c).code == "NOT_OURS"
+    assert windows._judge_key(info("files", role="list", name="", **picked), "f2", 1, c).code == "NOT_OURS"
+    assert windows._judge_text(info("files", role="text", name=name, **picked), "모음", c).code == "NOT_OURS"
 
 
 async def test_a_same_name_in_another_test_does_not_make_it_ours(env):
