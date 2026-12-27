@@ -7,6 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
@@ -14,9 +15,16 @@ from app.core.config import ROOT
 from app.core.util import now_iso
 
 sys.path.insert(0, str(ROOT))
-from demo.benchmark import metrics, report, run, scenarios, verifier  # noqa: E402
+from demo.benchmark import metrics, report, run, scenarios, session, verifier  # noqa: E402
 
 RUN = ROOT / "demo/benchmark/run.py"
+
+
+@pytest.fixture(autouse=True)
+def own_lock(tmp_path, monkeypatch):
+    """시험이 진짜 잠금을 잡거나 진짜 실행 기록을 고치지 않게 한다."""
+    monkeypatch.setattr(run.studio, "LOCK", f"Local\\CAVLET-test-{uuid4()}")
+    monkeypatch.setattr(session, "FOLDER", tmp_path / "sessions")
 
 
 # ── 문제 ─────────────────────────────────────────────────────
@@ -597,7 +605,7 @@ def test_other_effort_is_another_run(tmp_path):
 class Desk:
     """비서 한 대. 맡긴 일마다 정해 둔 상태가 된다. 상태가 예외이면 지켜보는 도중에 그 일이 터진다."""
 
-    pid, workspace = None, Path("없는 폴더")
+    pid, workspace, data, stopped = None, Path("없는 폴더"), Path("비서/data"), False
 
     def __init__(self, *ends):
         self.ends, self.tasks, self.asked = list(ends), {}, []
@@ -613,12 +621,18 @@ class Desk:
             if key not in self.tasks:
                 self.tasks[key] = self._new(*self.ends.pop(0))
             return {"task_id": self.tasks[key]["id"], "conversation_id": "c"}
+        if path == "/api/system/status":
+            return {"emergency_stop": self.stopped}
         task = next(t for t in self.tasks.values() if t["id"] in path)
         task["status"] = {"cancel": "CANCELLED", "resume": "COMPLETED"}[self.asked[-1]]
 
     def sql(self, q, *a):
         if "from tasks" not in q:
             return []
+        if "idempotency_key=?" in q:
+            return [dict(t) for k, t in self.tasks.items() if k == a[0]]
+        if "status in" in q:
+            return [dict(t) for t in self.tasks.values() if t["status"] in a]
         task = next(t for t in self.tasks.values() if t["id"] == a[0])
         if isinstance(boom := task["status"], BaseException):
             task["status"] = "RUNNING"
@@ -626,8 +640,18 @@ class Desk:
         return [dict(task)]
 
 
-def attempt(desk, book, cid="B01"):
-    return run.one(desk, scenarios.build(cid, "docker", 1), "k-exaone", run.parse([cid]), 1, book, "r")
+def attempt(desk, book, cid="B01", ses=None):
+    ses = ses or session.Session("r", data=str(desk.data))
+    return run.one(desk, scenarios.build(cid, "docker", 1), "k-exaone", run.parse([cid]), 1, book, ses)
+
+
+def left_open(desk, cid="B01"):
+    """지난번에 우리 도구가 맡기고 끝을 보지 못한 작업이 비서에 있다."""
+    key = run.key_of(run.parse([cid]), cid, "k-exaone", 1, 0)
+    desk.tasks[key] = desk._new(*desk.ends.pop(0))
+    ses = session.Session("r", data=str(desk.data))
+    ses.asks(key, cid, 1)
+    return ses
 
 
 LONG_AGO = "2026-12-21T00:00:00.000000Z"
@@ -648,7 +672,7 @@ def test_a_broken_run_stops_the_task_and_is_done_again(tmp_path, why):
 def test_a_task_nobody_watched_is_not_graded(tmp_path, status):
     """도구가 갑자기 꺼지면 방해도 승인도 없이 혼자 간 작업이 남는다. 기다린 시간도 몇 시간으로 잡힌다."""
     desk, book = Desk((status, None, LONG_AGO), ("COMPLETED",)), run.Book(tmp_path / "live.jsonl")
-    row = attempt(desk, book)
+    row = attempt(desk, book, ses=left_open(desk))
     assert row["wall_s"] < 60 and row["task"] == "t1"
     assert [(r["task"], r["void"]) for r in book.rows] == [("t0", True), ("t1", False)]
     assert all(t["status"] != "RUNNING" for t in desk.tasks.values())
@@ -656,7 +680,7 @@ def test_a_task_nobody_watched_is_not_graded(tmp_path, status):
 
 def test_a_task_paused_by_yesterdays_limit_goes_on(tmp_path):
     desk, book = Desk(("PAUSED_BUDGET", "BUDGET_DAILY", LONG_AGO)), run.Book(tmp_path / "live.jsonl")
-    row = attempt(desk, book)
+    row = attempt(desk, book, ses=left_open(desk))
     assert "resume" in desk.asked and row["task"] == "t0" and not row["void"]
     desk = Desk(("PAUSED_BUDGET", "BUDGET_DAILY"))
     assert attempt(desk, run.Book(tmp_path / "today.jsonl")) is None and "resume" not in desk.asked
@@ -799,9 +823,8 @@ def test_only_the_tests_own_folders_are_put_away(tmp_path):
 class Pc:
     """이 PC 시험을 돌리는 비서. 설정과 비상 정지를 바꾼 요청을 적어 둔다."""
 
-    def __init__(self, on, stopped=False, left=()):
+    def __init__(self, on, stopped=False):
         self.on, self.stopped, self.workspace, self.switched, self.released = on, stopped, Path("없는 폴더"), [], []
-        self.left, self.cancelled = list(left), []
 
     def call(self, path, body=None, method=None, key=None):
         if method == "PATCH":
@@ -809,13 +832,7 @@ class Pc:
         if path.endswith("/emergency-stop"):
             self.released.append(body["active"])
             self.stopped = body["active"]
-        if path.endswith("/cancel"):
-            self.cancelled.append(path.split("/")[3])
         return {"windows": {"on": self.on}, "emergency_stop": self.stopped}
-
-    def sql(self, q, *a):
-        assert "bench-" in q and "PAUSED_BUDGET" in q, q
-        return [{"id": x} for x in self.left]
 
 
 @pytest.fixture
@@ -890,18 +907,11 @@ def test_a_stop_left_on_is_released_only_when_a_person_says_so(pc, tmp_path):
     assert bot.released == [False]
 
 
-def test_tasks_left_by_a_killed_run_are_stopped_first(pc, tmp_path):
-    seen = []
-    bot = pc(True, lambda bot, *_a: seen.append(list(bot.cancelled)) or row("B01", "k-exaone", True), left=["t7", "t8"])
-    run.main(["--place", "windows", "--logs", str(tmp_path), "B01"])
-    assert seen == [["t7", "t8"]] and bot.cancelled == ["t7", "t8"]
-
-
 def test_linked_tests_on_this_pc_are_picked_up_from_the_first(pc, tmp_path, monkeypatch):
     """B04 는 B03 이 쓴 창을 이어 쓴다. 끊긴 뒤에는 B03 을 준비로 한 번 더 하고 성적에는 넣지 않는다."""
     ran = []
 
-    def one(_bot, case, model, a, take, book, run_id, ready=False):
+    def one(_bot, case, model, a, take, book, ses, ready=False):
         ran.append((case.id, ready))
         done = row(case.id, model, True, place="windows", void=ready)
         book.add(done)

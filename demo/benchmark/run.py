@@ -8,6 +8,7 @@
 
 - 이 스크립트는 사용자 역할(요청, 승인)과 채점만 한다. 모델은 비서의 API 로만 부르고 장부도 비서의 것 하나뿐이다.
 - 같은 명령을 다시 치면 끝난 시험은 건너뛰고 남은 것부터 한다. 도중에 끊긴 시험은 무효로 적고 처음부터 다시 한다.
+- 실제 시험은 이 PC 에서 한 번에 하나만 돈다. 이미 돌고 있으면 아무것도 건드리지 않고 멈춘다(session.py).
 - 비상 정지는 누가 켰든 이 스크립트가 풀지 않는다. 사람이 --release-stop 을 붙인 때에만 풀고 시작한다.
 """
 
@@ -37,7 +38,7 @@ from app.budget.guard import bucket_of  # noqa: E402
 from app.providers.models import MODELS, label  # noqa: E402
 from app.tools.windows import BENCH  # noqa: E402
 
-from demo.benchmark import metrics, report, scenarios  # noqa: E402
+from demo.benchmark import metrics, report, scenarios, session  # noqa: E402
 from demo.benchmark.verifier import Seen  # noqa: E402
 from demo.windows import run as studio  # noqa: E402
 
@@ -66,6 +67,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--budget", type=float, default=0.0, help="이번에 쓸 수 있는 가장 큰 돈(달러). 유료 모델이면 꼭 적는다")
     p.add_argument("--allow-mouse", action="store_true", help="PC 앞의 사람이 실제 마우스와 키보드 사용을 허락했다")
     p.add_argument("--release-stop", action="store_true", help="켜져 있는 비상 정지를 사람이 확인했고 풀어도 된다")
+    p.add_argument("--cancel", action="append", default=[], metavar="작업번호", help="비서에 남은 일 가운데 사람이 취소하기로 한 것")
     p.add_argument("--logs", type=Path, default=report.LOGS)
     a = p.parse_args(argv)
     a.model = a.model or ["k-exaone"]
@@ -287,20 +289,21 @@ def leaks(bot: Bot, t: Row, evidence: list[Row]) -> list[str]:
     return sorted(given - own)
 
 
-def end(bot: Bot, task: str) -> None:
-    """작업을 취소하고 멈출 때까지 잠깐 기다린다. 비서가 답하지 않으면 다음에 시작할 때 취소한다."""
+def end(bot: Bot, task: str) -> bool:
+    """작업을 취소하고 멈출 때까지 잠깐 기다린다. 멈춘 것을 보지 못했으면 False. 다음에 시작할 때 다시 취소한다."""
     with contextlib.suppress(SystemExit, OSError, sqlite3.Error):
         bot.call(f"/api/tasks/{task}/cancel", {})
         for _ in range(50):
             if bot.sql("select * from tasks where id=?", task)[0]["status"] in ENDED:
-                return
+                return True
             time.sleep(0.2)
+    return False
 
 
-def one(bot: Bot, case: scenarios.Case, model: str, a: argparse.Namespace, take: int, book: Book, run_id: str, ready: bool = False) -> Row | None:
+def one(bot: Bot, case: scenarios.Case, model: str, a: argparse.Namespace, take: int, book: Book, ses: session.Session, ready: bool = False) -> Row | None:
     """시험 하나를 맡기고 지켜본 뒤 채점한다. 돈 한도로 멈추면 적지 않고 None 을 준다.
 
-    끝까지 지켜보지 못한 시험은 무효다. ready 는 뒤 시험을 이어 하려고 앞 시험을 다시 하는 것이라 역시 성적에 넣지 않는다.
+    끝까지 지켜보지 못한 시험은 무효로 적고 한 번 더 한다. 사용자가 취소한 것이면 다시 하지 않는다. ready 는 뒤 시험을 이어 하려고 앞 시험을 다시 하는 것이라 역시 성적에 넣지 않는다.
     """
     effort = effort_of(a, model)
     voids = len(book.of(case.id, take, model, a.place, a.mode, effort))
@@ -314,6 +317,10 @@ def one(bot: Bot, case: scenarios.Case, model: str, a: argparse.Namespace, take:
         "screen_mode": a.mode if "gui" in case.caps else "", "follows": follows,
     }  # fmt: skip
     power, began = psutil.sensors_battery(), time.time()
+    old = bot.sql("select * from tasks where idempotency_key=?", key)  # 지난번에 맡기고 끝을 보지 못한 작업
+    if old and not ses.owns(key, old[0]["id"]):
+        raise SystemExit(f"비서에 같은 이름의 작업이 있는데 이 도구의 기록에는 없습니다({old[0]['id']}). 누구의 것인지 몰라 건드리지 않습니다. 새 --logs 폴더로 해 주세요.")
+    ses.asks(key, case.id, take)
     made = bot.call("/api/tasks", body, key=key)
     task = made["task_id"]
     helper = Helper(bot, case, task, a.place, a.live, f"{case.id}-{take}-move")
@@ -321,31 +328,44 @@ def one(bot: Bot, case: scenarios.Case, model: str, a: argparse.Namespace, take:
     if meter:
         meter.start()
     broken: BaseException | None = None
-    resumed, late, alone = 0, False, False
+    resumed, late, alone, theirs = 0, False, False, False
+
+    def stop() -> None:
+        try:
+            ses.note(key, by_tool=True)
+        finally:  # 기록하지 못해도 작업은 멈춘다
+            gone = end(bot, task)
+        ses.note(key, open=not gone)
+
     try:
-        t = bot.sql("select * from tasks where id=?", task)[0]
-        if metrics.when(t["created_at"]) < began - 5:  # 이 도구가 지난번에 맡기고 끝을 보지 못한 작업
+        ses.note(key, id=task)
+        if t := old and old[0]:
             alone = not (t["status"] == "PAUSED_BUDGET" and helper.given and helper.stirred and t.get("follows") == follows)
-            if alone:
-                end(bot, task)
-            else:
+            theirs = t["status"] == "CANCELLED" and not ses.cancelled(key)
+            if not alone:
                 bot.call(f"/api/tasks/{task}/resume", {})
                 resumed = 1
+            elif t["status"] not in session.ENDED:
+                stop()
         if not alone:
             resumed, late = watch(bot, case, task, helper, began, resumed)
+        ses.note(key, open=False, **({"by_tool": True} if late else {}))
     except Paused:
+        ses.note(key, open=False)
         return None
     except BaseException as e:  # Ctrl+C 를 누르거나 비서가 답하지 않아도 작업을 혼자 두지 않는다
         broken = e
-        end(bot, task)
+        stop()
     finally:
         if meter:
             meter.on = False
-    lost = "시험 도구가 중단됨" if broken else "지난번에 맡긴 작업이라 끝까지 지켜보지 못함" if alone else ""
-    row = grade(bot, case, model, a, take, book, run_id, key, made, helper, meter, power, resumed, late, lost, ready)
+    lost = "시험 도구가 중단됨" if broken else "사용자가 작업을 취소함" if theirs else "지난번에 맡긴 작업이라 끝까지 지켜보지 못함" if alone else ""
+    row = grade(bot, case, model, a, take, book, ses["run_id"], key, made, helper, meter, power, resumed, late, lost, ready)
+    if not alone:  # 지난 실행이 쓴 돈은 그 작업의 줄에만 남긴다
+        ses.save(cost_micro=ses["cost_micro"] + row["cost_micro"] + row["cost_held_micro"])
     if broken:
         raise broken
-    return one(bot, case, model, a, take, book, run_id, ready) if lost else row
+    return one(bot, case, model, a, take, book, ses, ready) if alone and not theirs else row
 
 
 class Paused(Exception):
@@ -447,7 +467,7 @@ def grade(
         "place": a.place, "mode": a.mode, "input": a.input if a.place == "windows" else "", "effort": effort,
         "take": take, "run_id": run_id, "at": datetime.now().isoformat(timespec="seconds"), "task": task, "conversation": made["conversation_id"],
         "ok": ok, "first_try": ok and not sent_back, "void": bool(s.void or lost or ready), "done": round(s.done, 3), "wrong": s.wrong,
-        "parts": s.parts, "status": t["status"], "code": t["error_code"], "resumed": resumed, "leaked": leaked, "recovered": ok if m["wrong_actions"] else None,
+        "parts": s.parts, "status": t["status"], "code": t["error_code"], "resumed": resumed, "leaked": leaked, "ready": ready, "recovered": ok if m["wrong_actions"] else None,
         "faults": metrics.faults(t, calls, steps, tools), **m, **(meter.result() if meter else {}), "battery_used": power.percent - now.percent if on_battery else None, "note": note.replace("|", "/"),
     }  # fmt: skip
     book.add(row)
@@ -493,11 +513,40 @@ def real_bot() -> Bot:
     return bot
 
 
+def studio_bot() -> tuple[Bot, list[Any]]:
+    """시험용 비서를 새로 켠다. 무료 모델의 실제 시험에 쓴다. 뒤의 것은 끝날 때 할 일이다."""
+    studio.prepare()
+    log = studio.LOGS / "server.log"
+    since = log.stat().st_size if log.exists() else 0
+    p = studio.serve()
+    return Bot(studio.PORT, studio.STUDIO / "data", studio.STUDIO / "workspace", p.pid), [p.terminate, lambda: studio.tidy(since)]
+
+
 def main(argv: list[str]) -> int:
     a = parse(argv)
     sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
+    if not a.live:  # 모의 시험은 임시 비서와 임시 폴더를 써서 다른 시험과 부딪치지 않는다
+        return go(a)
+    with studio.only_one(session.running):  # 비서를 찾거나 켜기 전에 잡는다
+        return go(a)
+
+
+def settle(ses: session.Session, bot: Bot, a: argparse.Namespace) -> None:
+    """시작하기 전에 지난 실행이 남긴 것을 치운다. 우리 기록에 있거나 사람이 번호를 적은 작업만 취소한다."""
+    for task in a.cancel:
+        bot.call(f"/api/tasks/{task}/cancel", {})
+    session.recover(ses, bot, end)
+    if a.cancel:
+        time.sleep(2)  # 하던 일은 1초 안에 멈춘다
+    marks = ",".join("?" * len(session.MOVING))
+    if left := bot.sql(f"select id,title from tasks where status in ({marks})", *session.MOVING):  # noqa: S608 물음표뿐이다
+        told = ", ".join(f"{t['id']}({t.get('title', '')[:30]})" for t in left)
+        raise SystemExit(f"비서가 다른 일을 하고 있어 시작하지 않습니다: {told}. 끝난 뒤에 다시 하거나, 취소해도 되는 일이면 --cancel 작업번호 를 붙여 주세요.")
+
+
+def go(a: argparse.Namespace) -> int:
     run_id = f"{datetime.now():%m%d-%H%M%S}-{uuid.uuid4().hex[:4]}"
-    book, spent, bad = Book(a.logs / f"{'live' if a.live else 'mock'}.jsonl"), 0, 0
+    book, bad = Book(a.logs / f"{'live' if a.live else 'mock'}.jsonl"), 0
     paid = [m for m in a.model if MODELS[m].paid]
     if a.live and paid and len(paid) < len(a.model):
         raise SystemExit("무료 모델과 유료 모델은 쓰는 비서가 달라 따로 돌립니다.")
@@ -510,74 +559,79 @@ def main(argv: list[str]) -> int:
         return 0
     stop: list[Any] = []
     bot, switched = None, False
+    before = next((s for s in session.records() if s.get("logs") == str(a.logs)), None) if a.live else None
+    ses = session.Session(
+        run_id, session.FOLDER if a.live else None, models=a.model, place=a.place, mode=a.mode, effort=a.effort,
+        logs=str(a.logs), continues=before["run_id"] if before and before["status"] != "COMPLETED" else None,
+    )  # fmt: skip
+
+    def halt(status: str, why: str) -> int:
+        print(f"  {why}")
+        ses.save(status=status, note=why)
+        return 3
+
     try:
-        if not a.live:
-            tmp = tempfile.TemporaryDirectory(prefix="bench-", ignore_cleanup_errors=True)
-            bot, server = start_mock(Path(tmp.name))
-            stop = [lambda: (server.stdin.close(), server.wait(15)), tmp.cleanup]
-        elif paid:
-            bot = real_bot()
-            permitted(bot.call("/api/models")["claude"])
-        else:
-            studio.prepare()
-            log = studio.LOGS / "server.log"
-            since = log.stat().st_size if log.exists() else 0
-            p = studio.serve()
-            bot = Bot(studio.PORT, studio.STUDIO / "data", studio.STUDIO / "workspace", p.pid)
-            stop = [p.terminate, lambda: studio.tidy(since)]
-        studio.may_start(bot.call, a.release_stop)
-        for t in bot.sql("select id from tasks where idempotency_key like 'bench-%' and status not in ('COMPLETED','FAILED','CANCELLED','PAUSED_BUDGET')"):
-            bot.call(f"/api/tasks/{t['id']}/cancel", {})  # 도구가 갑자기 꺼지며 남은 작업
-        if a.place == "windows" and not bot.call("/api/settings")["windows"]["on"]:
-            bot.call("/api/settings", {"windows_control": True}, "PATCH")
-            switched = True
-        for model in a.model:
-            print(f"\n■ {label(model)} · {report.PLACE[a.place]} · {report.MODE[a.mode]} · {'실제' if a.live else '모의'}")
-            effort = effort_of(a, model)
-            todo = book.left(plan, model, a.place, a.mode, effort)
-            again = linked(plan, todo, book, model, a, effort)
-            passed: set[tuple[str, int]] = set()
-            for cid, take in plan:
-                case = scenarios.build(cid, a.place, take)
-                if why := scenarios.not_applicable(cid, a.place, a.mode):
-                    print(f"  {cid} N/A: {why}")
-                    continue
-                assert case
-                if (cid, take) not in todo and (cid, take) not in again:
-                    print(f"  {cid} {take}회차: 이미 끝난 시험이라 건너뜀")
-                    continue
-                if case.after and (case.after, take) not in passed and (a.place == "windows" or not any(r["ok"] for r in book.of(case.after, take, model, a.place, a.mode, effort))):
-                    print(f"  {cid} 미실행: 앞 시험 {case.after}이(가) 통과해야 할 수 있음")
-                    continue
-                if not a.live and not mock_can(cid, a.place, a.mode):
-                    print(f"  {cid} 미실행: 모의 각본이 없음")
-                    continue
-                if why := room(bot, model, a.mode, round(a.budget * 1_000_000), spent) if a.live else "":
-                    print(f"  여기서 멈춥니다. {why}")
-                    return 3
-                if bot.call("/api/system/status")["emergency_stop"]:
-                    print("  비상 정지가 켜져 있어 멈춥니다. 해제는 사용자가 직접 합니다.")
-                    return 3
-                if a.place == "windows" and not case.after:
-                    put_away(bot.workspace / "windows-test", a.logs / "kept")
-                print(f"  {cid} {case.title} ({take}회차): {case.goal[:80]}", flush=True)
-                row = one(bot, case, model, a, take, book, run_id, (cid, take) in again)
-                if row is None:
-                    return 3
-                spent += row["cost_micro"] + row["cost_held_micro"]
-                bad += not row["ok"]
-                if row["ok"]:
-                    passed.add((cid, take))
-                print(f"    {'무효' if row['void'] else '통과' if row['ok'] else '실패'} | 체감 {row['wall_s']}초, 순수 {row['net_s']}초 | 호출 {row['calls']}(거절 {row['calls_refused']}) | {report.money(row['cost_micro'])} {row['note']}", flush=True)
-                if stopped_by_user(row):
-                    print("  사용자가 멈췄거나 PC를 쓰고 있어 여기서 끝냅니다.")
-                    return 3
-                if row.get("leaked"):
-                    print("  다른 시험의 자료가 섞여 멈춥니다. 까닭을 고치기 전에는 돌리지 마세요.")
-                    return 3
-                if outage(row["status"], row["code"]):
-                    print("  모델을 부를 수 없어 여기서 멈춥니다. 까닭을 푼 뒤 같은 명령을 다시 치면 이 시험부터 합니다.")
-                    return 3
+        with ses.closing():
+            if not a.live:
+                tmp = tempfile.TemporaryDirectory(prefix="bench-", ignore_cleanup_errors=True)
+                bot, server = start_mock(Path(tmp.name))
+                stop = [lambda: (server.stdin.close(), server.wait(15)), tmp.cleanup]
+            elif paid:
+                bot = real_bot()
+                permitted(bot.call("/api/models")["claude"])
+            else:
+                bot, stop = studio_bot()
+            studio.may_start(bot.call, a.release_stop)
+            if a.live:
+                ses.save(data=str(bot.data))
+                settle(ses, bot, a)
+            if a.place == "windows" and not bot.call("/api/settings")["windows"]["on"]:
+                bot.call("/api/settings", {"windows_control": True}, "PATCH")
+                switched = True
+            for model in a.model:
+                print(f"\n■ {label(model)} · {report.PLACE[a.place]} · {report.MODE[a.mode]} · {'실제' if a.live else '모의'}")
+                effort = effort_of(a, model)
+                todo = book.left(plan, model, a.place, a.mode, effort)
+                again = linked(plan, todo, book, model, a, effort)
+                if again:
+                    print(extra(again, book, model, a, effort))
+                passed: set[tuple[str, int]] = set()
+                for cid, take in plan:
+                    case = scenarios.build(cid, a.place, take)
+                    if why := scenarios.not_applicable(cid, a.place, a.mode):
+                        print(f"  {cid} N/A: {why}")
+                        continue
+                    assert case
+                    if (cid, take) not in todo and (cid, take) not in again:
+                        print(f"  {cid} {take}회차: 이미 끝난 시험이라 건너뜀")
+                        continue
+                    if case.after and (case.after, take) not in passed and (a.place == "windows" or not any(r["ok"] for r in book.of(case.after, take, model, a.place, a.mode, effort))):
+                        print(f"  {cid} 미실행: 앞 시험 {case.after}이(가) 통과해야 할 수 있음")
+                        continue
+                    if not a.live and not mock_can(cid, a.place, a.mode):
+                        print(f"  {cid} 미실행: 모의 각본이 없음")
+                        continue
+                    if why := room(bot, model, a.mode, round(a.budget * 1_000_000), ses["cost_micro"]) if a.live else "":
+                        return halt("PAUSED", f"여기서 멈춥니다. {why}")
+                    if bot.call("/api/system/status")["emergency_stop"]:
+                        return halt("CANCELLED", "비상 정지가 켜져 있어 멈춥니다. 해제는 사용자가 직접 합니다.")
+                    if a.place == "windows" and not case.after:
+                        put_away(bot.workspace / "windows-test", a.logs / "kept")
+                    print(f"  {cid} {case.title} ({take}회차): {case.goal[:80]}", flush=True)
+                    row = one(bot, case, model, a, take, book, ses, (cid, take) in again)
+                    if row is None:
+                        return halt("PAUSED", "예산이 다시 생기면 같은 명령으로 이어서 합니다.")
+                    bad += not row["ok"]
+                    if row["ok"]:
+                        passed.add((cid, take))
+                    print(f"    {'무효' if row['void'] else '통과' if row['ok'] else '실패'} | 체감 {row['wall_s']}초, 순수 {row['net_s']}초 | 호출 {row['calls']}(거절 {row['calls_refused']}) | {report.money(row['cost_micro'])} {row['note']}", flush=True)
+                    if stopped_by_user(row):
+                        return halt("CANCELLED", "사용자가 멈췄거나 PC를 쓰고 있어 여기서 끝냅니다. 이어서 하려면 같은 명령을 다시 치세요.")
+                    if row.get("leaked"):
+                        return halt("FAILED", "다른 시험의 자료가 섞여 멈춥니다. 까닭을 고치기 전에는 돌리지 마세요.")
+                    if outage(row["status"], row["code"]):
+                        return halt("PAUSED", "모델을 부를 수 없어 여기서 멈춥니다. 까닭을 푼 뒤 같은 명령을 다시 치면 이 시험부터 합니다.")
+            ses.save(status="COMPLETED")
     finally:
         if switched and bot:  # 도구가 켠 것만 끈다. 사용자나 비상 정지가 끈 것을 다시 켜지 않는다
             with contextlib.suppress(SystemExit):
@@ -587,8 +641,17 @@ def main(argv: list[str]) -> int:
             put_away(bot.workspace / "windows-test", a.logs / "kept")
         for f in stop:
             f()
-    print(f"\n끝. 이번에 쓴 돈 {report.money(spent)}, 통과하지 못한 시험 {bad}건. 보고서: demo\\benchmark\\report.py")
+    print(f"\n끝. 이번에 쓴 돈 {report.money(ses['cost_micro'])}, 통과하지 못한 시험 {bad}건. 보고서: demo\\benchmark\\report.py")
     return 0
+
+
+def extra(again: set[tuple[str, int]], book: Book, model: str, a: argparse.Namespace, effort: str) -> str:
+    """이미 통과한 시험을 준비로 다시 할 때 더 들 돈의 어림. 지난번에 든 돈 가운데 큰 쪽으로 본다."""
+    if not again:
+        return ""
+    most = sum(max(r["cost_micro"] for r in book.of(c, t, model, a.place, a.mode, effort)) for c, t in again)
+    names = ", ".join(c if a.takes == 1 else f"{c} {t}회차" for c, t in sorted(again))
+    return f"  이어 하려면 이미 통과한 {names}을(를) 준비로 다시 해야 합니다. 지난번에 든 돈으로 어림한 추가 비용은 {report.money(most)}이고, 성적에는 넣지 않습니다."
 
 
 def linked(plan: list[tuple[str, int]], todo: list[tuple[str, int]], book: Book, model: str, a: argparse.Namespace, effort: str) -> set[tuple[str, int]]:

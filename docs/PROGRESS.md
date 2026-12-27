@@ -419,7 +419,7 @@ K-EXAONE의 429는 우리 호출 한도가 아니라 서버가 붐벼서(`servic
 | 비교 시험과 시연 도구가 시험마다 정지를 풀고 "이 PC 다루기"를 켬. 사람이 누른 정지도 풀림 | 도구는 풀지 않음. 사람이 `--release-stop`을 붙일 때만 | `test_nobody_but_the_user_releases_the_emergency_stop`, `test_a_stop_left_on_is_released_only_when_a_person_says_so` |
 | K-EXAONE을 쓸 수 없고 Claude만 허락됐으면 "자동"이 유료가 됨. 문서마다 설명도 다름 | "자동"은 무료만. 예외를 없앰 | `test_auto_is_never_paid_even_when_only_claude_is_connected`, `test_only_possible_combinations_can_be_chosen` |
 | 첫 연결 시험(A02)의 답이 틀렸거나 응답이 끊기면, 돈이 나갔을 수 있는데도 Console과 맞춰 보지 않고 다시 유료로 부를 수 있었음 | 나간 돈을 맞춰 보기 전에는 거절함 | `test_a_paid_check_is_not_repeated_even_when_the_answer_is_wrong`, `test_a_check_with_an_unknown_bill_is_not_repeated` |
-| 비교 시험을 끊으면 맡긴 작업이 보는 사람 없이 계속됨. 유료면 돈도 나감 | 취소하고 무효로 적은 뒤 끝냄. 도구가 갑자기 꺼져 남은 것은 다음에 시작할 때 취소함 | `test_a_broken_run_stops_the_task_and_is_done_again`, `test_tasks_left_by_a_killed_run_are_stopped_first` |
+| 비교 시험을 끊으면 맡긴 작업이 보는 사람 없이 계속됨. 유료면 돈도 나감 | 취소하고 무효로 적은 뒤 끝냄. 도구가 갑자기 꺼져 남은 것은 다음에 시작할 때 취소함 | `test_a_broken_run_stops_the_task_and_is_done_again`, `test_only_what_a_dead_run_left_open_is_cancelled` |
 | 이어서 돌릴 때 보지 못한 사이 끝난 작업을 성적에 넣음. 방해가 없었거나 시간이 엉터리일 수 있음 | 무효로 하고 새로 맡김 | `test_a_task_nobody_watched_is_not_graded` |
 | 하루 한도로 멈춘 밤이 모델의 작업 시간에 들어감 | 멈춰 있던 시간을 뺌 | `test_a_night_spent_on_a_budget_pause_is_not_waiting_time` |
 | 작업 하나의 한도를 다 쓰면 다음 날도 같은 데서 멈춰 시험이 끝나지 않음 | 그 돈으로 끝내지 못한 실패로 적음 | `test_running_out_of_the_task_budget_is_a_failure_not_a_pause` |
@@ -519,6 +519,20 @@ K-EXAONE의 429는 우리 호출 한도가 아니라 서버가 붐벼서(`servic
 | 같은 요청을 여러 번 보내거나 여러 시험을 동시에 시작해도 한 번만 부르고 상한을 넘지 않음 | 같은 이름으로 동시에 네 번, 상한 직전에 열두 개를 동시에 예약 |
 
 지운 까닭은 [ADR 0011](adr/0011-haiku-임시-허락.md#폐기한-까닭)에 적었다.
+
+**3. 두 번째로 켠 시험이 첫 번째의 작업을 취소함.** 도구가 이름(`bench-`)만 보고 끝나지 않은 작업을 모두 취소했다. 무료 모델이면 먼저 켠 쪽의 비서까지 껐다. 잠금과 실행 기록을 넣고, 자기가 만든 작업만 취소하게 했다.
+
+| 고친 것 | 확인한 방법 |
+|---|---|
+| 실제 시험은 이 PC에서 하나만 돎. 두 번째는 아무것도 건드리지 않고 멈춤 | 여섯 프로세스를 동시에 켜 하나만 잠금을 잡는지, 거절된 쪽이 비서를 찾지도 않는지 봄 |
+| 강제로 꺼지면 잠금이 저절로 풀리고, 다음 실행이 끊긴 것을 확인해 남은 작업을 치움 | 도구를 정말로 강제로 끄고 다시 켬. 비서, DB, 잠금은 진짜이고 모델과 PC만 가짜 |
+| 기록에 없는 작업, 다른 비서의 작업, 사용자의 일은 취소하지 않음. 돌고 있으면 시작하지 않음 | 가짜 비서에 여러 주인의 작업을 넣어 둠 |
+| 끝난 시험은 다시 하지 않고, 사용자가 취소한 시험은 저절로 다시 하지 않음 | 자동 시험 |
+| 이어지는 시험을 다시 할 때 추가로 들 돈을 먼저 보여 줌 | 자동 시험 |
+
+강제 종료 시험을 만들다가 두 가지를 더 찾아 고쳤다. 백신 같은 다른 프로그램이 기록 파일을 읽는 순간에는 저장이 실패해 도구가 죽었다. 그때 이미 맡긴 작업이 취소되지 않고 남았다. 이제 잠깐 기다렸다 다시 쓰고, 끝내 쓰지 못해도 작업은 취소한다.
+
+까닭과 상태의 뜻은 [ADR 0015](adr/0015-실제-시험은-한-번에-하나.md)에 있다.
 
 ## 확인하지 못한 것
 
