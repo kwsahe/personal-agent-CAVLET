@@ -1,8 +1,35 @@
 import os
 
+import httpx
+import httpx2
 import pytest
 
 os.environ["APP_ENV"] = "test"
+MODEL_APIS = ("api.anthropic.com", "api.exaone.ai")
+
+
+@pytest.fixture(autouse=True)
+def no_real_model(monkeypatch, request):
+    """모의 모델을 빠뜨린 시험이 실제 모델 API 를 부르지 못하게 한다. 앱이 연결 오류로 삼켜도 시험은 떨어진다."""
+    if request.node.get_closest_marker("live"):
+        yield
+        return
+    tried = []
+
+    def guarded(module, real):
+        async def send(self, req, *a, **k):
+            if req.url.host in MODEL_APIS:
+                tried.append(str(req.url))
+                raise module.ConnectError("시험에서는 실제 모델을 부르지 않는다")
+            return await real(self, req, *a, **k)
+
+        return send
+
+    for m in (httpx, httpx2):
+        t = m.AsyncHTTPTransport
+        monkeypatch.setattr(t, "handle_async_request", guarded(m, t.handle_async_request))
+    yield
+    assert not tried, f"실제 모델 API 를 부르려 했다: {tried}"
 
 
 @pytest.fixture(autouse=True)

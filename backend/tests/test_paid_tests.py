@@ -18,7 +18,7 @@ from app.worker import Worker
 from tests.test_api import api, ok, refused  # noqa: F401 준비물
 from tests.test_budget import Paid, blocked, req
 from tests.test_engine import drain, get, make_task, play
-from tests.test_exaone import both, exaone, setenv  # noqa: F401 준비물
+from tests.test_exaone import both, exaone, setenv, team  # noqa: F401 준비물
 from tests.test_phase5 import HAIKU, OPUS, SONNET, last_call, put, used
 
 TRIAL = "/api/models/claude/trial"
@@ -98,8 +98,9 @@ async def test_taking_back_the_consent_stops_the_next_call(checked, api):  # noq
     await ok(await api.post("/api/system/emergency-stop", json={"active": False}))
     task = bench(model_choice=HAIKU)
     await ok(await api.patch("/api/settings", json={"live_consent": False}))
-    await drain(Worker())
-    assert get(task).status != "COMPLETED" and bills() == ([], 0)
+    ex, cl, w = team(ex=["됐습니다."] * 9, cl=["됐습니다."] * 9)  # 앞의 시험도 대기열에 있어 무료 모델은 불릴 수 있다
+    await drain(w)
+    assert get(task).status != "COMPLETED" and cl.requests == [] and bills() == ([], 0)
 
 
 # ── 요금을 모르면 멈춘다 ─────────────────────────────────────
