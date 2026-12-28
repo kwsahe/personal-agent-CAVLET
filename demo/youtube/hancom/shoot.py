@@ -1,6 +1,7 @@
 # ruff: noqa: E501 (문구는 한 줄로 둔다)
 """K-EXAONE 이 계산기와 한글로 기획안을 만드는 과정을 녹화한다.
 사용법: .venv\\Scripts\\python.exe demo\\youtube\\hancom\\shoot.py --agreed [K1] [K2]
+        K2 만 적으면 마지막 촬영의 첫 요청에 이어서 두 번째 요청만 다시 찍는다.
 
 **사용자가 녹화를 허락한 때에만 `--agreed` 를 붙여 돌린다.** 실제 마우스와 키보드가 움직이고 화면 일부가 녹화된다.
 찍는 방법은 demo/windows/film.py 그대로다. 여기서는 한글에서 가릴 자리와 글자 커서 자리를 더한다.
@@ -65,12 +66,28 @@ def judge(folder: Path) -> dict:
     return rows
 
 
+def again() -> Path:
+    """첫 요청을 찍은 마지막 폴더. 그 파일이 그대로 있어야 이어서 찍을 수 있고, 앞서 만든 수정본은 옆으로 옮긴다."""
+    kept = sorted((OUT / "raw").glob("*/results/film_K1_take*" + G.FIRST))
+    if not kept or not (T.FOLDER / G.FIRST).exists() or G.sha(kept[-1]) != G.sha(T.FOLDER / G.FIRST):
+        raise SystemExit("첫 요청의 파일이 그대로 있지 않아 이어서 찍을 수 없습니다. 처음부터 다시 찍어 주세요.")
+    now = datetime.now().strftime("%m%d_%H%M%S")
+    if (T.FOLDER / G.SECOND).exists():
+        old = F.STUDIO / "kept" / now
+        old.mkdir(parents=True)
+        (T.FOLDER / G.SECOND).rename(old / G.SECOND)
+    folder = kept[-1].parents[1]
+    if (folder / "grade.json").exists():
+        (folder / "grade.json").rename(folder / f"grade_{now}.json")
+    return folder
+
+
 def main(argv: list[str]) -> None:
     keys = [a for a in argv if not a.startswith("--")] or ["K1", "K2"]
     if "--agreed" not in argv:
         raise SystemExit("녹화는 사용자가 허락한 때에만 합니다. scripts\\hwp-demo.ps1 로 시작해 주세요.")
-    folder = OUT / "raw" / datetime.now().strftime("%Y-%m-%d_%H%M%S")
-    folder.mkdir(parents=True)
+    folder = OUT / "raw" / datetime.now().strftime("%Y-%m-%d_%H%M%S") if "K1" in keys else again()
+    folder.mkdir(parents=True, exist_ok="K1" not in keys)
     F.RAW = F.NOTES = folder
     F.GOALS = {"K1": T.ASK_1, "K2": T.ASK_2}
     F.SPOT = F.SPOT | {

@@ -156,11 +156,14 @@ def render(folder: Path) -> None:
     """남은 영상만 만든다. 이미 있는 것은 다시 만들지 않는다."""
     if not (folder / "CAVLET_EXAONE_HWP_Raw.mp4").exists():
         tool("render.py", "raw", str(folder))
+    left = []
     for what, (d, t) in {"demo": VIDEOS["08"], "shorts": VIDEOS["09"], "portfolio": VIDEOS["10"]}.items():
         if (OUT / d / folder.name / f"CAVLET_EXAONE_HWP_{t}.mp4").exists():
             print(f"{t}: 이미 있어 그대로 둡니다.")
         else:
-            tool("render.py", what, str(folder))
+            left.append(what)
+    if left:
+        tool("render.py", ",".join(left), str(folder))
     tool("captions.py", str(folder))
     tool("validate.py", str(folder))
 

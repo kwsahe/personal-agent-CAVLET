@@ -1,12 +1,15 @@
 # ruff: noqa: E501 (화면 문구와 ffmpeg 옵션은 한 줄로 둔다)
 """촬영한 원본으로 영상을 만든다. 사용법: .venv\\Scripts\\python.exe demo\\youtube\\hancom\\render.py [demo|shorts|portfolio|raw] [촬영 폴더]
+여러 영상은 demo,shorts 처럼 쉼표로 잇는다. 가림 확인을 한 번만 한다.
 
 시각, 호출 수, 비용, 배속, 건너뛴 시간은 모두 timeline.py 의 계획과 실행 기록에서 읽는다. 손으로 적은 측정값은 없다.
 소리는 넣지 않는다. 사용자가 나중에 자기 목소리를 얹는다.
 """
 
+import re
 import subprocess
 import sys
+import tempfile
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,6 +32,7 @@ class Look:
 
 WIDE = Look((1920, 1080), (0, 84, 1920, 912), 1500)
 TALL = Look((1080, 1920), (0, 420, 1080, 1060), 880)
+TABLE = (610, 528, 1330, 724)  # 완성된 표가 놓인 자리. 새로 찍으면 다시 확인한다(compare 가 합계를 읽어 본다)
 BIG = {
     "ask": "할 일을 말로 적어 줬습니다",
     "calc": "계산기로 예산을 계산합니다",
@@ -136,7 +140,8 @@ def render(job: tuple) -> Path:
                 box = rects[n]
                 if img is not None:
                     view = img.resize((w, h), Image.Resampling.LANCZOS, box=box)
-                    if spot := take.clicked(t, 0.3 * c.speed):  # 실제로 누른 자리에만 고리를 두른다
+                    # 실제로 누른 자리에만 고리를 두른다. 직전 장면에 멈춰 있는 동안에는 누른 창이 보이지 않으므로 두르지 않는다
+                    if (spot := take.clicked(t, 0.3 * c.speed)) and not desk.arriving(t):
                         k = w / (box[2] - box[0])
                         cx, cy, r = (spot[0] - box[0]) * k, (spot[1] - box[1]) * k, 34
                         ImageDraw.Draw(view).ellipse((cx - r, cy - r, cx + r, cy + r), outline="#d6361f", width=6)
@@ -155,7 +160,10 @@ def render(job: tuple) -> Path:
 def split(folder: Path, stem: str, cuts: list[Cut], look: Look, where: Path, size: int = 900) -> list[tuple]:
     """나란히 만들 수 있게 나눈다. 확대 자리는 나누기 전에 통째로 정해 이음매에서 튀지 않는다."""
     T.use(folder)
-    rects = T.path(Take(stem), cuts, look.view[2:], look.zoom)
+    take = Take(stem)
+    desk = T.Desktop(take, cuts[0].a)
+    desk.p.kill()
+    rects = T.path(take, cuts, look.view[2:], look.zoom, desk.arriving)
     jobs, at, group, start = [], 0, [], 0
     for c in cuts:
         if group and at - start + T.frames(c) > size:
@@ -212,6 +220,11 @@ def result(look: Look, takes: list[Take]) -> Image.Image:
         lines.append((f"{names.get(t.key, t.key)}  {spent}, 모델 호출 {calls}", 44 if look == WIDE else 42, PAPER))
         cost += float(money[1:])
         n += len(t.calls)
+    again = [
+        (names.get(k, k), n, lost) for k, (n, lost) in T.retakes(E.RAW, {t.key: t.stem for t in takes}).items() if n > 1
+    ]
+    shot = ", ".join(f"‘{name}’은 {n}번째" for name, n, _ in again)
+    lost = sum(x for *_, x in again)
     free = {c["provider"] for t in takes for c in t.log["calls"]} == {"exaone"} and not cost
     lines.append(
         (f"모두 {n}번 불렀고 API 비용은 {'0원' if free else f'${cost:g}'}입니다.", 44 if look == WIDE else 42, YELLOW)
@@ -220,10 +233,49 @@ def result(look: Look, takes: list[Take]) -> Image.Image:
     lines += [
         ("", 20, SOFT),
         ("걸린 시간에는 서버를 기다린 시간이 들어 있습니다. 영상에서는 빠르게 돌리거나 건너뛰고 그때마다 적었습니다.", small, SOFT),
-        (f"사용한 기술: UI Automation, SendInput(마우스·키보드), 단축키, 한글 공식 자동화(읽기와 글 고르기). 요청 {len(takes)}번을 이어서 했습니다.", small, SOFT),
+        *([(f"{shot} 촬영입니다. {f'앞서 {lost}번은 끝내지 못했습니다.' if lost else '앞 촬영도 끝까지 마쳤지만 화면에 다른 창이 비쳐 다시 찍었습니다.'}", small, SOFT)] if again else []),
+        ("한글이 켜지는 동안과 탐색기·저장 창의 폴더 목록은 개인정보라 가렸습니다.", small, SOFT),
+        ("사용한 기술: UI Automation, SendInput(마우스·키보드), 단축키, 한글 공식 자동화(읽기와 글 고르기).", small, SOFT),
         ("개인이 만든 비상업 실험이며 LG AI연구원과 한글과컴퓨터의 공식 영상이 아닙니다.", small, SOFT),
     ]  # fmt: skip
     return card(look, "실제로 걸린 시간과 비용", lines)
+
+
+def compare(look: Look, takes: list[Take]) -> Image.Image | None:
+    """처음 만든 표와 고친 표. 찍힌 화면을 멈춰 표 자리만 크게 보인다. 채점한 합계가 그 그림에서 읽히지 않으면 만들지 않는다."""
+    marks = E.RAW / "grade.json"
+    edits = [b for t in takes if t.key == "K2" for _, b, scene, _ in t.acts() if scene == "edit"]
+    if not edits or not marks.exists():
+        return None
+    rows = T.json.loads(marks.read_text("utf-8"))
+    pics, sums = [], []
+    for t, at, name in ((takes[0], takes[0].end - 2, "원본"), (takes[1], edits[-1] + 1, "수정본")):
+        desk = T.Desktop(t, at)
+        pics.append(desk.at(at).crop(TABLE))
+        desk.p.kill()
+        sums.append(re.sub(r"\D", "", next(seen for what, _, seen in rows[name] if what == "표: 합계").split()[-1]))
+    with tempfile.TemporaryDirectory() as tmp:
+        for i, p in enumerate(pics):
+            p.resize((p.width * 3, p.height * 3), Image.Resampling.LANCZOS).save(Path(tmp) / f"{i}.jpg", quality=95)
+        read = T.read_text(Path(tmp))
+    for i, want in enumerate(sums):
+        if want not in re.sub(r"[\s,.]", "", read[f"{i}.jpg"]):
+            raise SystemExit("멈춘 화면에서 표의 합계를 읽지 못했습니다. 표가 있는 자리(TABLE)를 확인해 주세요.")
+    im, tall = Image.new("RGB", look.size, DEEP), look == TALL
+    d, wide = ImageDraw.Draw(im), 960 if tall else 1330
+    high = round(wide * pics[0].height / pics[0].width)
+    x, y, step = (look.size[0] - wide) // 2, 330 if tall else 160, high + (150 if tall else 74)
+    d.text((x, y - (170 if tall else 110)), "처음 만든 표와 고친 표", font=font(76 if tall else 60, 800), fill=PAPER)
+    for i, (p, s) in enumerate(zip(pics, ("30명일 때", "50명으로 바뀐 뒤"), strict=True)):
+        d.text((x, y + i * step), s, font=font(40 if tall else 34, 700), fill=YELLOW if i else SOFT)
+        im.paste(p.resize((wide, high), Image.Resampling.LANCZOS), (x, y + i * step + (64 if tall else 52)))
+    d.text(
+        (x, y + 2 * step + (20 if tall else 4)),
+        "찍힌 화면을 멈춰 크게 보인 것입니다.",
+        font=font(30 if tall else 26),
+        fill=SOFT,
+    )
+    return im
 
 
 # ── 영상별 구성 ────────────────────────────────────────────────
@@ -231,8 +283,8 @@ def result(look: Look, takes: list[Take]) -> Image.Image:
 # 장면마다 바라는 초. 실제 길이에 맞춰 배속이 정해진다
 WANT = {
     "demo": {
-        "K1": {"ask": 14, "calc": 14, "open": 7, "write": 42, "table": 42, "edit": 12, "save": 12, "done": 2.5},
-        "K2": {"ask": 9, "calc": 9, "open": 7, "write": 14, "table": 14, "edit": 26, "save": 12, "done": 2.5},
+        "K1": {"ask": 14, "calc": 24, "open": 7, "write": 75, "table": 60, "edit": 12, "save": 12, "done": 2.5},
+        "K2": {"ask": 9, "calc": 16, "open": 7, "write": 30, "table": 20, "edit": 45, "save": 12, "done": 2.5},
         "K4": {"ask": 0, "calc": 5, "open": 6, "write": 4, "table": 4, "edit": 4, "save": 4, "done": 3.8},
     },
     "portfolio": {
@@ -240,13 +292,13 @@ WANT = {
         "K2": {"ask": 3, "calc": 0, "open": 2, "write": 4, "table": 4, "edit": 8, "save": 4, "done": 1.5},
     },
     "shorts": {
-        "K1": {"ask": 4.5, "calc": 4, "open": 3, "write": 10, "table": 10, "edit": 0, "save": 4.5, "done": 0.6},
-        "K2": {"ask": 0, "calc": 0, "open": 0, "write": 0, "table": 0, "edit": 6, "save": 2, "done": 1},
+        "K1": {"ask": 4.5, "calc": 4, "open": 3, "write": 17, "table": 14, "edit": 0, "save": 4.5, "done": 0.6},
+        "K2": {"ask": 0, "calc": 0, "open": 0, "write": 0, "table": 0, "edit": 5, "save": 2, "done": 1},
     },
 }
 CAP = {"demo": 8, "portfolio": 12, "shorts": 12}
-THINK = {"demo": 1.4, "portfolio": 0.4, "shorts": 0.25}
-CARDS = {"demo": (7, 9), "portfolio": (4, 7), "shorts": (3, 4.5)}
+THINK = {"demo": 1.8, "portfolio": 0.4, "shorts": 0.25}
+CARDS = {"demo": (7, 9, 6), "portfolio": (4, 7, 4), "shorts": (3, 4.5, 3)}  # 소개, 결과, 표 비교
 NAME = {"demo": ("edited", "Demo"), "portfolio": ("portfolio", "Portfolio"), "shorts": ("shorts", "Shorts")}
 
 
@@ -255,7 +307,7 @@ def hook(take: Take, seconds: float, text: str) -> list[Cut]:
     best = max((a for a in take.acts() if a[2] == "table"), key=lambda a: a[1] - a[0], default=None)
     if not best:
         return []
-    a = (best[0] + best[1]) / 2
+    a = take.burst(*best[:2]) or (best[0] + best[1]) / 2
     return [Cut(take.stem, a, min(a + seconds, best[1]), 1, "hook", text, part="table")]
 
 
@@ -275,6 +327,8 @@ def compose(what: str, folder: Path) -> list[tuple[str, object]]:
     for t in takes:
         if t.key in want:
             out.append(("cuts", T.plan(t, want[t.key], CAP[what], THINK[what])))
+    if both := compare(look, takes):
+        out.append(("card", (both, CARDS[what][2], "compare")))
     out.append(("card", (result(look, takes), CARDS[what][1], "result")))
     return out
 
@@ -340,7 +394,7 @@ def raw(folder: Path) -> Path:
 
 def covered(job: tuple[Path, str]) -> str:
     T.use(job[0])
-    return T.C.check(job[1])
+    return T.C.check(job[1], lambda take, size: T.Desktop(take, take.start, size))
 
 
 def main(argv: list[str]) -> None:
@@ -353,7 +407,8 @@ def main(argv: list[str]) -> None:
     T.use(folder)
     with ProcessPoolExecutor(4) as pool:  # 가릴 곳이 한 프레임이라도 비치면 여기서 멈춘다
         print(*pool.map(covered, [(folder, s) for s in T.stems(folder)]), sep="\n", flush=True)
-    make(what, folder)
+    for one in what.split(","):
+        make(one, folder)
 
 
 if __name__ == "__main__":

@@ -48,6 +48,7 @@ def script(kind: str, ok: dict[str, bool]) -> dict[str, list[str]]:
             "K1.table": ["진짜 표를 만들어서 계산한 금액을 한 칸씩 채웁니다."],
             "K1.save": ["그리고 한글 파일로 저장합니다."],
             "K2.edit": ["인원이 쉰 명으로 바뀌었다고 하니, 표의 금액도 고칩니다."] if ok["changed"] else [],
+            "compare": ["69만 원이 85만 원으로 바뀌었습니다."] if ok["total"] and ok["changed"] else [],
             "result": ["이번 실험에 든 엑사원 API 비용은 0원이었습니다."] if ok["free"] else [],
         }
     if kind == "Portfolio":
@@ -59,7 +60,7 @@ def script(kind: str, ok: dict[str, bool]) -> dict[str, list[str]]:
             "다음 달에 서른 명이 듣는 AI 교육을 연다고 하고, 비용 네 가지를 알려 줬습니다.",
             "계산은 계산기로, 문서는 한글로 만들어 달라고 했습니다.",
         ],
-        "K1.calc": ["먼저 윈도우 계산기를 켜고 총예산을 구합니다.", "답을 짐작하지 않고 단추를 하나씩 누릅니다."],
+        "K1.calc": ["먼저 윈도우 계산기를 켜고 총예산을 구합니다.", "엑사원이 적은 식대로 단추를 하나씩 누릅니다."],
         "K1.open": ["이제 한글을 엽니다."],
         "K1.write": [
             "제목은 크게, 가운데로 맞춥니다.",
@@ -86,6 +87,7 @@ def script(kind: str, ok: dict[str, bool]) -> dict[str, list[str]]:
         "K2.save": ["새 이름으로 저장해서 원래 파일은 그대로 남았습니다."] if ok["kept"] else ["새 이름으로 저장합니다."],
         "K4.open": ["저장된 수정본을 다시 열어 봅니다."],
         "K4.done": ["제대로 저장된 것을 확인했습니다."],
+        "compare": ["처음 만든 표와 고친 표를 나란히 놓으면 이렇습니다."],
         "result": [
             *(["엑사원을 부르는 데 든 비용은 0원입니다."] if ok["free"] else []),
             "걸린 시간은 서버를 기다린 시간까지 더한 실제 값입니다.",
@@ -116,7 +118,8 @@ def fit(parts: list[dict], say: dict[str, list[str]]) -> tuple[list[dict], list[
                 break
             lines.append({"start": t, "end": t + need, "text": todo.pop(0), "key": s["key"]})
             t += need + REST
-    return lines, [x for v in left.values() for x in v]
+    shown = {s["key"] for s in parts}  # 찍지 않은 장면의 문장은 '뺀 문장'이 아니다. 하지 않은 일을 읽게 된다
+    return lines, [x for k, v in left.items() if k in shown for x in v]
 
 
 def clock(t: float, comma: bool = True) -> str:
@@ -126,7 +129,7 @@ def clock(t: float, comma: bool = True) -> str:
 
 
 NAMES = {
-    "hook": "표를 채우는 장면 먼저 보기", "intro": "소개", "result": "실제 시간과 비용",
+    "hook": "표를 채우는 장면 먼저 보기", "intro": "소개", "compare": "처음 표와 고친 표", "result": "실제 시간과 비용",
     "ask": "사용자의 요청", "calc": "계산기로 예산 계산", "open": "한글 열기", "write": "본문 쓰기", "table": "예산 표 만들기",
     "edit": "인원과 금액 고치기", "save": "HWPX 저장", "done": "결과 확인",
 }  # fmt: skip

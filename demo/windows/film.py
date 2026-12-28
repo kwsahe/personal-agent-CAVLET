@@ -23,9 +23,10 @@ import time
 from ctypes import wintypes
 from pathlib import Path
 
-from app.host import win32
-from app.host.__main__ import program_of
-from run import (
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))  # 배경막은 이 파일만 따로 띄운다
+from app.host import win32  # noqa: E402
+from app.host.__main__ import program_of  # noqa: E402
+from run import (  # noqa: E402
     HERE,
     LOGS,
     MEMORIES,
@@ -62,7 +63,16 @@ CURTAIN = "#dbe7e2"
 user32 = ctypes.windll.user32
 
 
+HARMLESS = {"lgdisplayservice.exe"}  # LG 화면 관리 프로그램은 픽셀이 투명한 창으로 화면을 늘 덮고 있다. 찍히는 것이 없다
+
+
 # ── 배경막 ─────────────────────────────────────────────────────
+
+
+def lift(hwnd: int) -> None:
+    """배경막을 지금 있는 창들 바로 위로 올린다. 늘 위로 올렸다가 풀면 그 자리에 놓인다."""
+    for after in (-1, -2):
+        user32.SetWindowPos(ctypes.c_void_p(hwnd), ctypes.c_void_p(after), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
 
 
 def curtain() -> None:
@@ -84,11 +94,23 @@ def curtain() -> None:
     r.update()
     hwnd = win32.root(r.winfo_id())
     win32.never_activate(hwnd)
-    for after in (-1, -2):  # 늘 위로 올렸다가 풀면 지금 있는 창들 바로 위에 놓인다
-        user32.SetWindowPos(ctypes.c_void_p(hwnd), ctypes.c_void_p(after), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+    lift(hwnd)
     print(hwnd, flush=True)
     threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
     r.mainloop()
+
+
+def settle(cam: "Camera") -> None:
+    """녹화 직전에 배경막 위를 비운다. 앞에서 닫은 창이 늦게 사라지면 Windows 가 그때 사용자의 창을 올린다."""
+    quiet = 0
+    for _ in range(40):  # 길어야 20초
+        if any(exe not in HARMLESS for _, _, exe, _ in cam.above()):
+            lift(cam.curtain)
+            quiet = 0
+        elif (quiet := quiet + 1) == 4:
+            return
+        time.sleep(0.5)
+    raise SystemExit("배경막 위에 다른 창이 남아 있어 녹화를 시작하지 않습니다.")
 
 
 def cloaked(hwnd: int) -> bool:
@@ -152,8 +174,7 @@ class Camera(threading.Thread):
         for h, cls, exe, box in above:
             app = program_of(h)[0]
             mine = h not in self.before and (app or exe in OURS or win32.owner(h) in self.placed)
-            # LG 화면 관리 프로그램은 픽셀이 투명한 창으로 화면을 늘 덮고 있다. 찍히는 것이 없다
-            if not mine and exe != "lgdisplayservice.exe":
+            if not mine and exe not in HARMLESS:
                 self.odd(cls, exe, box)
             if app in SPOT and mine and h not in self.placed:
                 self.placed.add(h)
@@ -211,6 +232,7 @@ def run(key: str, page, hwnd: int, before: set[int]) -> dict:  # noqa: ANN001 pl
     page.goto(f"{URL}/tasks/")
     page.wait_for_load_state("networkidle")
     cam = Camera(hwnd, before)
+    settle(cam)
     cam.start()
     film = Film(RAW / f"{stem}_desktop.mkv")
     cdp.send("Page.startScreencast", {"format": "png", "maxWidth": 4000, "maxHeight": 4000})
@@ -316,6 +338,9 @@ def main(keys: list[str], released: bool = False) -> None:
                     break
                 if r["status"] != "COMPLETED" and k in NEEDED:
                     print(f"{k} 의 파일이 없으면 다음 것을 할 수 없어 멈춥니다.")
+                    break
+                if r["strangers"]:
+                    print("모르는 창이 찍혀 이 녹화는 쓸 수 없습니다. 여기서 멈춥니다.")
                     break
                 if k in CLOSES:
                     tidy(since)

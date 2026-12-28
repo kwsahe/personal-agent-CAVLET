@@ -121,33 +121,6 @@ def subtitles(srt: Path, seconds: float) -> list[tuple[str, bool, str]]:
     ]
 
 
-def read_text(pictures: Path) -> dict[str, str]:
-    """폴더의 그림을 읽는다. 넷으로 나눠 동시에 돌린다."""
-    files = sorted(pictures.glob("*.jpg"))
-
-    def some(i: int) -> list[str]:
-        part = pictures / f"part{i}"
-        part.mkdir()
-        for f in files[i::4]:
-            f.rename(part / f.name)
-        out = pictures / f"read{i}.txt"
-        ps = [
-            "powershell",
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            str(HERE / "ocr.ps1"),
-            str(part),
-            str(out),
-        ]
-        subprocess.run(ps, check=True, capture_output=True)
-        return out.read_text("utf-8").splitlines()
-
-    with ThreadPoolExecutor(4) as pool:
-        return {n: s for rows in pool.map(some, range(4)) for n, _, s in (r.partition("\t") for r in rows)}
-
-
 def private(p: Path, look: dict[str, re.Pattern[str]]) -> tuple[int, list[dict]]:
     """화면이 달라진 프레임을 모두 읽는다. 같은 그림이 이어지는 프레임은 첫 장이 대신한다."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -155,7 +128,7 @@ def private(p: Path, look: dict[str, re.Pattern[str]]) -> tuple[int, list[dict]]
         run = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(p), "-vf", f"{keep},showinfo", "-fps_mode", "passthrough", "-q:v", "2", f"{tmp}/%06d.jpg"],
                              capture_output=True, text=True, encoding="utf-8", errors="replace")  # fmt: skip
         at = [float(x) for x in re.findall(r"pts_time:([\d.]+)", run.stderr)]
-        said = read_text(Path(tmp))
+        said = T.read_text(Path(tmp))
     hits = []
     for name, text in sorted(said.items()):
         i = int(name[:6]) - 1

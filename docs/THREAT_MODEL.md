@@ -65,6 +65,7 @@
 | 비교 시험이 사용자의 파일이나 다른 시험의 폴더와 창을 봄 | 시험마다 시험 폴더 안에 따로 폴더를 두고 그 밖은 모두 막는다. 폴더가 바뀌면 앞서 연 창을 비서의 창으로 치지 않는다. 사용자의 일에서도 시험들의 폴더는 밖이다 | `test_a_test_cannot_reach_out_of_its_folder`, `test_the_users_work_cannot_open_the_tests`, `test_windows_of_another_test_are_forgotten`, `test_a_same_name_in_another_test_does_not_make_it_ours` |
 | 한글로 사용자의 문서를 읽거나 고침 | 비서가 켜지 않은 한글이 떠 있으면 시작하지 않는다. 시험 폴더의 `hancom` 밖의 문서는 이름도 내용도 읽지 않는다. 있는 이름에는 저장하지 않고, 비서가 만든 문서를 덮어쓸 때는 승인을 받는다 | `test_documents_stay_in_their_own_folder`, `test_a_changed_copy_keeps_the_first_file`, `test_saving_over_our_own_document_asks_first` |
 | 한글의 대화상자에서 뜻하지 않은 것을 누름 | 취소, 닫기, 하나뿐인 확인만 누를 수 있다. 대화상자가 떠 있으면 문서에 쓰지 않는다. 키는 Escape만 받는다 | `test_only_harmless_buttons_of_hancom_can_be_pressed`, `test_keys_do_not_reach_the_document` |
+| 시연 영상으로 개인정보가 새어 나감 | 화면의 정한 자리만 찍고 배경은 막으로 덮는다. 모르는 창이 찍힌 촬영은 쓰지 않는다. 폴더 목록과 시작 화면은 가리고, 모든 프레임에서 가린 것이 비치는지 견준 뒤에만 영상을 만든다. 만든 영상은 이 PC 안의 글자 인식으로 다시 읽는다. 원본과 영상은 Git에 올리지 않는다 | `test_a_folder_list_is_never_seen_while_its_window_arrives`, `test_a_window_behind_never_opens_a_hole_in_the_one_in_front`, `test_a_take_with_an_unknown_window_is_refused` |
 
 ## K-EXAONE으로 나가는 글
 
@@ -86,6 +87,7 @@
 - **가상 데스크톱의 위험 판정은 프로그램에 적힌 이름에 기댄다.** 영어 화면의 Save, Replace, Remove 같은 이름을 본다. 프로그램을 바꾸면 규칙을 다시 확인해야 한다.
 - **이 PC를 다룰 때는 격리가 없다.** 판정이 틀리면 실제 PC에서 일이 벌어진다. 판정은 한국어 Windows 11의 단추 이름에 기댄다. 프로그램이 바뀌어 이름이 달라지면 대개 막히지만, 규칙을 다시 확인해야 한다.
 - **한글이 저장한 파일에는 Windows 계정 이름이 들어 있다.** 모델에는 보내지 않지만 파일을 남에게 주면 함께 간다. 주기 전에 문서 정보에서 지워야 한다.
+- **시연 영상의 개인정보 검사는 아는 것만 찾는다.** 사용자의 한글 이름, 사진, Windows 알림은 자동으로 찾지 못한다. 공개하기 전에 사람이 끝까지 봐야 한다.
 - **이 PC에서는 비교 시험끼리 완전히 나누지 못한다.** 폴더, 비서가 다루는 창, 브라우저 프로필은 나눴다. 앞 시험의 창이 화면에 남는 것과 메모장·계산기의 설정이 이어지는 것은 막지 못한다. 모델이 읽을 길은 막았지만 창이 가려 시험이 실패할 수는 있다.
 - **비서가 연 창의 글은 K-EXAONE으로 나간다.** 메모장을 켜면 지난번에 저장하지 않은 글이 함께 뜰 수 있다. 그런 창은 비서의 창으로 치지 않아 읽지 않고, 빈 창을 하나 더 열어 그 창만 다룬다.
 - **호칭도 이름표도 없이 처음 나온 이름은 가리지 못한다.** "김철수 씨"나 "김철수에게"는 알아보고 그 뒤로는 "김철수"만 나와도 가리지만, 처음부터 "철수가 그러는데"라고 하면 놓친다. 정규식 어림이기 때문이다. 두 모델 모두 그렇다.
