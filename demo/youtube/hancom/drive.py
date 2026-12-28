@@ -12,15 +12,16 @@ import json
 import os
 import sys
 import time
+from collections.abc import Coroutine
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path[:0] = [str(ROOT / "demo/windows"), str(ROOT / "backend")]
 import run as W  # noqa: E402
-
-os.environ.update(W.MODE)
+from app.core.config import get_config  # noqa: E402
 from app.db import session  # noqa: E402
 from app.host import win32  # noqa: E402
 from app.host.client import HostClient  # noqa: E402
@@ -28,7 +29,7 @@ from app.tools import hancom, hwpx  # noqa: E402
 from app.tools.ui_driver import UiError  # noqa: E402
 
 LOGS = ROOT / "demo/youtube/exaone-hwp/reports"
-# 한글이 숫자 키로 잘못 받는 글자(기, 문, 따, 옴)를 일부러 넣었다
+# 한글이 숫자 키로 잘못 받는 글자(기, 문, 따, 옴)를 일부러 넣었다. 그런 글자로 끝나는 칸은 조합이 열린 채 남는지도 본다
 TITLE = "봄맞이 산책 모임 안내문"
 BODY = [
     "1. 모임 소개",
@@ -38,7 +39,7 @@ BODY = [
 ROWS = [
     ["항목", "계산", "금액"],
     ["간식", "12명 × 2,500원", "30,000원"],
-    ["기념품", "12개", "6,000원"],
+    ["안내문", "종이 따", "6,000원"],
     ["합계", "", "36,000원"],
 ]
 
@@ -136,7 +137,7 @@ class Session:
 
     async def h08(self) -> str:
         """칸의 내용"""
-        need(next(p["cells"] for p in self.doc if "table" in p) == ROWS, "칸의 글이 다르다")
+        need([*next(p["cells"] for p in self.doc if "table" in p).values()] == ROWS, "칸의 글이 다르다")
         return "모든 칸이 같다"
 
     async def h10(self) -> str:
@@ -185,12 +186,15 @@ class Session:
         """있던 문서 고치기"""
         n = next(p["id"] for p in self.doc if p.get("text") == BODY[1])
         await self.edit({"target": n, "text": "2병", "replace_only": "1병"}, {"target": "t1r2c2", "text": "20명 × 2,500원"},
-                        {"target": "t1r2c3", "text": "50,000원"}, {"target": "t1r4c3", "text": "56,000원"})  # fmt: skip
+                        {"target": "t1r2c3", "text": "50,000원"}, {"target": "t1r4c3", "text": "56,000원"},
+                        {"target": "t1r3c1", "text": "지도 만들기"}, {"target": "t1r3c2", "text": "20장"})  # fmt: skip
+        await self.edit({"target": "t1r3c1", "text": "지도와 안내문"}, {"target": "p1", "text": TITLE + " 고치기"})
+        await self.edit({"target": "p1", "text": TITLE})
         await self.write(
             {"text": "3. 다녀온 뒤", "size": 14, "bold": True, "align": "left"},
             {"text": "걷기 소감을 짧게 나누고 마음에 남은 문장을 따옴표로 적습니다."},
         )
-        return "문단 1곳과 칸 3곳을 고치고 문단 2개를 더함"
+        return "문단 2곳과 칸 5곳을 고치고(두 곳은 두 번) 문단 2개를 더함"
 
     async def h14(self) -> str:
         """수정본을 새 이름으로"""
@@ -229,6 +233,7 @@ class Session:
             code = e.code
         else:
             raise Trouble("대화상자를 두고 글을 썼다")
+        s = await self.state()
         cancel = next(e["id"] for e in s["elements"] if e["name"].startswith("취소"))
         await self.host.act(self.turn + 1, "invoke", cancel)
         out = await self.do("read")
@@ -293,6 +298,46 @@ async def play(names: list[str]) -> list[dict]:
     return out
 
 
+async def _discard(windows: dict[str, str]) -> None:
+    s = Session()
+    s.host.model = "시험 뒷정리"
+    s.host.begin(visible=True, folder=s.folder.parent)
+    s.host._windows = dict(windows)  # 비서가 멈췄다 이어 갈 때처럼 그 창들만 넘겨받는다
+    try:
+        await s.host.ready()
+        for _ in range(2 * len(windows) + 1):
+            now = await s.state()
+            if not now["windows"]:
+                return
+            no = next((e for e in now["elements"] if e["name"].startswith("저장 안 함")), None)
+            await s.host.act(s.turn + 1, "invoke" if no else "close", no["id"] if no else now["windows"][0]["id"])
+            await asyncio.sleep(1.5)
+    finally:
+        await s.host.close()
+
+
+def allowed(work: Coroutine[Any, Any, Any]) -> Any:
+    """이 PC 다루기를 켠 동안만 일을 하고 끈다. 비상 정지가 켜져 있으면 시작하지 않는다."""
+    os.environ.update(W.MODE)  # 여기서부터 시연용 비서의 DB 와 폴더를 쓴다. 불러오기만 한 시험의 환경은 두어야 한다
+    get_config.cache_clear()
+    with session.write() as db:
+        if session.get_setting(db, "emergency_stop"):
+            work.close()
+            raise SystemExit("비상 정지가 켜져 있습니다. 까닭을 확인하고 시험용 비서 화면에서 풀어 주세요.")
+        session.put_setting(db, "windows_control", {"at": "driver"})
+    try:
+        return asyncio.run(work)
+    finally:
+        with session.write() as db:
+            session.put_setting(db, "windows_control", None)
+
+
+@W.only_one()
+def discard(windows: dict[str, str]) -> None:
+    """시험이 도중에 끝나 남은 한글을 저장하지 않고 닫는다. 비서가 연 창만 넘겨야 한다. 그 안의 글은 비서가 쓴 것뿐이다."""
+    allowed(_discard(windows))
+
+
 def pressed_by_us(rows: list[dict]) -> bool:
     """지금 걸린 비상 정지가 H18 이 스스로 누른 것인지. 아니면 사람이 누른 것이니 풀지 않는다."""
     return any(r["id"] == "H18" and r["result"] == "성공" for r in rows)
@@ -300,22 +345,14 @@ def pressed_by_us(rows: list[dict]) -> bool:
 
 @W.only_one()
 def main(argv: list[str]) -> None:
-    rows: list[dict] = []
     names = [a.lower() for a in argv] or CHAIN
     W.prepare()
     win32.aware_of_dpi()
     LOGS.mkdir(parents=True, exist_ok=True)
-    with session.write() as db:
-        if session.get_setting(db, "emergency_stop"):
-            raise SystemExit("비상 정지가 켜져 있습니다. 까닭을 확인하고 시험용 비서 화면에서 풀어 주세요.")
-        session.put_setting(db, "windows_control", {"at": "driver"})
-    try:
-        rows = asyncio.run(play(names))
-    finally:
+    rows = allowed(play(names))
+    if pressed_by_us(rows):
         with session.write() as db:
-            session.put_setting(db, "windows_control", None)
-            if pressed_by_us(rows):
-                session.put_setting(db, "emergency_stop", False)
+            session.put_setting(db, "emergency_stop", False)
     path = LOGS / f"driver_{datetime.now():%Y%m%d_%H%M%S}.json"
     path.write_text(json.dumps(rows, ensure_ascii=False, indent=1), "utf-8")
     print(f"{sum(r['result'] == '성공' for r in rows)}/{len(rows)} 성공, 기록 {path.name}")

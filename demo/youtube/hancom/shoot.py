@@ -56,7 +56,7 @@ def judge(folder: Path) -> dict:
     if a.exists():
         rows["원본"] = G.grade(a, G.order(30))
     if b.exists():
-        rows["수정본"] = G.grade(b, G.order(50, 30), survey=True)
+        rows["수정본"] = G.grade(b, G.order(50, 30), survey=a)
     kept = sorted((folder / "results").glob("film_K1_take*" + G.FIRST))
     if kept and a.exists():
         rows["원본 보존"] = [("첫 요청 뒤의 파일과 같음", G.sha(kept[-1]) == G.sha(a), G.sha(a)[:16])]

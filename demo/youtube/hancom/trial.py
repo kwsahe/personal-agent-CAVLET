@@ -84,7 +84,7 @@ def first(r: dict) -> bool:
 def second(r: dict) -> bool:
     want, kept = G.order(50, 30), G.sha(FOLDER / G.FIRST) == KEPT.get("sha")
     print(f"  원본 그대로: {kept}", flush=True)
-    done = judged(FOLDER / G.SECOND, G.grade(FOLDER / G.SECOND, want, survey=True))
+    done = judged(FOLDER / G.SECOND, G.grade(FOLDER / G.SECOND, want, survey=FOLDER / G.FIRST))
     return (
         done
         and kept
@@ -116,19 +116,27 @@ def shuffled() -> dict:
 KEPT: dict[str, str] = {}
 W.CASES.update({"K1": {"goal": ASK_1, "check": first}, "K2": {"goal": ASK_2, "check": second}, "K3": shuffled()})
 
-if __name__ == "__main__":
-    if (FOLDER / G.FIRST).exists():
-        KEPT["sha"] = G.sha(FOLDER / G.FIRST)
-    one = W.run
+STOPPED = ("USER_INPUT", "USER_BUSY", "EMERGENCY_STOP")
 
-    def run(key, server, mode):  # noqa: ANN001, ANN201
-        since = (W.LOGS / "server.log").stat().st_size
-        out = one(key, server, mode)
-        W.tidy(since)  # 촬영 때처럼 요청마다 창을 닫는다. 다음 요청은 저장된 파일을 여는 일부터 한다
+
+def main(argv: list[str]) -> None:
+    """요청마다 비서를 새로 켜고 끝나면 창을 닫는다. 앞 시험의 문서가 남으면 다음 시험이 그것을 읽는다."""
+    flags = [a for a in argv if a.startswith("--")]
+    for key in (a for a in argv if not a.startswith("--")):
+        KEPT["sha"] = G.sha(FOLDER / G.FIRST) if (FOLDER / G.FIRST).exists() else ""
+        log = W.LOGS / "server.log"
+        since = log.stat().st_size if log.exists() else 0
+        rows = W.main([key, *flags])
+        flags = []  # 폴더를 비우거나 비상 정지를 푸는 것은 처음 한 번만 부탁받은 일이다
+        if not rows or rows[-1]["code"] in STOPPED:
+            print("사용자가 멈췄으므로 남은 시험을 돌리지 않습니다. 열린 한글도 그대로 둡니다.")
+            return
         time.sleep(2)
-        if key == "K1" and (FOLDER / G.FIRST).exists():
-            KEPT["sha"] = G.sha(FOLDER / G.FIRST)
-        return out
+        if left := {str(h): app for h, app in W.opened(since) if app == "hancom"}:
+            import drive  # noqa: PLC0415 (한글이 남았을 때만 쓴다)
 
-    W.run = run
-    W.main(sys.argv[1:])
+            drive.discard(left)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

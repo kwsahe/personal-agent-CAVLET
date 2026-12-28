@@ -1,6 +1,7 @@
 """한글 시연을 채점하고 편집하는 도구(demo/youtube/hancom). 모델도, 마우스도, 실제 영상도 쓰지 않는다."""
 
 import json
+import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -35,6 +36,11 @@ def kit():
         sys.modules.pop(n, None)
         if m:
             sys.modules[n] = m
+
+
+def test_loading_the_tools_leaves_the_environment_alone(kit):
+    """불러오기만 해도 접속 번호가 시연용으로 바뀌어, 뒤에 도는 API 시험들이 접속을 거절당했다."""
+    assert os.environ.get("APP_PORT") != str(kit.drive.W.PORT)
 
 
 # ── 채점 ─────────────────────────────────────────────────────
@@ -76,6 +82,15 @@ def test_grading_finds_values_left_behind(kit, tmp_path):
     args = 4, {"교재": 2_000}, {"장소": 5_000}, 3
     left = [marks(kit, tmp_path / f"{n}.hwpx", *args)["내용: 예전 값이 남지 않음"] for n in "abc"]
     assert left == [True, False, False]
+
+
+def test_a_survey_already_in_the_original_is_not_an_addition(kit, tmp_path):
+    """원본에 만족도라는 말이 이미 있으면, 계획을 더하지 않은 수정본도 통과하고 있었다."""
+    said, plan = "끝난 뒤 만족도와 의견을 듣는다.", "만족도 조사 계획: 마친 직후 설문으로 다섯 가지를 묻는다."
+    write_hwpx(tmp_path / "a.hwpx", paper(GOOD, said))
+    write_hwpx(tmp_path / "b.hwpx", paper(GOOD, said, plan))
+    got = [marks(kit, tmp_path / f"{n}.hwpx", 4, {}, {}, survey=tmp_path / "a.hwpx") for n in "ab"]
+    assert [g["내용: 만족도 조사"] for g in got] == [False, True]
 
 
 def test_a_table_drawn_with_spaces_is_not_a_table(kit, tmp_path):
@@ -263,3 +278,20 @@ async def test_an_emergency_stop_ends_the_driver_test(kit, monkeypatch):
     assert drive.pressed_by_us(await drive.play(["h18"]))
     # 끝까지 마쳤으면 쓰던 글을 저장하고 창을 닫는다. 남은 한글이 있으면 다음 시험이 시작하지 못한다
     assert did == ["h18", "보기", "save", "보기", "close w1"]
+
+
+def test_a_trial_stops_when_the_user_stops_it(kit, monkeypatch, tmp_path):
+    """사람이 멈췄으면 다음 시험도 창 정리도 하지 않는다. 그 밖의 실패면 남은 한글을 닫고 다음 시험을 한다."""
+    import trial
+
+    for code, ran, closed in (("USER_INPUT", ["K1"], 0), ("EMERGENCY_STOP", ["K1"], 0), ("LIMIT", ["K1", "K2"], 2)):
+        asked, left = [], []
+        monkeypatch.setattr(trial.W, "main", lambda a, c=code, asked=asked: asked.append(a) or [{"code": c}])
+        monkeypatch.setattr(trial.W, "opened", lambda since: {(7, "hancom"), (8, "calculator")})
+        monkeypatch.setattr(trial.W, "LOGS", tmp_path)
+        monkeypatch.setattr(trial, "FOLDER", tmp_path)
+        monkeypatch.setattr(trial.time, "sleep", lambda s: None)
+        monkeypatch.setattr(kit.drive, "discard", left.append)
+        trial.main(["K1", "K2", "--fresh"])
+        assert [a[0] for a in asked] == ran and "--fresh" not in asked[-1][1:] * (len(asked) > 1)
+        assert left == [{"7": "hancom"}] * closed

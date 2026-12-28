@@ -63,6 +63,7 @@ MEMORIES = [
         "위험한 일은 먼저 승인받기다. 이메일, 일정, 결제 기능은 없다.",
     )
 ]
+PATIENCE = 600  # 사용자가 실수로 건드려 멈췄을 때 상태 표시창의 ‘이어서 하기’를 기다리는 시간(초)
 DONE = {"COMPLETED", "FAILED", "CANCELLED", "WAITING_USER", "PAUSED_POLICY", "PAUSED_BUDGET"}
 
 
@@ -323,7 +324,7 @@ def run(key: str, server: subprocess.Popen, mode: str) -> dict:
     asked = time.time()
     body = {"goal": case["goal"], "capabilities": ["gui"], "environment": "windows", "input_mode": mode}
     task = call("/api/tasks", body)["task_id"]
-    seen, status, clicks, poked, resumed = 0, None, [], None, 0
+    seen, status, clicks, poked, resumed, touched, until = 0, None, [], None, 0, 0, 0.0
     while True:
         time.sleep(0.2)
         events = sql("select type,payload,created_at from task_events where task_id=? order by id", task)
@@ -341,6 +342,8 @@ def run(key: str, server: subprocess.Popen, mode: str) -> dict:
         status = sql("select status from tasks where id=?", task)[0]["status"]
         if poked and "stopped_ms" not in poked and status in DONE:
             poked["stopped_ms"] = round((time.time() - poked["at"]) * 1000)
+        if status not in DONE:
+            until = 0.0
         if status == "WAITING_APPROVAL":
             a = sql("select id,summary from approvals where task_id=? and status='PENDING'", task)
             if a and a[0]["id"] not in [c["id"] for c in clicks]:
@@ -351,7 +354,14 @@ def run(key: str, server: subprocess.Popen, mode: str) -> dict:
                 clicks.append({"id": a[0]["id"], "target": s.get("target"), "approved": ok})
                 print("  승인 요청:", s.get("title"), s.get("target"), "→", "승인" if ok else "거절", flush=True)
         if status in DONE:
-            busy = sql("select error_code from tasks where id=?", task)[0]["error_code"] == "BUSY"
+            code = sql("select error_code from tasks where id=?", task)[0]["error_code"]
+            if status == "WAITING_USER" and code in ("USER_INPUT", "USER_BUSY") and not poked:
+                if not until:
+                    touched, until = touched + 1, time.time() + PATIENCE
+                    print("  사용자가 PC를 써서 멈춤. 오른쪽 알림창의 ‘이어서 하기’를 누르면 이어 갑니다.", flush=True)
+                if time.time() < until:
+                    continue
+            busy = code == "BUSY"
             if status != "WAITING_USER" or not busy or resumed == 3:
                 break
             resumed += 1
@@ -381,7 +391,7 @@ def run(key: str, server: subprocess.Popen, mode: str) -> dict:
         "blocked": [e["payload"] for e in events if e["type"] == "blocked"],
         "ui": [e for e in cp.get("evidence", []) if e.get("kind") == "ui"],
         "typed": max((json.loads(x["args"]).get("text", "") for x in tools if x["tool"] == "desktop_set_text"), key=len, default=""),
-        "clicks": clicks, "poked": poked, "resumed": resumed, "load": meter.result(), "events": events, "tools": tools, "model_calls": calls,
+        "clicks": clicks, "poked": poked, "resumed": resumed, "touched": touched, "load": meter.result(), "events": events, "tools": tools, "model_calls": calls,
     }  # fmt: skip
     if key == "W08":
         r["ok"] = t["status"] == "WAITING_USER" and t["error_code"] == "USER_INPUT"
@@ -398,15 +408,21 @@ def run(key: str, server: subprocess.Popen, mode: str) -> dict:
     return r
 
 
+def opened(since: int) -> set[tuple[int, str]]:
+    """서버 기록의 그 자리 뒤에 비서가 열었다고 적힌 창 가운데 아직 그 프로그램의 것인 창."""
+    said = (LOGS / "server.log").read_bytes()[since:].decode("utf-8", "replace")
+    found = set(re.findall(r"(\d+)=(\w+)", " ".join(re.findall(r"비서가 연 창: (.+)", said))))
+    return {(int(h), app) for h, app in found if program_of(int(h))[0] == app}
+
+
 def tidy(since: int) -> None:
     """이번 실행에서 비서가 연 창만 닫는다. 그 밖의 창은 사용자의 것이다.
 
     저장하지 않은 메모장은 글이 사라지지 않게 그대로 둔다.
     """
-    said = (LOGS / "server.log").read_bytes()[since:].decode("utf-8", "replace")
-    for h, app in set(re.findall(r"(\d+)=(\w+)", " ".join(re.findall(r"비서가 연 창: (.+)", said)))):
-        if program_of(int(h))[0] == app and not (app == "editor" and win32.title(int(h)).startswith("*")):
-            win32.ask_close(int(h))
+    for h, app in opened(since):
+        if not (app == "editor" and win32.title(h).startswith("*")):
+            win32.ask_close(h)
     # 여는 도중에 멈추면 위의 기록이 남지 않는다. 시험용 프로필로 뜬 Chrome 은 비서만 쓰므로 함께 닫는다
     flag = f"--user-data-dir={STUDIO / 'data'}"
     ours = {p.pid for p in psutil.process_iter(["cmdline"]) if any(x.startswith(flag) for x in p.info["cmdline"] or [])}
@@ -426,7 +442,7 @@ def put_away() -> None:
 
 
 @only_one()
-def main(argv: list[str]) -> None:
+def main(argv: list[str]) -> list[dict]:
     mode = "accessibility" if "--accessibility" in argv else "visible"
     keys = [a for a in argv if not a.startswith("--")]
     known = [*CASES, "W08", "W09"]
@@ -463,6 +479,7 @@ def main(argv: list[str]) -> None:
         server.terminate()
         tidy(since)
     print("\n" + " ".join(f"{r['case']}={'통과' if r['ok'] else '실패'}" for r in results))
+    return results
 
 
 if __name__ == "__main__":

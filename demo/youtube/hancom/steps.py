@@ -53,6 +53,7 @@ def check() -> list[tuple[str, bool, str]]:
     return [
         ("한컴오피스 한글", bool(exe) and "hancom" in APPS, f"설치됨, {version}" if exe else "설치된 한글을 찾지 못했습니다. 정식으로 설치한 뒤 다시 해 주세요."),
         ("켜져 있는 한글", "Hwp.exe" not in names, "없음" if "Hwp.exe" not in names else "한글이 켜져 있습니다. 쓰던 문서를 저장하고 한글을 닫아 주세요."),
+        ("저절로 뜨는 창", "GoogleDriveFS.exe" not in names, "없음" if "GoogleDriveFS.exe" not in names else "구글 드라이브가 켜져 있습니다. 알림 창이 앞에 뜨면 비서가 멈추고 계정이 찍힐 수 있습니다. 촬영하는 동안 끝내 두세요."),
         ("화면 잠금", not locked(), "풀려 있음" if not locked() else "잠겨 있습니다. 잠금을 풀고 화면이 저절로 꺼지지 않게 해 주세요."),
         ("화면 크기", size[0] >= 1920 and size[1] >= 1440, f"{size[0]}x{size[1]} (1920x1440 이상 필요)"),
         ("K-EXAONE 키", key, "들어 있음(값은 보이지 않습니다)" if key else ".env 에 K-EXAONE 키를 직접 넣어 주세요."),

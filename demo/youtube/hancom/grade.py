@@ -56,8 +56,10 @@ def money_table(d: hwpx.Document, want: Want) -> hwpx.Table | None:
     return best if best and score(best) else None
 
 
-def grade(path: Path, want: Want, parts: dict[str, str] = PARTS, survey: bool = False) -> list[tuple[str, bool, str]]:
-    """(이름, 통과, 본 것). 내용은 꼭 맞아야 하고, 모양은 업무 문서로 쓸 만한지 본다."""
+def grade(
+    path: Path, want: Want, parts: dict[str, str] = PARTS, survey: Path | None = None
+) -> list[tuple[str, bool, str]]:
+    """(이름, 통과, 본 것). survey 는 고치기 전의 문서로, 거기 없던 만족도 조사 글이 더해졌는지 본다. 내용은 꼭 맞아야 하고, 모양은 업무 문서로 쓸 만한지 본다."""
     out: list[tuple[str, bool, str]] = []
 
     def check(name: str, ok: object, seen: object) -> None:
@@ -74,7 +76,8 @@ def grade(path: Path, want: Want, parts: dict[str, str] = PARTS, survey: bool = 
         check(f"내용: {name}", re.search(pattern, body), "있음" if re.search(pattern, body) else "없음")
     check("내용: 인원", f"{want.people}명" in d.text.replace(" ", ""), f"{want.people}명")
     if survey:
-        about = [p.text for p in said if re.search(SURVEY, p.text)]
+        before = {p.text for p in hwpx.read(survey).paragraphs}
+        about = [p.text for p in said if re.search(SURVEY, p.text) and p.text not in before]
         check("내용: 만족도 조사", about and sum(map(len, about)) > 10, " / ".join(about)[:80])
 
     t = money_table(d, want)
@@ -143,4 +146,6 @@ def show(rows: list[tuple[str, bool, str]]) -> str:
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     for i, name in enumerate(sys.argv[1:3]):
-        print(f"{name}\n{show(grade(Path(name), order(50, 30) if i else order(30), survey=bool(i)))}")
+        print(
+            f"{name}\n{show(grade(Path(name), order(50, 30) if i else order(30), survey=Path(sys.argv[1]) if i else None))}"
+        )
