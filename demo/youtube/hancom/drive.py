@@ -36,6 +36,11 @@ BODY = [
     "주말 아침에 따뜻하게 입고 걷기를 즐깁니다. 준비물은 물 1병과 편한 신발이고, 문의는 따로 받습니다.",
     "2. 준비 비용",
 ]
+# 한 번에 같은 문단의 세 곳을 고친 결과. 앞쪽이 길어져 뒤의 자리가 밀린다
+SWAPS = [("1병", "2병"), ("주말 아침에", "토요일 오후 두 시에"), ("따로", "전화나 문자로")]
+CHANGED = (
+    "토요일 오후 두 시에 따뜻하게 입고 걷기를 즐깁니다. 준비물은 물 2병과 편한 신발이고, 문의는 전화나 문자로 받습니다."
+)
 ROWS = [
     ["항목", "계산", "금액"],
     ["간식", "12명 × 2,500원", "30,000원"],
@@ -185,16 +190,22 @@ class Session:
     async def h13(self) -> str:
         """있던 문서 고치기"""
         n = next(p["id"] for p in self.doc if p.get("text") == BODY[1])
-        await self.edit({"target": n, "text": "2병", "replace_only": "1병"}, {"target": "t1r2c2", "text": "20명 × 2,500원"},
-                        {"target": "t1r2c3", "text": "50,000원"}, {"target": "t1r4c3", "text": "56,000원"},
+        await self.edit(*({"target": n, "text": b, "replace_only": a} for a, b in SWAPS),
+                        {"target": "t1r2c2", "text": "20명", "replace_only": "12명"},
+                        {"target": "t1r2c2", "text": "3,000원", "replace_only": "2,500원"},
+                        {"target": "t1r2c3", "text": "60,000원"}, {"target": "t1r4c3", "text": "66,000원"},
                         {"target": "t1r3c1", "text": "지도 만들기"}, {"target": "t1r3c2", "text": "20장"})  # fmt: skip
+        await self.do("read")  # 고치기의 답에는 긴 문단이 60자까지만 나온다
+        cells = next(p["cells"] for p in self.doc if "table" in p)
+        need(any(p.get("text") == CHANGED for p in self.doc), "한 번에 고친 문단이 다르다")
+        need("20명 × 3,000원" in [x for row in cells.values() for x in row], f"한 번에 두 번 고친 칸이 다르다: {cells}")
         await self.edit({"target": "t1r3c1", "text": "지도와 안내문"}, {"target": "p1", "text": TITLE + " 고치기"})
         await self.edit({"target": "p1", "text": TITLE})
         await self.write(
             {"text": "3. 다녀온 뒤", "size": 14, "bold": True, "align": "left"},
             {"text": "걷기 소감을 짧게 나누고 마음에 남은 문장을 따옴표로 적습니다."},
         )
-        return "문단 2곳과 칸 5곳을 고치고(두 곳은 두 번) 문단 2개를 더함"
+        return "한 문단의 세 곳과 한 칸의 두 곳을 한 번에 고치고, 다른 칸 4곳과 제목을 고치고, 문단 2개를 더함"
 
     async def h14(self) -> str:
         """수정본을 새 이름으로"""
@@ -206,7 +217,7 @@ class Session:
         a, b = hwpx.read(self.folder / self.first), hwpx.read(self.folder / self.second)
         need((self.folder / self.first).read_bytes() == self.before, "원본이 바뀌었다")
         need(
-            "2병" in b.text and "1병" not in b.text and "56,000원" in b.text and "36,000원" not in b.text,
+            CHANGED in b.text and "20명 × 3,000원" in b.text and "66,000원" in b.text and "36,000원" not in b.text,
             "수정본의 글이 다르다",
         )
         same = lambda d: [(p.size, p.bold, p.align) for p in d.paragraphs[:5]]  # noqa: E731
