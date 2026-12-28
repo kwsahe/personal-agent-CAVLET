@@ -923,6 +923,36 @@ COVERS = """<meta charset=utf-8><title>처음</title><style>.on{position:relativ
 
 @needs_docker
 @pytest.mark.gui
+@pytest.mark.parametrize("first", [None, "editor"])
+async def test_the_taskbar_is_not_taken_for_the_opened_program(hand, first, monkeypatch):
+    """막 켠 데스크톱에서는 작업 표시줄이 프로그램보다 늦게 뜨기도 한다. 그것을 열린 창으로 보고
+    브라우저가 뜨기 전의 화면을 읽었다(2026-12-28 전체 검사)."""
+    await (hand("launch_application", application=first) if first else hand("get_active_window"))
+    bar = "xdotool search --sync --onlyvisible --class tint2"
+    listed, picked = gui.Desktop._windows, []
+
+    async def late_bar(self):
+        monkeypatch.setattr(gui.Desktop, "_windows", listed)  # 처음 한 번만
+        await self.exec("sh", "-c", f"{bar} windowkill; sleep 0.3")
+        before = await listed(self)
+        await gui.docker("exec", "-d", self.name, "sh", "-c", 'exec tint2 -c "$XDG_CONFIG_HOME/tint2rc"')
+        await self.exec("sh", "-c", bar)
+        return before
+
+    async def xdo(self, *cmd):
+        if cmd[0] == "windowactivate":
+            picked.append((await self.exec("xdotool", "getwindowname", cmd[-1])).decode().strip())
+        return await self.exec("xdotool", *cmd)
+
+    monkeypatch.setattr(gui.Desktop, "_windows", late_bar)
+    monkeypatch.setattr(gui.Desktop, "xdo", xdo)
+    r = await hand("launch_application", application="browser")
+    assert len(picked) == 1 and "Firefox" in picked[0], picked
+    assert r["ok"] and r["state"]["active_window"]["application"] == "Firefox", r
+
+
+@needs_docker
+@pytest.mark.gui
 async def test_what_lies_under_a_popup_is_marked_and_not_pressed(hand):
     """접근성으로는 가려진 단추도 눌린다. 사람은 누를 수 없는 것을 눌러 공지를 닫지 않고 신청했다(2026-12-22 실제 시험 B15)."""
     h = hand
