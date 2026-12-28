@@ -25,7 +25,9 @@ def use(tool: str, /, **args: Any) -> Block:
     from app.tools import gui
 
     body = json.dumps([tool, args], ensure_ascii=False, sort_keys=True)
-    block: Block = {"type": "tool_use", "id": f"toolu_{abs(hash(body)) % 10**12}", "name": tool, "input": args}
+    # 숫자가 우연히 전화번호 모양이 되면 개인정보 검사가 전송을 막는다. 번호는 글자로만 만든다(exaone.py 와 같다).
+    letters = str(abs(hash(body)) % 10**12).translate(str.maketrans("0123456789", "ghijklmnop"))
+    block: Block = {"type": "tool_use", "id": f"toolu_{letters}", "name": tool, "input": args}
     if tool in gui.MEMBERS:
         block["toolset_name"] = "computer"
     return block

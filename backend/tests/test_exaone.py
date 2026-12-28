@@ -404,6 +404,12 @@ def test_names_next_to_titles():
     assert "김민수" not in out and "이영희" not in out and "고객님, 이용자님, 사용자님" in out
 
 
+def test_call_numbers_never_look_like_a_phone_number():
+    """도구 호출 번호는 가리지 않고 보낸다. 숫자가 이어지면 전송 검사가 전화번호로 보고 막는다."""
+    ids = [use("desktop_set_text", text=str(n))["id"] for n in range(50)]
+    assert len(set(ids)) == 50 and not any(re.search(r"\d{4}", i) for i in ids)
+
+
 @pytest.mark.parametrize("tail", ["에게", "한테", "께서", "이랑", "하고", "", "은"])
 def test_names_are_hidden_with_any_particle(tail):
     assert "김민수" not in sent(f"김민수 씨{tail} 보낼 글")
