@@ -213,6 +213,25 @@ sequenceDiagram
 - 상태 표시창은 초점을 받지 않고, 누를 자리를 가리면 비켜난다.
 - 정한 까닭은 [ADR 0007](adr/0007-windows-native.md), 시험 결과는 [WINDOWS_COMPUTER_USE.md](WINDOWS_COMPUTER_USE.md)에 있다.
 
+### 한컴오피스 한글
+
+한글은 창 하나에 문단과 표가 수십 개라 단추를 하나씩 고르면 한도 안에 끝나지 않는다. 그래서 모델은 문단 여러 개나 표 하나를 한 번에 정해 주고, 제어 프로세스 안의 [hancom.py](../backend/app/host/hancom.py)가 그것을 실제 키보드와 마우스로 넣는다.
+
+```mermaid
+flowchart LR
+  m["K-EXAONE<br/>글, 모양, 표의 내용"] --> t["tools/hancom.py<br/>이름·폴더·비밀 판정"]
+  t --> h["host/hancom.py<br/>치고, 누르고, 다시 읽기"]
+  h -->|"SendInput, 단축키"| w["한글 창"]
+  w -->|"공식 자동화, 읽기만"| r["host/hwp.py<br/>문단·표·서식"]
+  r --> h
+  w -->|저장| f[".hwpx 파일"]
+  f --> x["tools/hwpx.py<br/>따로 읽어 점검"]
+```
+
+- 넣은 뒤에는 문서를 다시 읽어 부탁받은 것과 다르면 실패로 돌려준다. 저장한 뒤에는 한글의 말이 아니라 파일을 따로 풀어 확인한다. 두 읽기 코드는 서로를 쓰지 않는다.
+- 모델은 문단을 `p3`, 칸을 `t1r2c3`으로 가리킨다. 그 번호를 본 뒤에 문서가 바뀌었으면 고치지 않고 다시 읽게 한다.
+- 정한 까닭은 [ADR 0016](adr/0016-한글-제어.md), 쓰는 법과 한계는 [HANCOM_COMPUTER_USE.md](HANCOM_COMPUTER_USE.md)에 있다.
+
 ## 장치 경계
 
 작업을 실제로 수행하는 장치는 `ExecutionBackend`로 나눠 두었고 지금은 `LocalGram` 하나다. 장부와 승인은 장치가 아니라 중앙 DB가 관리한다. 빅터스를 붙일 때는 이 계약을 구현하고, 상호 인증과 작업 폴더 전송을 먼저 설계해야 한다. `ENABLE_REMOTE_WORKER=true`로 바꾸면 시작을 거부한다.
@@ -227,7 +246,7 @@ sequenceDiagram
 | `backend/app/providers` | `claude`, `exaone`, `fake`, 라우터, 전송 검사, 약관·키 관리 |
 | `backend/app/budget` | 단가표, 장부, 호출 관문 |
 | `backend/app/tools` | 브라우저, 접속 관문, 가상 데스크톱(`gui` 그림, `desktop` 글, `ui_driver` 화면을 읽고 조작하는 장치의 경계), 파일 |
-| `backend/app/host` | 이 PC의 창을 다루는 제어 프로세스. `guard` 멈춤 판단, `hand` 마우스와 키보드, `uia` 화면 읽기, `apps` 허용 프로그램, `panel` 상태 표시창, `client` 일꾼 쪽 연결 |
+| `backend/app/host` | 이 PC의 창을 다루는 제어 프로세스. `guard` 멈춤 판단, `hand` 마우스와 키보드, `uia` 화면 읽기, `apps` 허용 프로그램, `hancom`·`hwp` 한글 문서, `panel` 상태 표시창, `client` 일꾼 쪽 연결 |
 | `backend/app/memory` | 기억 저장과 검색 |
 | `backend/app/worker` | 작업 가져오기, 복구, 청소 |
 | `backend/app/api` | HTTP와 SSE. 명세는 실행 중 `/openapi.json` |

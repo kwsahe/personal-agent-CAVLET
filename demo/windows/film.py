@@ -20,6 +20,7 @@ import subprocess
 import sys
 import threading
 import time
+from ctypes import wintypes
 from pathlib import Path
 
 from app.host import win32
@@ -43,7 +44,7 @@ from run import (
     tidy,
 )
 
-RAW = HERE / "raw"
+RAW, NOTES = HERE / "raw", LOGS  # 영상과 실행 기록을 두는 곳
 AREA = (1920, 1440)  # 찍는 자리. 화면의 왼쪽 위에서 시작한다
 VIEW = {"width": 648, "height": 900}  # 시연 영상 오른쪽 칸의 크기
 SPOT = {"calculator": (560, 240, 800, 960), "editor": (240, 200, 1440, 1040), "files": (240, 200, 1440, 1040)}
@@ -53,6 +54,9 @@ GOALS = {
     "C": "파일 탐색기로 테스트 폴더를 열고, 저장된 파일의 이름과 크기를 확인해서 알려줘.",
 }
 DONE = {"COMPLETED", "FAILED", "CANCELLED", "WAITING_USER", "WAITING_APPROVAL", "PAUSED_POLICY", "PAUSED_BUDGET"}
+FRESH, NEEDED = {"A", "B"}, {"B"}  # 빈 폴더에서 시작할 것, 끝나지 않으면 다음을 할 수 없는 것
+CLOSES: set[str] = set()  # 끝나면 비서가 연 창을 닫고 다음을 시작할 것
+OURS = {"notepad.exe", "calculatorapp.exe"}  # 창이 뜨는 도중에는 어느 프로그램인지 아직 모를 수 있다
 LISTS = {"SysTreeView32", "NamespaceTreeControl"}  # 왼쪽 폴더 목록
 CURTAIN = "#dbe7e2"
 user32 = ctypes.windll.user32
@@ -102,6 +106,7 @@ class Camera(threading.Thread):
         self.placed: set[int] = set()
         self.covers: list[tuple[float, list]] = []
         self.strangers: list[dict] = []
+        self.track: list[tuple] = []  # (시각, 커서 자리, 눌렀는지, 앞에 있는 창의 프로그램과 자리, 글자 커서 자리)
         self.calm = threading.Event()
 
     def above(self) -> list[tuple[int, str, str, tuple[int, int, int, int]]]:
@@ -120,13 +125,33 @@ class Camera(threading.Thread):
         if not any((s["class"], s["exe"]) == (kind, exe) for s in self.strangers):
             self.strangers.append({"at": time.time(), "class": kind, "exe": exe, "box": box})
 
+    def hide(self, hwnd: int, cls: str, app: str, box: tuple, over: list) -> list[list]:
+        """이 창에서 가릴 자리. [자리, 그 안에서 그대로 보일 자리들]"""
+        names = ((c, win32.class_name(c)) for c in win32.children(hwnd))
+        return [[win32.box(c), list(over)] for c, n in names if n in LISTS or (cls == "#32770" and n == "SHELLDLL_DefView")]
+
+    def caret(self) -> list[int] | None:
+        """글자를 쓰고 있는 자리. 여기서는 보지 않는다."""
+
+    def follow(self, above: list) -> None:
+        """커서와 누름을 읽기만 한다. 편집할 때 어디를 크게 보일지 정하는 데 쓴다."""
+        p = wintypes.POINT()
+        user32.GetCursorPos(ctypes.byref(p))
+        down = bool(user32.GetAsyncKeyState(1) & 0x8001)  # 지금 눌려 있거나 지난번에 본 뒤로 눌렀다
+        front = next(([program_of(h)[0] or exe, box] for h, _, exe, box in above if h == win32.foreground()), None)
+        now = ([p.x, p.y], down, front, self.caret())
+        if not self.track or self.track[-1][1:] != now:
+            self.track.append((time.time(), *now))
+
     def look(self) -> None:
         now, covers, over = time.time(), [], []
         if not win32.alive(self.curtain):
             self.odd("배경막 없음", "", None)
-        for h, cls, exe, box in self.above():
+        above = self.above()
+        self.follow(above)
+        for h, cls, exe, box in above:
             app = program_of(h)[0]
-            mine = h not in self.before and (app or exe in ("notepad.exe", "calculatorapp.exe") or win32.owner(h) in self.placed)
+            mine = h not in self.before and (app or exe in OURS or win32.owner(h) in self.placed)
             # LG 화면 관리 프로그램은 픽셀이 투명한 창으로 화면을 늘 덮고 있다. 찍히는 것이 없다
             if not mine and exe != "lgdisplayservice.exe":
                 self.odd(cls, exe, box)
@@ -135,10 +160,7 @@ class Camera(threading.Thread):
                 if user32.IsZoomed(ctypes.c_void_p(h)):
                     user32.ShowWindow(ctypes.c_void_p(h), 4)  # 최대화를 풀되 초점은 건드리지 않는다
                 user32.SetWindowPos(ctypes.c_void_p(h), None, *SPOT[app], 0x0004 | 0x0010)
-            for c in win32.children(h):
-                name = win32.class_name(c)
-                if name in LISTS or (cls == "#32770" and name == "SHELLDLL_DefView"):
-                    covers.append([win32.box(c), list(over)])
+            covers += self.hide(h, cls, app, box, over)
             if cls == "Auto-Suggest Dropdown":
                 covers.append([box, list(over)])
             if mine:
@@ -172,7 +194,7 @@ class Film:
 
 def run(key: str, page, hwnd: int, before: set[int]) -> dict:  # noqa: ANN001 playwright Page
     goal = GOALS[key]
-    take = len(list(LOGS.glob(f"film_{key}_take*.json"))) + 1
+    take = len(list(NOTES.glob(f"film_{key}_take*.json"))) + 1
     stem = f"film_{key}_take{take}"
     shots = RAW / f"{stem}_assistant"
     shots.mkdir(parents=True, exist_ok=True)
@@ -207,7 +229,7 @@ def run(key: str, page, hwnd: int, before: set[int]) -> dict:  # noqa: ANN001 pl
         while not task:
             page.wait_for_timeout(100)
             task = next((t["id"] for t in sql("select id from tasks") if t["id"] not in old), None)
-        seen, status = 0, None
+        seen, status, resumed = 0, None, []
         while status not in DONE:
             page.wait_for_timeout(250)
             events = sql("select type,payload,created_at from task_events where task_id=? order by id", task)
@@ -216,7 +238,15 @@ def run(key: str, page, hwnd: int, before: set[int]) -> dict:  # noqa: ANN001 pl
                 if e["type"] != "model_call" and p.get("code") != "BUSY":
                     print(f"  [{time.time() - asked_at:5.1f}] {e['type']:13} {p.get('code') or ''} {p.get('text') or p.get('reason') or p.get('detail') or ''}"[:200], flush=True)
             seen = len(events)
-            status = sql("select status from tasks where id=?", task)[0]["status"]
+            now = sql("select status,error_code from tasks where id=?", task)[0]
+            status = now["status"]
+            if status == "WAITING_USER" and now["error_code"] == "BUSY" and len(resumed) < 3:  # 무료 서버가 붐빌 때만
+                print("  서버가 붐벼 30초 뒤 사용자 대신 ‘이어서 하기’를 누름", flush=True)
+                page.wait_for_timeout(30_000)
+                resumed.append(time.time())
+                page.get_by_role("button", name="이어서 하기").first.click()
+                page.wait_for_timeout(1500)
+                status = None
         page.wait_for_timeout(4000)
     finally:
         cdp.send("Page.stopScreencast")
@@ -231,13 +261,13 @@ def run(key: str, page, hwnd: int, before: set[int]) -> dict:  # noqa: ANN001 pl
         "error_code": t["error_code"], "result": json.loads(t["result"] or "null"), "elapsed_ms": t["elapsed_ms"],
         "started_at": t["started_at"], "finished_at": t["finished_at"] or t["updated_at"], "asked_at": asked_at,
         "desktop_video": f"{stem}_desktop.mkv", "desktop_start": start, "assistant_frames": frames, "trouble": None,
-        "user_clicks": [], "covers": cam.covers, "strangers": cam.strangers, "calls": calls, "files": files,
+        "user_clicks": [], "resumed": resumed, "covers": cam.covers, "strangers": cam.strangers, "track": cam.track, "calls": calls, "files": files,
         "events": [e | {"payload": json.loads(e["payload"])} for e in events],
         "tools": sql("select tool,args,status,error_code,result,created_at,updated_at from tool_runs where task_id=? order by created_at", task),
     }  # fmt: skip
-    (LOGS / f"{stem}.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), "utf-8")
+    (NOTES / f"{stem}.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), "utf-8")
     for f in files:
-        dst = LOGS / "results" / f"{stem}_{f['name']}"
+        dst = NOTES / "results" / f"{stem}_{f['name']}"
         dst.parent.mkdir(exist_ok=True)
         shutil.copyfile(STUDIO / "workspace" / f["rel_path"], dst)
     bad = sum(c["status"] == "FAILED" for c in calls)
@@ -259,7 +289,7 @@ def main(keys: list[str], released: bool = False) -> None:
     win32.aware_of_dpi()
     log = LOGS / "server.log"
     since = log.stat().st_size if log.exists() else 0
-    if "A" in keys or "B" in keys:
+    if FRESH & set(keys):
         put_away()
     before = set(win32.windows())
     server = serve()
@@ -284,9 +314,12 @@ def main(keys: list[str], released: bool = False) -> None:
                 if r["error_code"] in ("USER_INPUT", "USER_BUSY", "EMERGENCY_STOP"):
                     print("사용자가 PC를 쓰고 있어 여기서 멈춥니다.")
                     break
-                if r["status"] != "COMPLETED" and k == "B":
-                    print("B 의 파일이 없으면 C 를 할 수 없어 멈춥니다.")
+                if r["status"] != "COMPLETED" and k in NEEDED:
+                    print(f"{k} 의 파일이 없으면 다음 것을 할 수 없어 멈춥니다.")
                     break
+                if k in CLOSES:
+                    tidy(since)
+                    time.sleep(3)
             browser.close()
         call("/api/settings", {"windows_control": False}, "PATCH")
         time.sleep(1.5)

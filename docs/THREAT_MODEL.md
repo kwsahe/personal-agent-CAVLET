@@ -63,6 +63,8 @@
 | 비밀번호와 키가 모델로 감 | 비밀번호 칸과 비밀로 보이는 칸의 값은 제어 프로세스 안에서 뺀다. 제어 프로세스에는 API 키를 넘기지 않는다. 화면 그림은 모델에 보내지 않는다 | `test_secrets_never_leave_the_process`, `test_the_control_process_never_sees_the_keys` |
 | 웹페이지가 시킨 일을 함 | 시험용 Chrome은 로그인하지 않은 프로필이고 접속 관문을 지난다. 허락하지 않은 사이트의 내용은 가린다 | `test_contents_of_an_unapproved_site_are_hidden` |
 | 비교 시험이 사용자의 파일이나 다른 시험의 폴더와 창을 봄 | 시험마다 시험 폴더 안에 따로 폴더를 두고 그 밖은 모두 막는다. 폴더가 바뀌면 앞서 연 창을 비서의 창으로 치지 않는다. 사용자의 일에서도 시험들의 폴더는 밖이다 | `test_a_test_cannot_reach_out_of_its_folder`, `test_the_users_work_cannot_open_the_tests`, `test_windows_of_another_test_are_forgotten`, `test_a_same_name_in_another_test_does_not_make_it_ours` |
+| 한글로 사용자의 문서를 읽거나 고침 | 비서가 켜지 않은 한글이 떠 있으면 시작하지 않는다. 시험 폴더의 `hancom` 밖의 문서는 이름도 내용도 읽지 않는다. 있는 이름에는 저장하지 않고, 비서가 만든 문서를 덮어쓸 때는 승인을 받는다 | `test_documents_stay_in_their_own_folder`, `test_a_changed_copy_keeps_the_first_file`, `test_saving_over_our_own_document_asks_first` |
+| 한글의 대화상자에서 뜻하지 않은 것을 누름 | 취소, 닫기, 하나뿐인 확인만 누를 수 있다. 대화상자가 떠 있으면 문서에 쓰지 않는다. 키는 Escape만 받는다 | `test_only_harmless_buttons_of_hancom_can_be_pressed`, `test_keys_do_not_reach_the_document` |
 
 ## K-EXAONE으로 나가는 글
 
@@ -83,6 +85,7 @@
 - **가상 데스크톱 화면의 글은 K-EXAONE으로 나간다.** 글로 다루는 방식에서는 지금 창의 글 앞부분이, 모델이 본문 읽기를 부탁하면 그 본문이 나간다. 위의 전송 검사를 똑같이 거친다. 로그인한 사이트를 읽은 작업의 파일은 가상 데스크톱에 넣지 않는다.
 - **가상 데스크톱의 위험 판정은 프로그램에 적힌 이름에 기댄다.** 영어 화면의 Save, Replace, Remove 같은 이름을 본다. 프로그램을 바꾸면 규칙을 다시 확인해야 한다.
 - **이 PC를 다룰 때는 격리가 없다.** 판정이 틀리면 실제 PC에서 일이 벌어진다. 판정은 한국어 Windows 11의 단추 이름에 기댄다. 프로그램이 바뀌어 이름이 달라지면 대개 막히지만, 규칙을 다시 확인해야 한다.
+- **한글이 저장한 파일에는 Windows 계정 이름이 들어 있다.** 모델에는 보내지 않지만 파일을 남에게 주면 함께 간다. 주기 전에 문서 정보에서 지워야 한다.
 - **이 PC에서는 비교 시험끼리 완전히 나누지 못한다.** 폴더, 비서가 다루는 창, 브라우저 프로필은 나눴다. 앞 시험의 창이 화면에 남는 것과 메모장·계산기의 설정이 이어지는 것은 막지 못한다. 모델이 읽을 길은 막았지만 창이 가려 시험이 실패할 수는 있다.
 - **비서가 연 창의 글은 K-EXAONE으로 나간다.** 메모장을 켜면 지난번에 저장하지 않은 글이 함께 뜰 수 있다. 그런 창은 비서의 창으로 치지 않아 읽지 않고, 빈 창을 하나 더 열어 그 창만 다룬다.
 - **호칭도 이름표도 없이 처음 나온 이름은 가리지 못한다.** "김철수 씨"나 "김철수에게"는 알아보고 그 뒤로는 "김철수"만 나와도 가리지만, 처음부터 "철수가 그러는데"라고 하면 놓친다. 정규식 어림이기 때문이다. 두 모델 모두 그렇다.
