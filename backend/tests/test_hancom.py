@@ -217,6 +217,27 @@ def test_targets_point_at_one_place():
         assert e.value.code == code
 
 
+def test_one_paragraph_can_be_changed_in_several_places(monkeypatch):
+    """한 번에 같은 문단의 세 곳을 고치면, 두 번째부터 고치기 전의 글을 믿어 TEXT_MISMATCH 가 났다."""
+    doc = [hwp.Para("총예산은 690,000원이고 30명이면 1인당 23,000원이다."), hwp.Para("끝")]
+    monkeypatch.setattr(hwp, "read", lambda app: [hwp.Para(p.text) for p in doc])
+    ui = Hancom.__new__(Hancom)
+    ui._paper = lambda: (0, type("App", (), {"Run": lambda self, name: None})())
+    ui._known = lambda turn, app: hwp.read(app)
+    ui._start = lambda hwnd: None
+    ui._tell = lambda turn, app: {}
+
+    def change(hwnd, app, order, para, c):
+        assert para.text == doc[order].text  # 지금 화면의 글을 보고 고른다
+        doc[order].text = para.text.replace(c["replace_only"], c["text"])
+
+    ui._change_body = change
+    pairs = (("690,000원", "850,000원"), ("30명", "50명"), ("23,000원", "17,000원"))
+    done = ui.edit(1, [_change("p1", replace_only=a, text=b) for a, b in pairs])
+    assert done["changed"] == 3
+    assert doc[0].text == "총예산은 850,000원이고 50명이면 1인당 17,000원이다."
+
+
 # ── 위험 판정 ────────────────────────────────────────────────
 
 

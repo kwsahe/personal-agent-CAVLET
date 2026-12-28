@@ -461,8 +461,12 @@ class Hancom:
         paras = self._known(turn, app)
         jobs = [(self._where(paras, c), c) for c in changes]  # 하나라도 잘못 가리켰으면 아무것도 고치지 않는다
         self._start(hwnd)
+        touched: set[str] = set()
         for (number, order, para), c in [j for j in jobs if not j[1]["delete"]]:
             app.Run("Cancel")
+            if c["target"] in touched:  # 앞에서 고친 곳을 또 고친다. 글이 이미 달라졌으니 다시 읽는다
+                number, order, para = self._where(hwp.read(app), c)
+            touched.add(c["target"])
             if number is None:
                 self._change_body(hwnd, app, order, para, c)
             else:
