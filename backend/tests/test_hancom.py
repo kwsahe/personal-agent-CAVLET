@@ -1,5 +1,6 @@
-"""한컴오피스 한글을 다루는 작업. 모델도 PC 도 가짜다. 실제 한글은 demo/youtube/hancom/try_out.py 가 움직인다."""
+"""한컴오피스 한글을 다루는 작업. 모델도 PC 도 가짜다. 실제 한글은 demo/youtube/hancom/drive.py 가 움직인다."""
 
+import inspect
 import json
 
 import pytest
@@ -77,6 +78,10 @@ class FakeHancom(FakePC):
     async def hancom(self, turn, do, **a):
         self.on_act()
         await self.ready()
+        extra = {"open_app": None} if do == "open" else {}
+        inspect.signature(getattr(Hancom, do)).bind(
+            None, turn, **a, **extra
+        )  # 진짜 드라이버도 이 일을 이 인자로 받는다
         self.log.append((do, a.get("path", "")))
         if do == "status":
             return {"file": self.file, "document": hwp.digest(self.doc), "characters": hwp.length(self.doc)}

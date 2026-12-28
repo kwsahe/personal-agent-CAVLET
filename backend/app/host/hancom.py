@@ -192,6 +192,12 @@ class Hancom:
     def read(self, turn: int) -> dict[str, Any]:
         return self._tell(turn, self._paper()[1], 2000)
 
+    def status(self, _turn: int) -> dict[str, Any]:
+        """저장해도 되는지 판정할 때 보는 것. 지금 문서가 어느 파일이고 내용이 무엇인지."""
+        app = self._paper()[1]
+        paras, path = hwp.read(app), self._path(app)
+        return {"file": Path(path).name if path else "", "document": hwp.digest(paras), "characters": hwp.length(paras)}
+
     def _known(self, turn: int, app: Any) -> list[hwp.Para]:
         """모델이 본 그대로인 문서. 그사이 바뀌었으면 번호가 다른 곳을 가리킬 수 있어 멈춘다."""
         paras = hwp.read(app)
