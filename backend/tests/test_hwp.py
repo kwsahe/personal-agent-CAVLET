@@ -64,7 +64,7 @@ def test_positions_count_like_hancom_does():
 def test_the_outline_for_the_model_has_numbers_and_no_account_name():
     out = hwp.outline(hwp.parse(document(TITLE, MIXED, TABLE, EMPTY)))
     assert out[0] == {"id": "p1", "text": "큰 제목", "size": 20, "bold": True, "align": "center"}
-    assert out[2] == {"id": "p3", "table": "t1", "cells": [["이름", "값"], ["가", "1,000"]]}
+    assert out[2] == {"id": "p3", "table": "t1", "cells": {"t1r1": ["이름", "값"], "t1r2": ["가", "1,000"]}}
     assert out[3] == {"id": "p4", "text": ""}
     assert "계정이름" not in str(out)
     long = hwp.outline([hwp.Para(text="가" * 300, at=[*range(300)], end=300)], limit=50)[0]

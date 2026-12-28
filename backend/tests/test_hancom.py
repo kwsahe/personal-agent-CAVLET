@@ -16,7 +16,7 @@ from app.host.apps import APPS
 from app.host.hancom import Fail, Hancom
 from app.host.hand import chord, dubeolsik
 from app.providers.fake import use
-from app.tools import hancom, registry, windows
+from app.tools import desktop, hancom, registry, windows
 from app.tools.ui_driver import UiError
 from tests.test_engine import drain, events, get, pending
 from tests.test_exaone import exaone, setenv, team  # noqa: F401 준비물
@@ -284,6 +284,12 @@ async def test_documents_stay_in_their_own_folder(ctx, pc):  # noqa: F811
     assert (await judge(ctx, "hancom_open", name="없음.hwpx")).code == "NOT_FOUND"
 
 
+def test_a_name_without_the_extension_is_the_same_document():
+    """탐색기는 확장자를 숨긴다. 모델이 거기서 본 이름을 그대로 적어도 된다."""
+    assert hancom.NameArgs(name=" 기획안 ").name == "기획안.hwpx" == hancom.NameArgs(name="기획안.hwpx").name
+    assert hancom.NameArgs(name="기획안.hwp").name == "기획안.hwp"  # 다른 형식은 그대로 두고 판정에서 막는다
+
+
 @pytest.mark.parametrize(("keys", "ok"), [("12*3=", True), ("1 + 2 =", True), ("sin(3)", False), ("", False)])
 def test_only_the_buttons_of_the_calculator(keys, ok):
     tool = next(t for t in windows.TOOLS if t.name == "desktop_enter_keys")
@@ -292,6 +298,30 @@ def test_only_the_buttons_of_the_calculator(keys, ok):
     else:
         with pytest.raises(ValidationError):
             tool.args(keys=keys)
+
+
+def test_sums_may_be_written_one_after_another():
+    """모델은 식 여러 개를 줄바꿈이나 ; 로 나눠 한 번에 적는다. = 뒤가 아닌 곳에서 나뉘면 수가 붙어 버리니 받지 않는다."""
+    tool = next(t for t in windows.TOOLS if t.name == "desktop_enter_keys")
+    assert tool.args(keys="5000*50=;3000*50=\n4+5=").keys == "5000*50=3000*50=4+5="
+    for bad in ("5000*50;3000*50=", "5000*50\n3000*50=", "1=" * 31):
+        with pytest.raises(ValidationError):
+            tool.args(keys=bad)
+
+
+async def test_every_sum_gets_its_own_result(ctx, monkeypatch):  # noqa: F811
+    pc = FakeHancom()
+    await pc.launch("calculator")
+
+    async def driver(_):
+        return pc
+
+    monkeypatch.setattr(desktop, "_driver", driver)
+    tool = next(t for t in windows.TOOLS if t.name == "desktop_enter_keys")
+    out = await tool.execute(tool.args(keys="50*3=\n20+4=\n7"), ctx)
+    assert out.ok and out.data["pressed"] == 11
+    assert out.data["results"] == [{"keys": "50*3=", "display": "150"}, {"keys": "20+4=", "display": "24"}]
+    assert [e.get("display") for e in out.evidence] == ["150", "24"]
 
 
 # ── 처음부터 끝까지 ──────────────────────────────────────────
@@ -427,6 +457,7 @@ class Keyboard:
     """실제 한글의 행동(2026-12-28 에 잼).
 
     한글 상태면 글자를 조합하는 동안 커서가 멈춰 있고 다음 글자로 넘어갈 때 한 칸 간다. 영문이면 친 만큼 간다.
+    조합이 열린 채 누른 다른 키는 조합을 끝내는 데만 쓰이고 사라진다. End 는 조합을 끝내고 커서도 그 자리에 둔다.
     문단 맨 앞의 ‘1. ’은 자동 번호로 바뀌어 글에서 빠지고, 바로 되돌리면 글자로 돌아온다.
     """
 
@@ -446,6 +477,8 @@ class Keyboard:
             self.heading = 0
         elif key == "backspace":
             self.done -= 1
+        elif key == "end":
+            self.done, self.run = self.at + bool(self.run), ""
         elif self.korean:
             self.run += key[-1]
         else:
@@ -485,6 +518,36 @@ def test_letters_hancom_takes_for_digits_are_spelled_instead(monkeypatch, korean
     assert k.keys == [*extra, "r", "l", "a", "n", "s"]
 
 
+def test_an_open_syllable_is_closed_before_the_next_key(monkeypatch):
+    """‘안내문’으로 끝나면 조합이 열려 있어, 다음에 누른 Delete 나 Tab 이 사라졌다. 옛 글 뒤에 새 글이 붙고 칸이 어긋났다."""
+    k = Keyboard(korean=True)
+    driver(monkeypatch, k)._type(1, None, "행사 안내문")
+    assert k.keys == ["a", "n", "s", "end"] and not k.run
+    k = Keyboard(korean=True)
+    driver(monkeypatch, k)._type(1, None, "행사 안내")
+    assert k.keys == []
+
+
+@pytest.mark.parametrize("job", ["edit", "write", "save"])
+def test_work_begins_by_closing_a_syllable_left_open(monkeypatch, job):
+    """글을 쓰는 도중 사용자가 멈추면 글자가 조합되다 만 채로 남는다."""
+    k = Keyboard(korean=True)
+    d, seen = driver(monkeypatch, k), []
+    k.run = "tp"
+    monkeypatch.setattr(d, "_paper", lambda: (1, type("App", (), {"Run": lambda s, what: seen.append(k.run)})()))
+    monkeypatch.setattr(d, "_known", lambda turn, app: [])
+    monkeypatch.setattr(host_hancom.hwp, "read", lambda app: 1 / 0)
+    monkeypatch.setattr(d, "_path", lambda app: "다른 파일")
+    call = {
+        "edit": lambda: d.edit(1, []),
+        "write": lambda: d.write(1, [{"text": "가"}], None),
+        "save": lambda: d.save(1, "C:/새 글.hwpx", True),
+    }
+    with pytest.raises((Fail, ZeroDivisionError, AttributeError)):
+        call[job]()
+    assert seen[0] == "" and k.keys[0] == "end"
+
+
 @pytest.mark.parametrize("korean", [True, False])
 def test_such_letters_in_a_row_are_spelled_together(monkeypatch, korean):
     """‘따옴’은 둘 다 그런 글자다. 뒤 글자를 치면 앞 글자가 정해지며 커서가 한 칸 간다. 영문이라서 간 것이 아니다."""
@@ -514,3 +577,28 @@ def test_typing_works_again_after_the_size_box(monkeypatch, now):
     monkeypatch.setattr(d, "_wait", lambda ready, seconds: shape.insert(0, (14, False, "left")) or ready())
     d._style(1, None, (14, False, "left"))
     assert k.keys == ([] if now[0] == 14 else ["ctrl+a", "return", "escape"])
+
+
+@pytest.mark.parametrize(
+    ("name", "args", "note"),
+    [
+        ("hancom_write", {"paragraphs": [{"text": "가"}]}, "남은 것만"),
+        ("hancom_table", {"rows": [["가", "나"], ["다", "라"]]}, "bold"),
+        ("hancom_read", {}, "지금 화면부터"),
+    ],
+)
+async def test_the_model_hears_what_a_stop_may_have_left_undone(ctx, monkeypatch, name, args, note):  # noqa: F811
+    """표를 채우다 멈춘 뒤 이어 갔더니 모델이 빈칸만 채우고 정렬과 굵게는 빠뜨렸다. 빠졌을 수 있다고 들은 적이 없었다."""
+
+    class Stopped:
+        async def hancom(self, turn, do, **kw):
+            raise UiError("USER_INPUT", "마우스를 움직이셔서 멈췄습니다.")
+
+    async def stopped(_):
+        return Stopped()
+
+    monkeypatch.setattr(desktop, "_driver", stopped)
+    tool = next(t for t in hancom.TOOLS if t.name == name)
+    out = await tool.execute(tool.args(**args), ctx)
+    assert out.needs_user == "마우스를 움직이셔서 멈췄습니다."  # 사용자에게는 도구 이름을 보이지 않는다
+    assert note in out.data["message"]

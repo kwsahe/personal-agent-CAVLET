@@ -7,10 +7,10 @@ Phase 5.3-HWP의 단계와 지금 상태입니다. 이어서 할 때는 [인수�
 | 단계 | 상태 | 남긴 것 |
 |---|---|---|
 | 01 환경 분석 | 완료 | 아래 "환경" |
-| 02 한글 제어 구현 | 코드 완료. 실제 한글에서 고칠 것이 나올 수 있음 | `backend/app/host/hancom.py`, `backend/app/tools/hancom.py`, `backend/app/tools/hwpx.py` |
-| 03 모의 시험 | 완료 | `backend/tests/test_hancom.py`, `test_hwp.py`, `test_hancom_film.py` 59개. 저장소 전체로는 1,063개 통과(2026-12-28) |
-| 04 실제 한글 제어 시험 | 도구(`drive.py`)만 만듦. PC 화면이 잠겨 있어 돌리지 못함 | |
-| 05 EXAONE 문서 작성 시험 | 도구(`trial.py`, `grade.py`)만 만듦 | |
+| 02 한글 제어 구현 | 완료. 실제 한글에서 나온 문제를 고침([보고서](HANCOM_TEST_REPORT.md#실제-한글에서만-드러난-문제)) | `backend/app/host/hancom.py`, `backend/app/tools/hancom.py`, `backend/app/tools/hwpx.py` |
+| 03 모의 시험 | 완료 | `backend/tests/test_hancom.py`, `test_hwp.py`, `test_hancom_film.py` 83개. 저장소 전체로는 1,115개 통과(2026-12-28) |
+| 04 실제 한글 제어 시험 | 완료. H01~H15, H17, H18 통과. **AI가 해낸 것이 아니라 드라이버만 움직인 시험** | [시험 보고서](HANCOM_TEST_REPORT.md) |
+| 05 EXAONE 문서 작성 시험 | 완료. 기획안(K1), 수정본(K2), 바뀌는 문제(K3) 통과. 처음에는 여러 번 떨어졌고 그 기록도 남김 | [시험 보고서](HANCOM_TEST_REPORT.md#실제-k-exaone-시험) |
 | 06 최종 촬영 | 도구(`shoot.py`)만 만듦. **녹화는 사용자 허락 뒤** | |
 | 07 원본 영상 검증 | 도구만 만듦 | |
 | 08 일반 영상 | 도구만 만듦 | |

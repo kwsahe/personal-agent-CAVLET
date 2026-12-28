@@ -456,7 +456,7 @@ def _tool(run: Run) -> Callable[[Any, ToolContext], Awaitable[ToolResult]]:
             r = fail(e.code, e.message)
             if e.code in NEEDS_USER:
                 r.needs_user = e.message
-                r.data["message"] += " 이어서 할 때는 지금 화면부터 다시 확인하세요."
+                r.data["message"] += " " + c.memo.get("resume", "이어서 할 때는 지금 화면부터 다시 확인하세요.")
                 return r
             state = e.state
             if state is None and e.code != "UI_NO_ANSWER":  # 판정하다 멈춘 것이면 지금 화면을 따로 읽어 준다

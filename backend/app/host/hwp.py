@@ -125,7 +125,9 @@ def outline(paras: list[Para], limit: int = 2000) -> list[dict[str, Any]]:
         d: dict[str, Any] = {"id": f"p{i}"}
         if p.table:
             tables += 1
-            d |= {"table": f"t{tables}", "cells": p.table.grid()}
+            # 줄마다 번호를 붙인다. 번호 없이 주면 모델이 머리글 줄을 빼고 세어 엉뚱한 줄을 고쳤다
+            rows = {f"t{tables}r{r}": row for r, row in enumerate(p.table.grid(), 1)}
+            d |= {"table": f"t{tables}", "cells": rows}
         if p.text or not p.table:
             d["text"] = p.text[:limit]
         if p.text:

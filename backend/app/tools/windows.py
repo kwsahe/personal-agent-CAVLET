@@ -491,12 +491,15 @@ class LaunchArgs(Args):
 
 
 class EnterArgs(Args):
-    keys: str = Field(description="누를 차례대로. 숫자, + - * / . = 와 지우기 C 만 쓴다. 예: 12*3=")
+    keys: str = Field(
+        description="누를 차례대로. 숫자, + - * / . = 와 지우기 C 만 쓴다. 예: 12*3= 식이 여럿이면 줄을 바꿔 적는다. "
+        "결과는 results 에 식마다 온다."
+    )
 
     @field_validator("keys")
     @classmethod
     def _only(cls, v: str) -> str:
-        v = v.replace(" ", "")
+        v = re.sub(r"=[\s;]+", "=", v).replace(" ", "")  # = 뒤에서만 나눈다. 다른 곳에서 붙이면 다른 수가 된다
         if not re.fullmatch(r"[0-9+\-*/.=C]{1,60}", v):
             raise ValueError("숫자와 + - * / . = C 만, 60개까지 적으세요. × 는 *, ÷ 는 / 로 적습니다.")
         return v
@@ -528,7 +531,16 @@ async def _arrange(a: ArrangeArgs, c: ToolContext, d: Any) -> ToolResult:
 
 
 async def _enter(a: EnterArgs, c: ToolContext, d: Any) -> ToolResult:
-    return desktop._result(await d.enter(c.turn, a.keys), c, "enter", a.keys)
+    """식마다 = 까지 누르고 그때 화면에 나온 결과를 읽는다. 앞 식의 결과는 다음 식을 누르면 사라진다."""
+    shown, evidence = [], []
+    for one in re.findall(r"[^=]*=|[^=]+$", a.keys):
+        out = await d.enter(c.turn, one)
+        if one.endswith("="):
+            shown.append({"keys": one, "display": out["state"]["active_window"].get("display", "")})
+            evidence += desktop._evidence(out["state"])
+    r = desktop._result({**out, "pressed": len(a.keys), "results": shown}, c, "enter", a.keys)
+    r.evidence = evidence or r.evidence
+    return r
 
 
 _CHANGED: dict[str, dict[str, Any]] = {

@@ -229,6 +229,8 @@ class Hancom:
                 self._keys(hwnd, "ctrl+z")
             text = text[first.end() :]
         self._letters(hwnd, app, text)
+        if text and LIKE_DIGITS.fullmatch(text[-1]):
+            self._keys(hwnd, "end")  # 조합을 끝낸다. 열어 두면 다음에 누른 키가 사라진다. 화살표는 칸을 벗어난다
 
     def _letters(self, hwnd: int, app: Any, text: str) -> None:
         for part in LIKE_DIGITS.split(text):
@@ -265,6 +267,11 @@ class Hancom:
             if label(n) == name and role in ("", n.role) and n.box and not n.p["offscreen"]:
                 return n
         raise Fail("NO_BUTTON", f"한글 화면에서 ‘{name}’을(를) 찾지 못했습니다. 창이 좁으면 최대화해 보세요.")
+
+    def _start(self, hwnd: int) -> None:
+        """글 쓰는 자리에서 일을 시작한다. 쓰다가 멈춘 일이 조합되다 만 글자를 남겼으면 끝맺는다."""
+        self._into_text(hwnd)
+        self._keys(hwnd, "end")
 
     def _into_text(self, hwnd: int) -> None:
         """글을 쓰는 자리에 초점을 둔다. 이미 있으면 누르지 않는다."""
@@ -307,7 +314,7 @@ class Hancom:
 
     def _new_line(self, hwnd: int, app: Any, after: int | None) -> int:
         """쓸 자리로 간다. 비어 있는 마지막 문단이면 그대로 쓰고, 아니면 새 문단을 연다. 쓸 문단의 순서를 돌려준다."""
-        self._into_text(hwnd)
+        self._start(hwnd)
         app.Run("Cancel")
         paras = hwp.read(app)
         last = len(paras) - 1 if after is None else after
@@ -414,7 +421,11 @@ class Hancom:
         made = lambda: (p := hwp.read(app)[at]).table and p.table.grid() == rows  # noqa: E731
         if not self._wait(made, 2):
             self._tell(turn, app)
-            raise Fail("TABLE_MISMATCH", "표의 칸이 부탁한 것과 다릅니다. hancom_read 로 보고 hancom_edit 로 고치세요.")
+            raise Fail(
+                "TABLE_MISMATCH",
+                "표의 칸이 부탁한 것과 달라 맞춤과 굵게도 넣지 않았습니다. "
+                "hancom_read 로 보고 hancom_edit 로 고치세요.",
+            )
         number = sum(p.table is not None for p in hwp.read(app)[:at])
         self._dress(hwnd, app, number, height, width, look)
         app.Run("MoveDocEnd")
@@ -449,7 +460,7 @@ class Hancom:
         hwnd, app = self._paper()
         paras = self._known(turn, app)
         jobs = [(self._where(paras, c), c) for c in changes]  # 하나라도 잘못 가리켰으면 아무것도 고치지 않는다
-        self._into_text(hwnd)
+        self._start(hwnd)
         for (number, order, para), c in [j for j in jobs if not j[1]["delete"]]:
             app.Run("Cancel")
             if number is None:
@@ -458,6 +469,7 @@ class Hancom:
                 self._change_cell(hwnd, app, number, order, para, c)
         gone = sorted((order for (_, order, _), c in jobs if c["delete"]), reverse=True)
         for order in gone:
+            app.SetPos(0, order, 0)
             app.SelectText(order, 0, order + 1, 0)
             self._keys(hwnd, "delete")
         app.Run("Cancel")
@@ -504,12 +516,11 @@ class Hancom:
         start, end = (para.span(old) if old else None) or (para.at[0] if para.at else 0, para.end)
         part = old if old is not None else para.text
         want = self._want(para, c)
+        app.SetPos(0, order, 0)  # 고르기는 커서가 있는 곳에서만 된다. 앞에서 칸을 고쳤으면 커서가 아직 표 안에 있다
         if part:
             app.SelectText(order, start, order, end)
             if self._picked(app) != part:
                 raise Fail("NOT_SELECTED", f"{c['target']}에서 고칠 글을 고르지 못했습니다.")
-        else:
-            app.SetPos(0, order, 0)
         if text is not None:
             if part:
                 self._keys(hwnd, "delete")
@@ -550,7 +561,7 @@ class Hancom:
         """새 이름으로 저장한다. again 이면 지금 문서의 파일에 그대로 저장한다."""
         file = Path(path)
         hwnd, app = self._paper()
-        self._into_text(hwnd)
+        self._start(hwnd)
         app.Run("Cancel")
         if again:
             if Path(self._path(app)) != file:

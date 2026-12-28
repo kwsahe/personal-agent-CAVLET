@@ -104,7 +104,8 @@ class NameArgs(Args):
     @field_validator("name")
     @classmethod
     def _trim(cls, v: str) -> str:
-        return v.strip()
+        v = v.strip()
+        return v if "." in v else f"{v}.hwpx"  # 탐색기는 확장자를 숨긴다. 거기서 본 이름을 그대로 적기도 한다
 
 
 # ── 위험 판정 ────────────────────────────────────────────────
@@ -200,11 +201,21 @@ async def _read(_a: desktop.Empty, c: ToolContext, d: Any) -> ToolResult:
     return desktop._result(await d.hancom(c.turn, "read"), c, "read")
 
 
+# 도중에 사용자가 멈추면 어디까지 했는지 모델은 모른다. 이어 갈 때 볼 말이고 사용자 화면에는 나오지 않는다
+CUT_TEXT = "쓰던 도중이라 마지막 문단이 잘렸을 수 있습니다. hancom_read 로 보고 고친 다음, 남은 것만 쓰세요."
+CUT_TABLE = (
+    "표를 만들던 도중입니다. hancom_read 로 보고, 표가 없으면 다시 만드세요. "
+    "표가 있으면 hancom_edit 로 빈칸을 채우고, 칸의 맞춤(align)과 굵게(bold)도 빠졌을 수 있으니 함께 정하세요."
+)
+
+
 async def _write(a: WriteArgs, c: ToolContext, d: Any) -> ToolResult:
+    c.memo["resume"] = CUT_TEXT
     return _done(await d.hancom(c.turn, "write", **a.model_dump()), c, "write", a.model_dump())
 
 
 async def _table(a: TableArgs, c: ToolContext, d: Any) -> ToolResult:
+    c.memo["resume"] = CUT_TABLE
     look = {**a.model_dump(include={"header", "total", "align", "size"})}
     return _done(await d.hancom(c.turn, "table", rows=a.rows, look=look, after=a.after), c, "table", a.rows)
 
