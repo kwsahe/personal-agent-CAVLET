@@ -11,13 +11,14 @@ from app.core import policy
 from app.core.config import get_config
 from app.db import session
 from app.db.models import Task
+from app.host.apps import APPS
 from app.host.client import HostClient
 from app.host.hand import chord
 from app.providers import exaone_policy
 from app.providers.fake import use
 from app.providers.models import EXAONE
 from app.providers.router import Unavailable
-from app.tools import registry, windows
+from app.tools import hancom, registry, windows
 from app.tools.base import ToolContext
 from app.tools.ui_driver import UiError
 from tests.test_api import api  # noqa: F401 준비물
@@ -96,7 +97,7 @@ class FakePC:
             text = {"text": self.name if aid else self.text, "editable": True} if role == "text" else {}
             out.append({"id": i, "role": role, "name": name, **text})
         win = self._window()
-        sig = json.dumps([win, out[0].get("text"), self.expr], ensure_ascii=False)
+        sig = json.dumps([win, out and out[0].get("text"), self.expr], ensure_ascii=False)
         return {"active_window": win, "windows": [{"id": f"s{self.n}-w1", **win}], "elements": out, "signature": sig}
 
     def _find(self, turn, element_id):
@@ -182,7 +183,9 @@ def press(request, *names):
 
 def test_windows_tasks_get_the_same_tools_with_stricter_rules():
     mine = registry.for_task("work", ["gui"], "accessibility", "windows")
-    assert mine.keys() == TOOL_NAMES | {"ask_user", "desktop_arrange_window"}  # 파일을 바로 쓰는 지름길은 없다
+    documents = {t.name for t in hancom.TOOLS} if "hancom" in APPS else set()  # 한글이 설치된 PC 에서만
+    extra = {"ask_user", "desktop_arrange_window", "desktop_enter_keys"}
+    assert mine.keys() == TOOL_NAMES | extra | documents  # 파일을 바로 쓰는 지름길은 없다
     docker = registry.for_task("work", ["gui"], "accessibility")
     judged = ("desktop_invoke_element", "desktop_set_text", "desktop_select_item", "desktop_press_key")
     assert all(mine[n].assess is not docker[n].assess for n in judged)

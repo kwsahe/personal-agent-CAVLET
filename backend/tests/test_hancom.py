@@ -1,0 +1,412 @@
+"""한컴오피스 한글을 다루는 작업. 모델도 PC 도 가짜다. 실제 한글은 demo/youtube/hancom/try_out.py 가 움직인다."""
+
+import json
+
+import pytest
+from pydantic import ValidationError
+
+from app.agents import harness, prompts, verifier
+from app.core import policy
+from app.db import session
+from app.host import hwp
+from app.host.apps import APPS
+from app.host.hancom import Fail, Hancom
+from app.providers.fake import use
+from app.tools import hancom, registry, windows
+from app.tools.ui_driver import UiError
+from tests.test_engine import drain, events, get, pending
+from tests.test_exaone import exaone, setenv, team  # noqa: F401 준비물
+from tests.test_hwp import NS, tc, write_hwpx
+from tests.test_windows import FakePC, ctx, info, on_windows, results  # noqa: F401 준비물
+
+pytestmark = pytest.mark.skipif("hancom" not in APPS, reason="이 PC 에 한컴오피스 한글이 없다")
+
+
+def section(paras):
+    """가짜 한글이 저장하는 본문."""
+    out = []
+    for p in paras:
+        if p.table:
+            rows = "".join(
+                f"<hp:tr>{''.join(tc(r, c, text) for c, text in enumerate(row))}</hp:tr>"
+                for r, row in enumerate(p.table.grid())
+            )
+            inner = f'<hp:tbl rowCnt="{p.table.rows}" colCnt="{p.table.columns}">{rows}</hp:tbl>'
+        else:
+            inner = f"<hp:t>{p.text}</hp:t>"
+        style = f'charPrIDRef="{int(p.bold)}"', f'paraPrIDRef="{int(p.align == "center")}"'
+        out.append(f"<hp:p {style[1]}><hp:run {style[0]}>{inner}</hp:run></hp:p>")
+    return f"<hs:sec {NS}>{''.join(out)}</hs:sec>"
+
+
+class FakeHancom(FakePC):
+    """한글까지 있는 가짜 PC. 문서의 번호와 요약은 진짜와 같은 코드(hwp.outline)로 만든다."""
+
+    def __init__(self):
+        super().__init__()
+        self.doc, self.file, self.changed, self.breaks = [hwp.Para()], "", False, ""
+
+    async def launch(self, app, extra=None):
+        await super().launch(app, extra)
+        if app == "hancom":
+            self.doc, self.file, self.changed = [hwp.Para()], "", False
+        return {}
+
+    def _window(self):
+        if self.apps[0] != "hancom" or self.saving:
+            return super()._window()
+        name = self.file or "새 문서"
+        return {
+            "application": "한컴오피스 한글", "title": f"{'*' * self.changed}{name} - 한글", "pages": 1,
+            "paragraphs": len(self.doc), "tables": sum(p.table is not None for p in self.doc),
+            "characters": hwp.length(self.doc),
+        }  # fmt: skip
+
+    def _elements(self):
+        return [] if self.apps[0] == "hancom" else super()._elements()
+
+    async def enter(self, turn, keys):
+        self.log.append(("enter", keys))
+        for k in keys:
+            if k == "=":
+                self.shown, self.done = f"{eval(self.expr):,}", True  # noqa: S307 시험에서만 쓰는 숫자와 기호
+            else:
+                self.expr, self.done = ("" if self.done else self.expr) + k, False
+        return {"pressed": len(keys), "state": await self.state(turn)}
+
+    async def hancom(self, turn, do, **a):
+        self.on_act()
+        await self.ready()
+        self.log.append((do, a.get("path", "")))
+        if do == "status":
+            return {"file": self.file, "document": hwp.digest(self.doc), "characters": hwp.length(self.doc)}
+        if do == self.breaks:
+            raise UiError("NO_TABLE", "표가 만들어지지 않았습니다.", await self.state(turn))
+        if do == "write":
+            self._put(a["after"], [hwp.Para(p["text"], size=p["size"], bold=p["bold"], align=p["align"])
+                                   for p in a["paragraphs"]])  # fmt: skip
+        elif do == "table":
+            cells = {(r, c): hwp.Cell(0, [hwp.Para(t)]) for r, row in enumerate(a["rows"]) for c, t in enumerate(row)}
+            self._put(a["after"], [hwp.Para(table=hwp.Table(len(a["rows"]), len(a["rows"][0]), cells))])
+        elif do == "edit":
+            for c in a["changes"]:
+                self._change(c)
+        elif do == "save":
+            path = windows.Path(a["path"])
+            write_hwpx(path, section(self.doc))
+            self.file, self.changed = path.name, False
+        elif do == "open":
+            self.apps, self.file, self.changed = ["hancom"], windows.Path(a["path"]).name, False
+        return {"document": hwp.outline(self.doc), "pages": 1, "state": await self.state(turn)}
+
+    def _put(self, after, new):
+        self.changed = True
+        at = int(after[1:]) if after else len(self.doc)
+        if not after and self.doc == [hwp.Para()]:
+            self.doc = []
+            at = 0
+        self.doc[at:at] = new
+
+    def _change(self, c):
+        number, order, para = Hancom._where(self.doc, c)
+        if number is None and c["delete"]:
+            del self.doc[order]
+        elif number is None:
+            old = c["replace_only"]
+            self.doc[order].text = para.text.replace(old, c["text"]) if old else c["text"]
+        else:
+            table = [p.table for p in self.doc if p.table][number]
+            r, k = (int(x) - 1 for x in c["target"].partition("r")[2].split("c"))
+            table.cells[r, k] = hwp.Cell(order, [hwp.Para(c["text"])])
+        self.changed = True
+
+
+@pytest.fixture
+def pc(exaone, setenv, monkeypatch):  # noqa: F811
+    setenv(ENABLE_HOST_CONTROL="true")
+    with session.write() as s:
+        session.put_setting(s, "windows_control", {"at": "now"})
+    fake = FakeHancom()
+    monkeypatch.setattr("app.agents.backend.HostClient", lambda: fake)
+    return fake
+
+
+# ── 도구의 모양 ──────────────────────────────────────────────
+
+
+def test_hancom_tools_are_given_only_where_hancom_is(monkeypatch):
+    names = {t.name for t in hancom.TOOLS}
+    assert names <= registry.for_task("work", ["gui"], "accessibility", "windows").keys()
+    assert not names & registry.for_task("work", ["gui"], "accessibility").keys()  # 가상 데스크톱에는 없다
+    monkeypatch.delitem(APPS, "hancom")
+    assert not names & registry.for_task("work", ["gui"], "accessibility", "windows").keys()
+    assert "한글" not in prompts.work("accessibility", "windows").replace("한글로", "")
+
+
+def test_schemas_are_written_out_in_full():
+    """모델마다 $ref 를 다르게 읽는다. 안쪽 모양까지 펼쳐 보낸다."""
+    for t in hancom.TOOLS:
+        text = json.dumps(t.input_schema)
+        assert "$ref" not in text and "$defs" not in text
+    paragraph = next(t for t in hancom.TOOLS if t.name == "hancom_write").input_schema["properties"]["paragraphs"]
+    assert set(paragraph["items"]["properties"]) == {"text", "size", "bold", "align"}
+
+
+def test_tool_descriptions_hold_no_answers():
+    """시연 과제의 답이나 낱말을 도구 설명과 안내문에 미리 적지 않는다."""
+    said = json.dumps([t.definition() for t in [*hancom.TOOLS, *windows.TOOLS]], ensure_ascii=False)
+    said += prompts.work("accessibility", "windows")
+    for word in ("690", "850", "교육", "강사", "교재", "다과", "대관", "기획안", "예산", "만족도"):
+        assert word not in said
+
+
+def test_tables_must_be_square():
+    ok = hancom.TableArgs(rows=[["이름", "값"], ["가", "1"]])
+    assert ok.header and not ok.total and ok.align == []
+    for bad in ({"rows": [["이름", "값"], ["가"]]}, {"rows": []}, {"rows": [["가"]], "align": ["left", "right"]}):
+        with pytest.raises(ValidationError):
+            hancom.TableArgs(**bad)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"target": "p1"},  # 고칠 것이 없다
+        {"target": "p1", "text": "가\n나"},
+        {"target": "첫 문단", "text": "가"},
+        {"target": "t1r1c1", "delete": True},
+        {"target": "p1", "replace_only": "가"},
+    ],
+)
+def test_changes_must_say_what_to_change(bad):
+    with pytest.raises(ValidationError):
+        hancom.EditArgs(changes=[bad])
+
+
+# ── 고칠 곳 찾기 ─────────────────────────────────────────────
+
+
+def _change(target, **kw):
+    return hancom.EditArgs(changes=[{"target": target, **kw}]).model_dump()["changes"][0]
+
+
+def test_targets_point_at_one_place():
+    cells = {(0, 0): hwp.Cell(0, [hwp.Para("가")]), (0, 1): hwp.Cell(1, [hwp.Para("30명")])}
+    paras = [hwp.Para("30명이 30번"), hwp.Para(table=hwp.Table(1, 2, cells)), hwp.Para("끝")]
+    assert Hancom._where(paras, _change("p1", text="x"))[:2] == (None, 0)
+    number, order, para = Hancom._where(paras, _change("t1r1c2", text="50명"))
+    assert (number, order, para.text) == (0, 1, "30명")
+    for bad, code in (
+        (_change("p9", text="x"), "NO_PARAGRAPH"),
+        (_change("p2", text="x"), "IS_TABLE"),
+        (_change("t2r1c1", text="x"), "NO_CELL"),
+        (_change("t1r5c1", text="x"), "NO_CELL"),
+        (_change("p1", text="50", replace_only="30"), "NOT_UNIQUE"),
+        (_change("p3", delete=True), "LAST_PARAGRAPH"),
+    ):
+        with pytest.raises(Fail) as e:
+            Hancom._where(paras, bad)
+        assert e.value.code == code
+
+
+# ── 위험 판정 ────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("facts", "want"),
+    [
+        ({"name": "취소 : ALT+C", "window_kind": "dialog"}, "allow"),
+        ({"name": "저장 안 함 : ALT+N", "window_kind": "dialog"}, "block"),  # 쓴 글이 사라진다
+        ({"name": "확인 : ALT+D", "window_kind": "dialog", "buttons": ["확인 : ALT+D"]}, "allow"),
+        ({"name": "확인", "window_kind": "dialog", "buttons": ["확인", "취소", "예"]}, "block"),
+        ({"name": "보안 승인", "window_kind": "dialog"}, "block"),
+        ({"name": "저장(S)", "window_kind": "file chooser", "file_name": "a.txt"}, "block"),
+        ({"name": "인쇄"}, "block"),
+        ({"role": "row", "name": "최근 문서"}, "block"),
+    ],
+)
+def test_only_harmless_buttons_of_hancom_can_be_pressed(ctx, facts, want):  # noqa: F811
+    assert windows._judge_press(info("hancom", **facts), ctx).action == want
+
+
+def test_keys_do_not_reach_the_document(ctx):  # noqa: F811
+    writing = info("hancom", role="text", name="")
+    assert windows._judge_key(writing, "Escape", 1, ctx).action == "allow"
+    for key in ("ctrl+a", "Delete", "Return", "alt+s", "ctrl+s", "a"):
+        assert windows._judge_key(writing, key, 1, ctx).code == "KEY_NOT_ALLOWED", key
+    assert windows._judge_text(writing, "글", ctx).action == "block"
+
+
+def judge(ctx, tool_name, **args):  # noqa: F811
+    tool = next(t for t in [*hancom.TOOLS, *windows.TOOLS] if t.name == tool_name)
+    return tool.assess(tool.args(**args), ctx)
+
+
+async def test_secrets_are_not_written(ctx):  # noqa: F811
+    card = "카드 번호 4111 1111 1111 1111"
+    assert (await judge(ctx, "hancom_write", paragraphs=[{"text": card}])).code == "SECRET_TEXT"
+    assert (await judge(ctx, "hancom_table", rows=[["가"], [card]])).code == "SECRET_TEXT"
+    assert (await judge(ctx, "hancom_edit", changes=[{"target": "p1", "text": card}])).code == "SECRET_TEXT"
+    assert (await judge(ctx, "hancom_write", paragraphs=[{"text": "안녕하세요"}])).action == "allow"
+
+
+async def test_documents_stay_in_their_own_folder(ctx, pc):  # noqa: F811
+    root = hancom.place("t")
+    assert root == windows.folder() / "hancom"
+    write_hwpx(root / "사용자.hwpx")
+    ctx.backend.host, pc.folder = pc, windows.folder()
+    ctx.backend.before = windows.snapshot(windows.folder())
+    write_hwpx(root / "비서.hwpx")
+
+    async def save(name):
+        ctx.memo.clear()
+        return await judge(ctx, "hancom_save", name=name)
+
+    assert (await save("새 문서.hwpx")).action == "allow"
+    assert (await save("새 문서.docx")).code == "FILE_TYPE"
+    for bad in (r"..\a.hwpx", r"C:\a.hwpx", "a/b.hwpx", "con.hwpx"):
+        assert (await save(bad)).code == "BAD_NAME", bad
+    assert (await save("사용자.hwpx")).code == "NOT_OURS"
+    assert (await save("비서.hwpx")).code == "FILE_EXISTS"  # 다른 문서가 열려 있다
+    pc.file = "비서.hwpx"
+    asked = await save("비서.hwpx")
+    assert asked.action == "ask" and asked.params["files"] == ["hancom/비서.hwpx"]
+
+    assert (await judge(ctx, "hancom_open", name="비서.hwpx")).action == "allow"
+    assert (await judge(ctx, "hancom_open", name="없음.hwpx")).code == "NOT_FOUND"
+
+
+@pytest.mark.parametrize(("keys", "ok"), [("12*3=", True), ("1 + 2 =", True), ("sin(3)", False), ("", False)])
+def test_only_the_buttons_of_the_calculator(keys, ok):
+    tool = next(t for t in windows.TOOLS if t.name == "desktop_enter_keys")
+    if ok:
+        assert tool.args(keys=keys).keys == keys.replace(" ", "")
+    else:
+        with pytest.raises(ValidationError):
+            tool.args(keys=keys)
+
+
+# ── 처음부터 끝까지 ──────────────────────────────────────────
+
+GOAL = (
+    "계산기로 4 곱하기 250을 구하고, 한글을 열어 독서 모임 안내문을 만들어 줘. "
+    "회비는 표로 정리하고 모임.hwpx로 저장해 줘."
+)
+ROWS = [["항목", "금액"], ["회비", "1,000원"]]
+
+
+async def play(script):
+    """가짜 모델의 대본대로 기다리는 일을 끝까지 한다."""
+    e, _, w = team(script)
+    await drain(w)
+    return e
+
+
+def make(_request):
+    return [
+        use("desktop_launch_application", application="hancom"),
+        use("hancom_write", paragraphs=[{"text": "독서 모임", "size": 20, "bold": True, "align": "center"},
+                                        {"text": "함께 읽습니다."}]),
+        use("hancom_table", rows=ROWS, total=True, align=["left", "right"]),
+        use("hancom_save", name="모임.hwpx"),
+    ]  # fmt: skip
+
+
+COUNT = [use("desktop_launch_application", application="calculator"), use("desktop_enter_keys", keys="4*250=")]
+
+
+async def test_a_document_with_a_table(pc):
+    tid = on_windows(GOAL)
+    e = await play([COUNT, make, "4 곱하기 250은 1,000입니다. 모임.hwpx로 저장했습니다."])
+    t = get(tid)
+    assert t.status == "COMPLETED", t.status_detail
+    checks = {c["name"]: c for c in events(tid, "verified")[-1].payload["checks"]}
+    assert checks["문서의 표"]["ok"] and "2줄 2칸" in checks["문서의 표"]["detail"]
+    assert checks["계산 결과"]["ok"] and checks["요청한 파일"]["ok"]
+    saved = results(e.requests[-1])[-1]
+    assert saved["saved_file"]["tables"] == [{"rows": 2, "columns": 2}]
+    middle = results(e.requests[-1])[-2]
+    assert "document" not in middle  # 한 차례에 묶은 일은 마지막에만 문서를 보여 준다
+    assert (windows.folder() / "hancom" / "모임.hwpx").is_file()
+    assert ("enter", "4*250=") in pc.log
+
+
+async def test_a_document_without_the_table_is_not_done(pc):
+    """표를 못 만들었으면 글로 흉내 내도 완료가 아니다."""
+    pc.breaks = "table"
+    tid = on_windows(GOAL)
+    fake_table = [use("hancom_write", paragraphs=[{"text": "항목 | 금액"}, {"text": "회비 | 1,000원"}]),
+                  use("hancom_save", name="모임.hwpx")]  # fmt: skip
+    done = "4 곱하기 250은 1,000입니다. 표까지 만들어 모임.hwpx로 저장했습니다."
+    await play([COUNT, make, fake_table, done, done])
+    t = get(tid)
+    assert t.status != "COMPLETED"
+    assert not next(c for c in events(tid, "verified")[-1].payload["checks"] if c["name"] == "문서의 표")["ok"]
+
+
+async def test_a_changed_copy_keeps_the_first_file(pc):
+    first = on_windows(GOAL)
+    await play([COUNT, make, "4 곱하기 250은 1,000입니다. 모임.hwpx로 저장했습니다."])
+    assert get(first).status == "COMPLETED"
+    path = windows.folder() / "hancom" / "모임.hwpx"
+    before = path.read_bytes()
+    pc.doc[1].text = "30명이 함께 읽습니다."
+    second = on_windows(
+        "모임.hwpx를 한글에서 열어 인원을 50명으로 고치고 모임_수정본.hwpx로 저장해 줘. 원본은 그대로 둬."
+    )
+
+    def change(_request):
+        return [
+            use("hancom_edit", changes=[{"target": "p2", "text": "50명", "replace_only": "30명"},
+                                        {"target": "t1r2c2", "text": "2,000원"}]),
+            use("hancom_save", name="모임_수정본.hwpx"),
+        ]  # fmt: skip
+
+    await play([[use("hancom_open", name="모임.hwpx")], change, "50명으로 고쳐 모임_수정본.hwpx로 저장했습니다."])
+    t = get(second)
+    assert t.status == "COMPLETED", t.status_detail
+    assert path.read_bytes() == before
+    d = hancom.hwpx.read(path.with_name("모임_수정본.hwpx"))
+    assert d.paragraphs[1].text == "50명이 함께 읽습니다." and d.tables[0].grid()[1][1] == "2,000원"
+
+
+async def test_saving_over_our_own_document_asks_first(pc):
+    tid = on_windows("한글을 열어 인사말을 써서 인사.hwpx로 저장해 줘.")
+    write = [use("desktop_launch_application", application="hancom"),
+             use("hancom_write", paragraphs=[{"text": "안녕하세요"}]), use("hancom_save", name="인사.hwpx")]  # fmt: skip
+    more = [use("hancom_write", paragraphs=[{"text": "반갑습니다"}]), use("hancom_save", name="인사.hwpx")]
+    await play([write, more])
+    assert get(tid).status == "WAITING_APPROVAL" and pending()
+    policy.decide(pending().id, True)
+    await play(["인사.hwpx로 저장했습니다."])
+    assert get(tid).status == "COMPLETED"
+    assert "반갑습니다" in hancom.hwpx.read(windows.folder() / "hancom" / "인사.hwpx").text
+
+
+# ── 완료 점검 ────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("goal", "asked"),
+    [
+        ("비용은 표로 정리해 줘", True),
+        ("인원과 비용 표, 합계를 고쳐 줘", True),
+        ("일정표를 넣어 줘", True),
+        ("발표 자료의 목표와 대표 문구를 써 줘", False),
+        ("표현을 다듬어 줘", False),
+        ("표 없이 글로만 써 줘", False),
+    ],
+)
+def test_when_a_table_was_asked_for(goal, asked):
+    assert verifier.wants_table(goal) is asked
+
+
+def test_steps_are_told_in_plain_words():
+    assert harness.describe("hancom_save", {"name": "모임.hwpx"}) == "한글 문서 저장: 모임.hwpx"
+    assert harness.describe("desktop_enter_keys", {"keys": "1+2="}) == "계산기 단추 누르기: 1+2="
+
+
+def test_a_finished_step_does_not_count_as_an_unreadable_screen():
+    seen = {"active_window": {"title": "새 문서 - 한글", "paragraphs": 1}, "elements": []}
+    assert not harness.unseen(harness.ToolResult(True, {"state": seen}))
+    assert harness.unseen(harness.ToolResult(True, {"state": {"active_window": {"title": "x"}, "elements": []}}))

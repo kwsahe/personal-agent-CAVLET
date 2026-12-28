@@ -61,6 +61,17 @@ async def _always(_a: Any, _c: ToolContext) -> Decision:
     return ALLOW
 
 
+def _plain(schema: Any, defs: dict[str, Any]) -> Any:
+    """안쪽 모양을 가리키는 $ref 를 그 자리에 풀어 적는다. 모델마다 $ref 를 다르게 읽는다."""
+    if isinstance(schema, list):
+        return [_plain(x, defs) for x in schema]
+    if not isinstance(schema, dict):
+        return schema
+    if "$ref" in schema:
+        return _plain(defs[schema["$ref"].rpartition("/")[2]], defs)
+    return {k: _plain(v, defs) for k, v in schema.items() if k != "$defs" and not (k == "title" and isinstance(v, str))}
+
+
 @dataclass
 class Tool:
     name: str
@@ -80,7 +91,7 @@ class Tool:
         schema.pop("title", None)
         for prop in schema.get("properties", {}).values():
             prop.pop("title", None)
-        return schema
+        return _plain(schema, schema["$defs"]) if "$defs" in schema else schema
 
     def definition(self) -> dict[str, Any]:
         return {"name": self.name, "description": self.description, "input_schema": self.input_schema}

@@ -82,6 +82,13 @@ ACTION_LABEL = {
     "desktop_close_window": "창 닫기",
     "desktop_refresh_state": "화면 다시 읽기",
     "desktop_arrange_window": "창 크기 바꾸기",
+    "desktop_enter_keys": "계산기 단추 누르기",
+    "hancom_read": "한글 문서 읽기",
+    "hancom_write": "한글 문서에 글쓰기",
+    "hancom_table": "한글 표 만들기",
+    "hancom_edit": "한글 문서 고치기",
+    "hancom_save": "한글 문서 저장",
+    "hancom_open": "한글 문서 열기",
     "files_write": "파일 저장",
     "files_read": "파일 읽기",
     "memory_remember": "기억하기",
@@ -103,7 +110,8 @@ ACTION_LABEL = {
 def unseen(r: ToolResult) -> bool:
     """글(요소 목록)로는 화면을 알 수 없다는 신호. 찾는 요소가 없거나, 창은 있는데 읽히는 요소가 없다."""
     state = r.data.get("state") or r.data
-    empty = bool(state.get("active_window")) and state.get("elements") == []
+    window = state.get("active_window") or {}
+    empty = bool(window) and state.get("elements") == [] and "paragraphs" not in window  # 한글은 문서를 따로 읽는다
     return r.data.get("matches") == [] or empty
 
 
@@ -125,7 +133,7 @@ class Stop(Exception):
 
 def describe(name: str, args: dict[str, Any], target: str = "") -> str:
     label = ACTION_LABEL.get(name, "누르기" if "click" in name else name)
-    keys = ("application", "url", "name", "title", "app", "text")
+    keys = ("application", "url", "name", "title", "app", "text", "keys")
     if name == "desktop_press_key":  # 승인을 받은 키의 target 은 저장할 파일 이름이다
         target = args.get("key", "")
     what = target or next((args[k] for k in keys if args.get(k)), "")

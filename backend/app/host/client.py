@@ -206,6 +206,14 @@ class HostClient:
     async def act(self, turn: int, verb: str, element_id: str | None, **args: Any) -> dict[str, Any]:
         return await self._ask("act", turn=turn, verb=verb, element_id=element_id, args=args)
 
+    async def enter(self, turn: int, keys: str) -> dict[str, Any]:
+        return await self._ask("enter", turn=turn, keys=keys)
+
+    async def hancom(self, turn: int, do: str, **args: Any) -> dict[str, Any]:
+        out = await self._ask("hancom", turn=turn, do=do, args=args)
+        self._windows = out.pop("windows")  # 문서를 열면 창이 새로 생긴다
+        return out
+
     async def tell(self, text: str) -> None:
         """상태 표시창에 지금 하는 일을 적는다."""
         if self.alive:

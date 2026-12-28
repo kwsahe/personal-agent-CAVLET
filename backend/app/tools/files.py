@@ -17,7 +17,7 @@ from app.db.models import Artifact, Task
 from app.db.session import read, write
 from app.tools.base import Args, Tool, ToolContext, ToolResult, fail
 
-ALLOWED_EXT = {".md", ".txt", ".csv", ".json", ".pdf", ".png", ".jpg", ".jpeg", ".xlsx", ".docx", ".pptx"}
+ALLOWED_EXT = {*(".md", ".txt", ".csv", ".json", ".pdf", ".png", ".jpg", ".jpeg", ".xlsx", ".docx", ".pptx", ".hwpx")}
 TEXT_EXT = {".md", ".txt", ".csv", ".json"}
 MAX_BYTES = 20 * 1024 * 1024
 _RESERVED = re.compile(r"^(con|prn|aux|nul|com\d|lpt\d)(\.|$)", re.I)
@@ -29,6 +29,7 @@ _MAGIC = {
     ".xlsx": b"PK\x03\x04",
     ".docx": b"PK\x03\x04",
     ".pptx": b"PK\x03\x04",
+    ".hwpx": b"PK\x03\x04",
 }
 
 

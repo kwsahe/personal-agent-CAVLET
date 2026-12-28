@@ -48,7 +48,9 @@ MAX_EARLIER = 50
 EARLIER_LIMIT = 1024 * 1024
 READ_SIZE = 4000
 # 이 PC 를 다룰 때 사용자가 풀어 주어야 이어 갈 수 있는 일
-NEEDS_USER = ("USER_INPUT", "USER_BUSY", "WINDOWS_OFF", "HOTKEY_FAILED", "INPUT_BLOCKED", "BROWSER_LEFT")
+NEEDS_USER = (
+    *("USER_INPUT", "USER_BUSY", "WINDOWS_OFF", "HOTKEY_FAILED", "INPUT_BLOCKED", "BROWSER_LEFT", "HANCOM_OPEN"),
+)
 
 
 # ── 위험 판정 ────────────────────────────────────────────────
