@@ -21,7 +21,7 @@ from app.providers import outbound
 from app.tools import files
 from app.tools.base import Args, Tool, ToolContext, ToolResult, fail
 
-IMAGE = "personal-agent-sandbox:6"
+IMAGE = "personal-agent-sandbox:7"
 SCREEN = (1024, 768)
 MAX_EXPORT = 10
 EXPORT_LIMIT = 5 * 1024 * 1024
@@ -193,9 +193,11 @@ class Desktop:
         raise SandboxError("APP_FAILED", "프로그램 창이 열리지 않았습니다.")
 
     async def _windows(self) -> set[str]:
+        """보이는 창. 작업 표시줄(tint2)은 뺀다. 막 켠 데스크톱에서는 늦게 떠서 방금 연 프로그램으로 보인다."""
         # 결과가 없으면 xdotool 이 실패로 끝나므로 sh 로 감싼다.
-        out = await self.exec("sh", "-c", "xdotool search --onlyvisible --name . 2>/dev/null || true")
-        return set(out.decode().split())
+        find = "exec 2>/dev/null; xdotool search --onlyvisible --name .; echo -; xdotool search --class tint2; true"
+        shown, _, bar = (await self.exec("sh", "-c", find)).decode().partition("-")
+        return set(shown.split()) - set(bar.split())
 
     async def type_text(self, text: str, xdo: Xdo | None = None) -> None:
         xdo = xdo or self.xdo

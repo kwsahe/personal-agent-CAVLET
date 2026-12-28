@@ -24,7 +24,24 @@ from pathlib import Path
 
 from app.host import win32
 from app.host.__main__ import program_of
-from run import HERE, LOGS, MEMORIES, ROOT, STUDIO, TEST, URL, call, may_start, prepare, put_away, serve, sql, tidy
+from run import (
+    HERE,
+    LOGS,
+    MEMORIES,
+    ROOT,
+    STUDIO,
+    TEST,
+    URL,
+    call,
+    clear_leftovers,
+    may_start,
+    only_one,
+    prepare,
+    put_away,
+    serve,
+    sql,
+    tidy,
+)
 
 RAW = HERE / "raw"
 AREA = (1920, 1440)  # 찍는 자리. 화면의 왼쪽 위에서 시작한다
@@ -232,6 +249,7 @@ def run(key: str, page, hwnd: int, before: set[int]) -> dict:  # noqa: ANN001 pl
     return out
 
 
+@only_one()
 def main(keys: list[str], released: bool = False) -> None:
     os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(ROOT / ".browsers")
     from playwright.sync_api import sync_playwright
@@ -252,8 +270,7 @@ def main(keys: list[str], released: bool = False) -> None:
             for kind, text in MEMORIES:
                 call("/api/memories", {"content": text, "type": kind})
             call("/api/settings", {"assistant_name": "CAVLET"}, "PATCH")
-        for t in sql("select id from tasks where status not in ('COMPLETED','FAILED','CANCELLED')"):
-            call(f"/api/tasks/{t['id']}/cancel", {})
+        clear_leftovers()
         with sync_playwright() as p:
             browser = p.chromium.launch()
             page = browser.new_page(viewport=VIEW, device_scale_factor=2, locale="ko-KR", timezone_id="Asia/Seoul")

@@ -40,8 +40,10 @@ class FakePC:
         self.n, self.shots, self.log = 0, [], []
         self.on_act = lambda: None
 
-    def begin(self, *, visible):
-        self.visible, self.paused = visible, ""
+    def begin(self, *, visible, folder):
+        if folder != getattr(self, "folder", None):  # 진짜처럼, 이어지지 않는 일의 창은 보이지 않는다
+            self.apps = []
+        self.visible, self.paused, self.folder = visible, "", folder
 
     async def ready(self):
         if self.paused:
@@ -134,7 +136,7 @@ class FakePC:
         elif name in ("다른 이름으로 저장", "ctrl+shift+s"):
             self.saving, self.name = True, ""
         elif name in ("저장(S)", "Return") and self.saving:
-            self.path, self.saving, self.dirty = windows.inside(self.name), False, False
+            self.path, self.saving, self.dirty = windows.inside(self.name, self.folder), False, False
             self.path.write_text(self.text, "utf-8")
         elif name in ("저장", "ctrl+s") and self.path:
             self.path.write_text(self.text, "utf-8")
@@ -228,7 +230,7 @@ def test_instructions_name_the_folder_and_the_real_pc(env):
 @pytest.fixture
 def ctx(env):
     rt = Runtime("t")
-    rt.before = windows.snapshot()
+    rt.before = windows.snapshot(windows.folder())
     return ToolContext("t", None, [], rt)
 
 
@@ -290,7 +292,7 @@ def test_press_rules(ctx, app, facts, want):
 def test_saving_only_makes_new_files_inside_the_folder(ctx):
     root = windows.folder()
     (root / "사용자.txt").write_text("원래 글", "utf-8")
-    ctx.backend.before = windows.snapshot()
+    ctx.backend.before = windows.snapshot(windows.folder())
     (root / "비서.txt").write_text("새 글", "utf-8")  # 이번 작업에서 생긴 파일
     (root / "보관").mkdir()
 
@@ -323,7 +325,7 @@ def test_a_link_out_of_the_folder_is_not_inside(ctx, tmp_path):
 
     (tmp_path / "밖").mkdir()
     _winapi.CreateJunction(str(tmp_path / "밖"), str(windows.folder() / "샛길"))
-    assert windows.inside(str(windows.folder() / "샛길" / "a.txt")) is None
+    assert windows.inside(str(windows.folder() / "샛길" / "a.txt"), windows.folder()) is None
 
 
 @pytest.mark.parametrize(

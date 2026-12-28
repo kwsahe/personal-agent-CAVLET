@@ -19,6 +19,9 @@ from app.providers.models import EXAONE
 
 log = logging.getLogger("exaone")
 
+# 답을 한꺼번에 받으므로 다 쓸 때까지 기다린다. 긴 답은 1초에 33토큰쯤이라 8,192토큰이면 250초다.
+# ponytail: 이어 받기(stream)를 쓰면 멈춘 서버를 더 빨리 알아챌 수 있다.
+ANSWER_SECONDS = 300
 URL = "https://api.exaone.ai/v1/chat/completions"
 # 문서 권장: 빠른 답은 low, 어려운 문제는 high
 EFFORT = {"chat": "low", "work": "high"}
@@ -158,7 +161,7 @@ class ExaoneProvider:
         key = get_config().exaone_api_key.get_secret_value().strip()
         try:
             async with httpx2.AsyncClient(
-                timeout=httpx2.Timeout(120, connect=10), transport=self._transport, follow_redirects=False
+                timeout=httpx2.Timeout(ANSWER_SECONDS, connect=10), transport=self._transport, follow_redirects=False
             ) as client:
                 r = await client.post(URL, json=to_body(request), headers={"Authorization": f"Bearer {key}"})
         except httpx2.TimeoutException as e:

@@ -364,6 +364,15 @@ async def test_model_call_limit(monkeypatch):
     assert "2번 남았습니다" in said[10] and "마지막 모델 호출" in said[11]
 
 
+async def test_the_model_is_told_the_call_limit_that_is_really_set(monkeypatch):
+    """안내문에 12번이 글자로 박혀 있어, 설정을 바꿔도 모델에게는 12번이라고 알렸다."""
+    _, p = await play([[use("ask_user", question="?")]], make_task())
+    assert "모델 호출은 최대 12번이다" in p.requests[0].system
+    monkeypatch.setattr(get_config(), "max_agent_model_calls", 20)
+    _, p = await play([[use("ask_user", question="?")]], make_task())
+    assert "모델 호출은 최대 20번이다" in p.requests[0].system
+
+
 async def test_action_limit():
     script = [[use("files_read", name=f"{i}_{j}.txt") for j in range(11)] for i in range(5)]
     t, _ = await play(script, make_task())
@@ -373,6 +382,64 @@ async def test_action_limit():
 async def test_time_limit():
     t, p = await play([], make_task(elapsed_ms=301_000))
     assert t.error_code == "LIMIT_TIME" and p.requests == []
+
+
+async def play_late(monkeypatch, script, tid):
+    """답 하나가 제한 시간(5분)을 넘겨 도착한다."""
+    now = [0.0]
+    monkeypatch.setattr(harness, "awake_seconds", lambda: now[0])
+
+    class Late(FakeProvider):
+        async def invoke(self, request):
+            now[0] += 301
+            return await super().invoke(request)
+
+    p = Late(script)
+    await drain(Worker(p))
+    return get(tid), p
+
+
+@pytest.mark.parametrize("kind", ["work", "chat"])
+async def test_a_finished_answer_that_comes_late_is_still_a_result(monkeypatch, kind):
+    """2026-12-24와 26일의 실제 시험에서 다섯 곳을 모두 맞힌 답이 8분을 넘겨 왔다고 실패로 끝났다."""
+    t, p = await play_late(monkeypatch, ["다섯 곳을 찾았습니다."], make_task(kind=kind, caps=()))
+    assert (t.status, t.error_code) == ("COMPLETED", None), t.status_detail
+    assert t.result["text"] == "다섯 곳을 찾았습니다." and len(p.requests) == 1
+
+
+async def test_a_late_answer_that_fails_the_check_is_kept_but_not_asked_again(monkeypatch):
+    t, p = await play_late(monkeypatch, ["다 했습니다!", "정말 다 했습니다!"], make_task("https://example.com 확인"))
+    assert (t.status, t.error_code) == ("FAILED", "VERIFY_FAILED") and len(p.requests) == 1
+    assert t.result["partial"] and t.result["text"] == "다 했습니다!"
+    assert "점검을 통과하지 못했습니다" in t.status_detail and "제한 시간 5분이 지나" in t.status_detail
+
+
+async def test_nothing_new_is_started_after_the_time_limit(monkeypatch):
+    script = [[use("files_write", name="늦음.md", content="x")], "저장했습니다."]
+    t, p = await play_late(monkeypatch, script, make_task(caps=()))
+    assert (t.status, t.error_code) == ("FAILED", "LIMIT_TIME") and len(p.requests) == 1
+    with session.read() as s:
+        assert s.scalar(select(func.count()).select_from(ToolRun)) == 0
+
+
+async def test_a_server_that_does_not_answer_does_not_use_up_the_task(monkeypatch):
+    """답을 기다리다 버린 시간까지 세면, 서버가 멈춘 것이 '제한 시간을 넘긴 실패'로 끝나 이어서 할 수 없다."""
+    now = [0.0]
+    monkeypatch.setattr(harness, "awake_seconds", lambda: now[0])
+
+    class Slow(FakeProvider):
+        async def invoke(self, request):
+            now[0] += 290
+            return await super().invoke(request)
+
+    tid = make_task()
+    w = Worker(Slow([ProviderError("TIMEOUT", "답이 없음", billing="none"), [use("ask_user", question="?")]]))
+    await drain(w)
+    assert (get(tid).status, get(tid).elapsed_ms) == ("RETRY_WAIT", 0)
+    with session.write() as s:
+        s.get_one(Task, tid).not_before = now_iso(-1)
+    await drain(w)
+    assert (get(tid).error_code, get(tid).elapsed_ms) == ("QUESTION", 290_000)  # 답을 받은 시간은 센다
 
 
 async def test_sleep_does_not_count_as_work(monkeypatch):

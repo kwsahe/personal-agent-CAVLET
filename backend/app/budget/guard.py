@@ -28,6 +28,8 @@ PHASE_LABEL = {
     "a02": "첫 연결과 비용 확인", "haiku": "Haiku 시험", "sonnet": "Sonnet 시험", "opus": "Opus 시험",
     "vision": "화면 그림 시험",
 }  # fmt: skip
+# 시험 하나가 용도별 상한을 혼자 다 쓰지 못하게 하는 작업별 상한. 적지 않은 용도는 BUDGET_GUI_TASK_USD 를 따른다.
+TASK_LIMITS = {"haiku": 50_000}
 FILE_TRIES = 20
 
 
@@ -155,6 +157,10 @@ def _phase(cfg: Config, s: Session) -> dict[str, int]:
     return {b: max(_dev_used(s, b), marks.get(b, 0) + _dev_used(s, b, "RESERVED")) for b in PHASE_LIMITS}
 
 
+def _unknown_bill(s: Session) -> bool:
+    return bool(s.scalar(select(ModelCall.id).where(ModelCall.status == "UNRECONCILED", ModelCall.billable).limit(1)))
+
+
 def _spent(s: Session) -> int:
     """확정 지출과 미정산액. 진행 중인 예약은 뺀다."""
     return _sum(s, LedgerEntry.entry == "SETTLE") + _held(s, "UNRECONCILED")
@@ -227,6 +233,14 @@ def reserve(
                         "유료 시험을 하려면 설정에서 Claude 첫 연결 시험을 마치고 Claude Console의 금액과 맞는지 "
                         "먼저 확인해 주세요.",
                     )
+                if _unknown_bill(s):
+                    raise BudgetBlocked(
+                        "DEV_UNKNOWN_BILL",
+                        "요금이 나갔는지 알 수 없는 호출이 있어 유료 시험을 멈췄습니다. "
+                        "비용 화면에서 실제 금액을 적으면 다시 할 수 있습니다.",
+                    )
+                if task_id and (less := TASK_LIMITS.get(bucket)):
+                    limits.append(("BUDGET_TASK", _sum(s, LedgerEntry.task_id == task_id), less, "이 시험의 예산"))
                 phase = _phase(cfg, s)
                 dev = max(_sum(s, LedgerEntry.purpose == "dev"), sum(phase.values()))
                 limits.append(("BUDGET_DEV", dev, micro(cfg.budget_dev_test_usd), "개발 검증 예산"))
@@ -432,7 +446,13 @@ def summary() -> dict[str, Any]:
             "dev_micro": _sum(s, LedgerEntry.purpose == "dev"),
             "dev_limit_micro": micro(cfg.budget_dev_test_usd),
             "phase": [
-                {"key": k, "label": PHASE_LABEL[k], "used_micro": phase[k], "limit_micro": v}
+                {
+                    "key": k,
+                    "label": PHASE_LABEL[k],
+                    "used_micro": phase[k],
+                    "limit_micro": v,
+                    "task_limit_micro": min(micro(cfg.budget_gui_task_usd), TASK_LIMITS.get(k, v)),
+                }
                 for k, v in PHASE_LIMITS.items()
             ],
             "free_calls": int(s.scalar(free) or 0),

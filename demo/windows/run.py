@@ -12,6 +12,7 @@
 """
 
 import _winapi
+import contextlib
 import ctypes
 import json
 import os
@@ -25,7 +26,8 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from ctypes import wintypes
 from datetime import datetime
 from pathlib import Path
 
@@ -40,6 +42,7 @@ ROOT = HERE.parents[1]
 STUDIO, LOGS = HERE / "studio", HERE / "logs"
 TEST = ROOT / "workspace" / "windows-test"
 PORT = 8323
+LOCK = "Global\\CAVLET-live-test"
 URL = f"http://127.0.0.1:{PORT}"
 MODE = os.environ | {
     "DATA_DIR": str(STUDIO / "data"),
@@ -182,6 +185,28 @@ def prepare() -> None:
         d.execute(f"insert or replace into settings({','.join(cols)}) values({','.join('?' * len(cols))})", row)
 
 
+@contextlib.contextmanager
+def only_one(who: Callable[[], str] = str) -> Iterator[None]:
+    """실제 시험과 녹화는 이 PC 에서 한 번에 하나만 돈다. 이미 돌고 있으면 기다리지 않고 멈춘다.
+
+    Windows 가 이름을 지키는 뮤텍스를 쓴다. 만드는 일과 먼저 있었는지 아는 일이 한 번에 되고, 도구가 강제로 꺼지거나
+    컴퓨터가 다시 켜지면 Windows 가 없앤다. 파일로 잠그면 남은 파일을 누가 지워도 되는지 따로 판단해야 한다.
+    """
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateMutexW.argtypes, k.CreateMutexW.restype = (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR), wintypes.HANDLE
+    k.CloseHandle.argtypes = (wintypes.HANDLE,)
+    ctypes.set_last_error(0)
+    held = k.CreateMutexW(None, False, LOCK)
+    taken = not held or ctypes.get_last_error() == 183  # ERROR_ALREADY_EXISTS
+    try:
+        if taken:
+            raise SystemExit(f"이 PC에서 실제 시험이나 녹화가 이미 돌고 있어 시작하지 않았습니다.{who()} 끝난 뒤에 다시 해 주세요.")
+        yield
+    finally:
+        if held:
+            k.CloseHandle(held)
+
+
 def end_leftover(port: int) -> None:
     """지난번에 강제로 꺼져 혼자 남은 시험용 비서를 끝낸다. 그대로 두면 새로 켠 것 대신 그것이 답한다."""
     for c in psutil.net_connections("tcp"):
@@ -200,6 +225,17 @@ def may_start(ask: Callable, released: bool) -> None:
     if not released:
         raise SystemExit("비상 정지가 켜져 있습니다. 까닭을 확인한 뒤, 풀어도 되면 같은 명령에 --release-stop 을 붙여 주세요.")
     ask("/api/system/emergency-stop", {"active": False})
+
+
+def clear_leftovers() -> None:
+    """지난번에 꺼지며 남은 이 도구의 작업을 취소한다. 비교 시험의 작업은 그쪽 기록을 봐야 알 수 있어 건드리지 않는다."""
+    left = sql("select id,idempotency_key key,status from tasks where status not in ('COMPLETED','FAILED','CANCELLED')")
+    theirs = [t for t in left if (t["key"] or "").startswith("bench-")]
+    if any(t["status"] in ("QUEUED", "RETRY_WAIT", "PLANNING", "RUNNING", "VERIFYING") for t in theirs):
+        raise SystemExit("비교 시험이 하던 작업이 남아 있습니다. demo\\benchmark\\run.py 를 같은 명령으로 다시 켜면 그 도구가 정리합니다.")
+    for t in left:
+        if t not in theirs:
+            call(f"/api/tasks/{t['id']}/cancel", {})
 
 
 def serve() -> subprocess.Popen:
@@ -372,8 +408,8 @@ def tidy(since: int) -> None:
         if program_of(int(h))[0] == app and not (app == "editor" and win32.title(int(h)).startswith("*")):
             win32.ask_close(int(h))
     # 여는 도중에 멈추면 위의 기록이 남지 않는다. 시험용 프로필로 뜬 Chrome 은 비서만 쓰므로 함께 닫는다
-    flag = f"--user-data-dir={STUDIO / 'data' / 'windows-browser'}"
-    ours = {p.pid for p in psutil.process_iter(["cmdline"]) if flag in (p.info["cmdline"] or [])}
+    flag = f"--user-data-dir={STUDIO / 'data'}"
+    ours = {p.pid for p in psutil.process_iter(["cmdline"]) if any(x.startswith(flag) for x in p.info["cmdline"] or [])}
     for h in win32.windows():
         if win32.process_of(h) in ours:
             win32.ask_close(h)
@@ -389,6 +425,7 @@ def put_away() -> None:
         print("지난 시험 파일을 옮김:", old)
 
 
+@only_one()
 def main(argv: list[str]) -> None:
     mode = "accessibility" if "--accessibility" in argv else "visible"
     keys = [a for a in argv if not a.startswith("--")]
@@ -408,8 +445,7 @@ def main(argv: list[str]) -> None:
             for kind, text in MEMORIES:
                 call("/api/memories", {"content": text, "type": kind})
             call("/api/settings", {"assistant_name": "CAVLET"}, "PATCH")
-        for t in sql("select id from tasks where status not in ('COMPLETED','FAILED','CANCELLED')"):
-            call(f"/api/tasks/{t['id']}/cancel", {})
+        clear_leftovers()
         may_start(call, "--release-stop" in argv)
         call("/api/settings", {"windows_control": True}, "PATCH")
         for k in sorted(keys, key=lambda k: k == "W09"):  # W09 뒤에는 사람이 정지를 풀 때까지 아무것도 할 수 없다

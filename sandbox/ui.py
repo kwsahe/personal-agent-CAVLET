@@ -56,6 +56,22 @@ class Fail(Exception):
 # ── 읽기 ─────────────────────────────────────────────────────
 
 
+def steady(read, *a):
+    """읽는 사이 요소가 사라졌으면 처음부터 다시 읽는다. 누르거나 쓰는 일에는 쓰지 않는다.
+
+    요소를 하나씩 물어 읽으므로, 창이 열리고 닫히는 사이에 읽으면 도중에 하나가 없어지곤 한다.
+    정말로 답하지 않는 프로그램은 한 번 묻는 데 3초가 걸리므로 되풀이하지 않고 알리게 된다.
+    """
+    end = time.time() + 3
+    while True:
+        try:
+            return read(*a)
+        except GLib.Error:
+            if time.time() > end:
+                raise
+            time.sleep(0.1)
+
+
 def kids(o):
     for i in range(min(o.get_child_count(), MAX_KIDS)):
         try:
@@ -766,10 +782,24 @@ def after_act(q, before, at):
                 raise
 
 
+def aim(q):
+    """행동할 요소를 찾아 지금 눌러도 되는지 본다. 여러 번 해도 된다: 가린 메뉴가 있을 때만 닫고, 요소는 매번 다시 찾는다."""
+    o, role, name = resolve(q, q["id"])
+    if role == "window":
+        if q["verb"] not in ("focus", "close"):
+            raise Fail("UNSUPPORTED", "창에는 앞으로 가져오기와 닫기만 할 수 있습니다.")
+    else:
+        if q["verb"] in ("focus", "close"):
+            raise Fail("UNSUPPORTED", "창 번호(s1-w1 모양)를 주세요.")
+        ready(o, role, name)
+        uncover(o, role)
+    return o, role, name
+
+
 def op_act(q):
-    before, at = observe()[3], spot()
+    before, at = steady(lambda: (observe()[3], spot()))
     if q["verb"] == "key":
-        if windows()[1] is None:
+        if steady(windows)[1] is None:
             raise Fail("NO_WINDOW", "열린 창이 없습니다. 먼저 프로그램을 여세요.")
         if q["expect"] != before:
             raise Fail("STALE_SCREEN", "키를 누르기 직전에 화면이 바뀌어 누르지 않았습니다. 지금 화면을 보고 다시 정하세요.")
@@ -778,15 +808,7 @@ def op_act(q):
     elif q["verb"] == "scroll" and not q.get("id"):
         done = do_scroll(None, "", "", q)
     else:
-        o, role, name = resolve(q, q["id"])
-        if role == "window":
-            if q["verb"] not in ("focus", "close"):
-                raise Fail("UNSUPPORTED", "창에는 앞으로 가져오기와 닫기만 할 수 있습니다.")
-        else:
-            if q["verb"] in ("focus", "close"):
-                raise Fail("UNSUPPORTED", "창 번호(s1-w1 모양)를 주세요.")
-            ready(o, role, name)
-            uncover(o, role)
+        o, role, name = steady(aim, q)
         done = ACTS[q["verb"]](o, role, name, q)
     now, after, seen = after_act(q, before, at)
     return {**done, "changed": now[3] != before or after != at, "spot": after, "state": seen}
@@ -980,7 +1002,7 @@ def op_texts(_q):
 
 def op_xdo(q):
     """판정한 화면 그대로일 때만 입력한다. 그사이 뜬 대화상자에 엉뚱한 답을 하지 않는다. 인자는 컨테이너 밖에서 만든다."""
-    if observe()[3] != q["expect"]:
+    if steady(observe)[3] != q["expect"]:
         raise Fail("STALE_SCREEN", "누르기 직전에 화면이 바뀌어 누르지 않았습니다. 지금 화면을 보고 다시 정하세요.")
     xdo(*q["args"], timeout=20)
     return {}
@@ -998,9 +1020,11 @@ def main():
     q = json.load(sys.stdin)
     Atspi.init()
     Atspi.set_timeout(3000, 5000)
-    ops = {"state": lambda q: state(q, settle(q)), "find": op_find, "look": op_look, "read": op_read, "act": op_act, "forget": op_forget, "xdo": op_xdo, "texts": op_texts}
+    screen = lambda q: state(q, settle(q))  # noqa: E731
+    reads = {"state": screen, "find": op_find, "look": op_look, "read": op_read, "texts": op_texts}
+    acts = {"act": op_act, "forget": op_forget, "xdo": op_xdo}
     try:
-        out = ops[q["op"]](q)
+        out = steady(reads[q["op"]], q) if q["op"] in reads else acts[q["op"]](q)
     except Fail as e:
         out = {"error": e.code, "message": e.message}
     except GLib.Error as e:
@@ -1008,7 +1032,7 @@ def main():
     if "error" in out and q["op"] not in ("look", "xdo", "texts"):
         # 실패했으면 추측하지 않도록 지금 화면을 함께 돌려준다.
         try:
-            out["state"] = state(q, settle(q))
+            out["state"] = steady(screen, q)
         except (GLib.Error, Fail):
             pass
     json.dump(out, sys.stdout, ensure_ascii=False)

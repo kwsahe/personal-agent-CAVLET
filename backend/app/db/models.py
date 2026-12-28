@@ -70,6 +70,7 @@ class Task(Stamped, Base):
     effort: Mapped[str] = mapped_column(String(8), default="")  # ""(모델의 기본) | low | medium | high
     escalated: Mapped[bool] = mapped_column(default=False)
     purpose: Mapped[str] = mapped_column(String(8), default="user")  # user | dev
+    follows: Mapped[str | None] = mapped_column(String(36))  # 비교 시험에서만: 결과를 물려받는 앞 시험의 작업 번호
     elapsed_ms: Mapped[int] = mapped_column(Integer, default=0)
     not_before: Mapped[str | None] = mapped_column(String(32))
     lease_owner: Mapped[str | None] = mapped_column(String(64))

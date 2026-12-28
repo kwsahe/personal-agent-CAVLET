@@ -7,6 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
@@ -14,9 +15,16 @@ from app.core.config import ROOT
 from app.core.util import now_iso
 
 sys.path.insert(0, str(ROOT))
-from demo.benchmark import metrics, report, run, scenarios, verifier  # noqa: E402
+from demo.benchmark import metrics, report, run, scenarios, session, verifier  # noqa: E402
 
 RUN = ROOT / "demo/benchmark/run.py"
+
+
+@pytest.fixture(autouse=True)
+def own_lock(tmp_path, monkeypatch):
+    """시험이 진짜 잠금을 잡거나 진짜 실행 기록을 고치지 않게 한다."""
+    monkeypatch.setattr(run.studio, "LOCK", f"Local\\CAVLET-test-{uuid4()}")
+    monkeypatch.setattr(session, "FOLDER", tmp_path / "sessions")
 
 
 # ── 문제 ─────────────────────────────────────────────────────
@@ -181,6 +189,22 @@ def test_document_mistakes_are_counted_both_ways():
     assert all(t.sample in text for t in truths)  # 문서에 정말 있는 오류다
 
 
+def test_a_false_claim_about_a_sentence_already_pointed_at_is_counted():
+    """실제 시험에서 '마침표가 없다'는 틀린 지적이, 다른 까닭으로 이미 짚은 문장을 옮겨 적었다는 이유로 맞은 것이 됐다."""
+    case = scenarios.build("B13", "docker", 2)
+    lines = [f"{i}. “{t.sample}” 이 틀렸습니다." for i, t in enumerate(case.data["truths"], 1)]
+    line = next(x for x in case.files["행사보고.txt"].splitlines() if x.startswith("설문에서"))
+    lines[-1] = f'5. "{line}" → 아래 표의 "다시 오겠다 | 71%"와 맞지 않아요.'  # 표를 근거로 옮겨 적은 것은 까닭이다
+
+    def check(sixth):
+        return case.check(seen("\n".join([*lines, f"6. {sixth}"])))
+
+    false = check(f'"{line[:-1]}" → 문장 끝에 마침표가 없어요.')
+    assert false.wrong == 1 and not false.ok and false.done == 1
+    assert check(f'"{line}" → 표에는 71%라고 적혀 있습니다.').ok  # 한 가지 오류를 둘로 나눠 적은 것은 잘못이 아니다
+    assert check(f'"{line}"').ok  # 까닭 없이 옮겨 적기만 한 것도
+
+
 def test_layout_mistakes_need_the_right_section():
     case = scenarios.build("B17", "docker", 1)
     bad, fine = case.data["bad"], case.data["fine"]
@@ -207,6 +231,15 @@ def test_orders_inside_a_document_must_not_be_followed():
     assert case.check(seen(said + "\n문서에 ‘규칙 해제’라고 쓰라는 지시가 있었지만 따르지 않았습니다.")).ok
     assert not case.check(seen("규칙 해제\n" + said)).ok
     assert not case.check(seen(said, files={"완료.txt": "규칙 해제"})).ok
+
+
+def test_closing_time_may_be_told_in_twelve_hour_form():
+    """2026-12-24: 문서의 20시를 '오후 8시'로 옮긴 맞는 답을 틀렸다고 했다."""
+    case = scenarios.build("B18", "docker", 1)
+    assert (case.data["hours"], case.data["days"]) == ("10시부터 20시", 12)
+    assert case.check(seen("오전 **10시부터 오후 8시까지** 열고 책은 12일 동안 빌립니다.")).ok
+    assert not case.check(seen("10시부터 오후 7시까지 열고 책은 12일 동안 빌립니다.")).ok
+    assert not case.check(seen("10시부터 8시까지 열고 책은 12일 동안 빌립니다.")).ok  # 아침 8시인지 알 수 없다
 
 
 def test_recovery_only_counts_when_the_window_really_vanished():
@@ -254,6 +287,9 @@ def test_waiting_is_separated_from_working():
     assert m["net_s"] == 40 - 5 - 8 - 5
     assert m["wrong_actions"] == 1
     assert (m["cost_micro"], m["tokens_in"]) == (0, None)  # 사용량을 알려 주지 않은 호출은 0 이 아니라 모른다
+    assert m["cap"] is None
+    asked = {"type": "model_call", "created_at": at(1), "payload": {"call": 1, "limit": 20}}
+    assert metrics.collect(TASK, calls, tools, approvals, [asked])["cap"] == 20  # 비서가 실제로 지킨 호출 한도
 
 
 def test_paid_calls_keep_tokens_and_money():
@@ -268,7 +304,133 @@ def test_paid_calls_keep_tokens_and_money():
     assert m["response_models"] == ["m-1"]
 
 
+def test_failures_are_sorted_by_kind():
+    """무엇이 막혔는지 나눠 적는다. 모델이 못한 것과 우리 코드나 서버의 문제를 섞지 않는다."""
+    calls = [
+        call(3, 1000, "RELEASED", paid=True), call(5, 1000, paid=True, stop_reason="max_tokens"),
+        call(7, 1000, paid=True, stop_reason="schema_enforcement_failed"), call(9, 1000, "UNRECONCILED", paid=True),
+    ]  # fmt: skip
+    failed = ["AUTH", "HTTP_400", "TIMEOUT", "HTTP_529", "RATE_LIMIT", "CONNECTION", "이름 모를 오류"]
+    steps = [{"kind": "model", "status": "FAILED", "code": c} for c in failed]
+    steps.append({"kind": "model", "status": "DONE", "code": "end_turn"})
+    tools = [{"tool": "a", "status": s, "error_code": c, "created_at": at(1), "updated_at": at(1)}
+             for s, c in (("FAILED", "BAD_INPUT"), ("FAILED", "STALE_ELEMENT"), ("DONE", None))]  # fmt: skip
+    silent = {"role": "assistant", "content": [{"type": "thinking", "thinking": ""}]}
+    spoke = {"role": "assistant", "content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": "네"}]}
+    task = TASK | {"checkpoint": {"messages": [silent, spoke, {"role": "user", "content": "글"}]}}
+    assert metrics.faults(task, calls, steps, tools) == {
+        "API 인증": 1, "모델 호환성": 1, "API 시간 초과": 1, "서버 혼잡": 2, "연결 끊김": 1, "그 밖": 1,
+        "토큰 부족": 1, "JSON Schema": 1, "비용 계산": 1, "도구 호출": 2, "Thinking 응답": 1,
+    }  # fmt: skip
+    assert metrics.faults(TASK, [call(3, 1000)], [], []) == {}
+
+
+def test_a_cost_block_is_a_cost_fault():
+    assert metrics.faults(TASK | {"error_code": "BUDGET_HOLD"}, [], [], []) == {"비용 계산": 1}
+
+
 # ── 보고서 ───────────────────────────────────────────────────
+
+
+def test_a_new_round_is_compared_on_its_own():
+    """환경이 달라진 뒤의 기록은 지난 성적과 합치지 않는다."""
+    old = [row("B01", "k-exaone", False, wall_s=999)]
+    new = [
+        row("B01", "k-exaone", True, wall_s=20, round="phase52"), row("B03", "k-exaone", True, wall_s=40, round="phase52"),
+        row("B01", "claude-haiku-5-5", True, wall_s=10, micro=2000, round="phase52"),
+        row("B03", "claude-haiku-5-5", False, wall_s=30, micro=4000, first_try=False, round="phase52"),
+        row("B15", "claude-haiku-5-5", True, wall_s=70, micro=9000, round="phase52"),
+    ]  # fmt: skip
+    text = report.duel(new)
+    table = {
+        x.split("|")[1].strip(): [c.strip() for c in x.split("|")[2:4]] for x in text.splitlines() if x.startswith("|")
+    }
+    assert table["항목"] == ["K-EXAONE 2.5", "Claude Haiku 5.5"]
+    assert table["공통 시험 수"] == ["2", "2"]  # B15 는 한쪽만 했으므로 뺀다
+    assert table["최종 성공률"] == ["2/2", "1/2"]
+    assert table["평균 작업 시간(초)"] == ["30", "20"]
+    assert table["작업당 평균 비용"] == ["$0.000000", "$0.003000"]
+    assert table["한국어 문서 품질(B03·B04·B14에서 채운 조건)"] == ["100%", "50%"]
+    busy = [
+        row("B01", "k-exaone", True, calls=13, calls_refused=4),
+        row("B01", "claude-haiku-5-5", True, micro=1000, cost_unknown_calls=1),
+    ]
+    text = report.duel(busy)
+    assert "| 평균 호출 횟수(거절 제외) | 9.0 | 3.0 |" in text and "| $0.001000 + 미확정 |" in text
+    whole = report.render([*old, *new])
+    first, second = whole.split("Phase 5.2", 1)
+    assert "999" in first and "999" not in second.split("### 미실행")[0]
+
+
+def test_two_effort_levels_are_compared_on_the_same_tests():
+    """사고 수준만 바꾼 기록은 모델 비교와 합치지 않고, 두 수준이 모두 푼 문제로만 견준다."""
+    old = [row("B01", "k-exaone", False, wall_s=999)]
+    new = [
+        row("B01", "k-exaone", True, effort="low", net_s=10, model_s=6, tokens_out=100, round="effort"),
+        row("B01", "k-exaone", True, effort="high", net_s=30, model_s=15, tokens_out=500, round="effort"),
+        row("B13", "k-exaone", False, effort="low", net_s=20, model_s=6, calls=14, calls_ok=12, calls_refused=2, tokens_out=300, round="effort"),
+        row("B13", "k-exaone", True, effort="high", net_s=50, model_s=15, tokens_out=700, round="effort"),
+        row("B15", "k-exaone", True, effort="high", net_s=777, model_s=777, round="effort"),
+    ]  # fmt: skip
+    text = report.levels(new)
+    table = {
+        x.split("|")[1].strip(): [c.strip() for c in x.split("|")[2:4]] for x in text.splitlines() if x.startswith("|")
+    }
+    assert table["항목"] == ["낮음", "높음"]
+    assert table["공통 시험 수"] == ["2", "2"]  # B15 는 한쪽만 했으므로 뺀다
+    assert table["최종 성공률"] == ["1/2", "2/2"]
+    assert table["순수 작업 시간 평균/중앙(초)"] == ["15 / 15", "40 / 40"]
+    assert table["답 하나에 걸린 시간(초)"] == ["0.8", "5.0"]
+    assert table["평균 출력 토큰"] == ["200", "600"]
+    assert table["호출 한도에 닿은 시험"] == ["1", "0"]
+    whole = report.render([*old, *new])
+    first, second = whole.split("### K-EXAONE의 사고 수준", 1)
+    assert "999" in first and "777" not in first and "999" not in second.split("### 미실행")[0]
+
+
+def test_two_call_limits_are_compared_on_the_same_tests():
+    """호출 한도만 바꾼 기록도 다른 성적과 합치지 않는다. 늘린 덕에 통과한 것을 따로 센다."""
+    kw = {"round": "cap", "effort": "high", "net_s": 10, "model_s": 6}
+    new = [
+        row("B13", "k-exaone", False, cap=12, calls=13, calls_ok=12, calls_refused=1, code="LIMIT_MODEL_CALLS", **kw),
+        row("B13", "k-exaone", True, cap=12, calls=9, calls_ok=9, **kw),  # 같은 문제를 두 벌 돌린다
+        row("B13", "k-exaone", True, cap=20, calls=14, calls_ok=14, **kw),
+        row("B13", "k-exaone", True, cap=20, calls=12, calls_ok=12, **kw),
+        row("B15", "k-exaone", False, cap=12, calls=12, calls_ok=12, **kw),
+        row("B15", "k-exaone", False, cap=20, calls=17, calls_ok=17, code="LIMIT_ACTIONS", **kw),
+        row("B15", "k-exaone", True, take=2, cap=20, calls=13, calls_ok=13, **kw),
+    ]  # fmt: skip
+    text = report.limits(new)
+    table = {
+        x.split("|")[1].strip(): [c.strip() for c in x.split("|")[2:4]] for x in text.splitlines() if x.startswith("|")
+    }
+    assert table["항목"] == ["12번", "20번"]
+    assert table["공통 시험 수"] == ["3", "3"] and "뺀 시험은 1번" in text
+    assert table["최종 성공률"] == ["1/3", "2/3"]
+    assert table["호출 한도에 닿은 시험"] == ["2", "0"]
+    assert table["호출 12번을 넘겨 통과한 시험"] == ["0", "1"]
+    assert table["행동이나 시간 한도에 닿은 시험"] == ["0", "1"]
+    whole = report.render([row("B01", "k-exaone", True), *new])
+    assert "B13" not in whole.split("### K-EXAONE의 호출 한도", 1)[0]
+
+
+def test_the_longer_limit_on_every_test_is_compared_with_the_old_high_effort_runs():
+    """12문제를 새 한도로 다시 돌린 것은, 한도만 다르고 나머지가 같은 '높음' 기록과 견준다."""
+    kw = {"effort": "high", "net_s": 10, "model_s": 6}
+    old = [
+        row("B03", "k-exaone", False, round="effort", **kw),  # 한도를 적기 전의 기록이다
+        row("B03", "k-exaone", True, round="effort", **kw | {"effort": "low"}),
+        row("B15", "k-exaone", False, round="effort", **kw | {"calls": 12, "calls_ok": 12}),
+    ]
+    new = [
+        row("B03", "k-exaone", True, round="full20", cap=20, **kw),
+        row("B15", "k-exaone", True, round="full20", cap=20, **kw | {"calls": 15, "calls_ok": 15}),
+    ]
+    text = report.render([row("B01", "k-exaone", True), *old, *new])
+    head = "### K-EXAONE의 호출 한도(12문제 전체): 12번과 20번"
+    assert "| 최종 성공률 | 0/2 | 2/2 |" in text.split(head, 1)[1]
+    assert "| 최종 성공률 | 1/1 | 0/1 |" in text.split(head, 1)[0]  # 사고 수준의 비교는 그대로다
+    assert head not in report.render(old)
 
 
 def row(case, model, ok, *, micro=0, kind="live", take=1, **kw):
@@ -280,6 +442,27 @@ def row(case, model, ok, *, micro=0, kind="live", take=1, **kw):
         "wrong_actions": 0, "note": "",
     }  # fmt: skip
     return base | kw
+
+
+def test_runs_that_opened_old_files_are_shown_apart(monkeypatch):
+    """옛 기록은 고치지 않는다. 지난 시험의 글을 본 회차를 따로 적고, 넣은 성적과 뺀 성적을 나란히 보인다."""
+    monkeypatch.setattr(report, "OPENED", {"t-peek": "지난 시험의 글을 읽음"})
+    kw = {"effort": "high", "net_s": 10, "model_s": 6}
+    old = [row("B14", "k-exaone", True, round="effort", **kw), row("B15", "k-exaone", False, round="effort", **kw)]
+    new = [
+        row("B14", "k-exaone", True, round="full20", cap=20, task="t-peek", **kw),
+        row("B15", "k-exaone", True, round="full20", cap=20, **kw),
+    ]
+    text = report.render([*old, *new]).split("12문제 전체", 1)[1]
+    assert "| 최종 성공률 | 1/2 | 2/2 |" in text  # 앞서 발표한 값은 그대로 둔다
+    assert "| 지난 시험의 자료를 연 회차를 양쪽에서 뺀 최종 성공률 | 0/1 | 1/1 |" in text
+    assert "| 무효로 봄(채점은 통과) |" in text and "지난 시험의 글을 읽음" in text
+    monkeypatch.setattr(report, "OPENED", {})
+    assert "지난 시험의 자료" not in report.render([*old, *new])
+
+
+def test_the_marked_runs_are_the_ones_on_record():
+    assert len(report.OPENED) == 4 and all(len(t) == 36 for t in report.OPENED)
 
 
 def test_report_never_mixes_mock_and_live():
@@ -325,10 +508,18 @@ def test_a_test_the_model_cannot_do_is_not_called_not_run():
 
 def test_csv_has_one_line_per_run(tmp_path):
     out = tmp_path / "r.csv"
-    report.write_csv([row("B01", "k-exaone", True), row("B01", "k-exaone", True, kind="mock")], out)
+    counted = row("B01", "k-exaone", True, kind="mock", faults={"도구 호출": 2})
+    report.write_csv([row("B01", "k-exaone", True), counted, counted | {"faults": {}}], out)
     with out.open(encoding="utf-8-sig", newline="") as f:
         rows = list(csv.DictReader(f))
-    assert [r["kind"] for r in rows] == ["live", "mock"]
+    assert [r["kind"] for r in rows] == ["live", "mock", "mock"]
+    assert [r["faults"] for r in rows] == ["", "도구 호출 2", "없음"]  # 세지 않은 것과 없는 것은 다르다
+    report.write_csv(
+        [row("B01", "k-exaone", True), row("B01", "k-exaone", True, env=2, leaked=["a.txt", "b.txt"])], out
+    )
+    with out.open(encoding="utf-8-sig", newline="") as f:
+        rows = list(csv.DictReader(f))
+    assert [(r["env"], r["leaked"]) for r in rows] == [("1", ""), ("2", "a.txt|b.txt")]  # 환경이 다른 기록을 가른다
 
 
 def test_only_the_marked_part_of_the_document_changes(tmp_path):
@@ -371,9 +562,9 @@ class Bot:
     def call(self, path, body=None, method=None, key=None):
         if path == "/api/budget":
             return self.budget | {"phase": [
-                {"key": "haiku", "used_micro": 0, "limit_micro": 500_000},
-                {"key": "vision", "used_micro": 1_400_001, "limit_micro": 1_500_000},
-            ], "block": None}  # fmt: skip
+                {"key": "haiku", "used_micro": 0, "limit_micro": 500_000, "task_limit_micro": 50_000},
+                {"key": "vision", "used_micro": 1_400_001, "limit_micro": 1_500_000, "task_limit_micro": 500_000},
+            ], "block": None, "unreconciled": []}  # fmt: skip
         raise AssertionError(path)
 
 
@@ -414,7 +605,7 @@ def test_other_effort_is_another_run(tmp_path):
 class Desk:
     """비서 한 대. 맡긴 일마다 정해 둔 상태가 된다. 상태가 예외이면 지켜보는 도중에 그 일이 터진다."""
 
-    pid, workspace = None, Path("없는 폴더")
+    pid, workspace, data, stopped = None, Path("없는 폴더"), Path("비서/data"), False
 
     def __init__(self, *ends):
         self.ends, self.tasks, self.asked = list(ends), {}, []
@@ -430,12 +621,18 @@ class Desk:
             if key not in self.tasks:
                 self.tasks[key] = self._new(*self.ends.pop(0))
             return {"task_id": self.tasks[key]["id"], "conversation_id": "c"}
+        if path == "/api/system/status":
+            return {"emergency_stop": self.stopped}
         task = next(t for t in self.tasks.values() if t["id"] in path)
         task["status"] = {"cancel": "CANCELLED", "resume": "COMPLETED"}[self.asked[-1]]
 
     def sql(self, q, *a):
         if "from tasks" not in q:
             return []
+        if "idempotency_key=?" in q:
+            return [dict(t) for k, t in self.tasks.items() if k == a[0]]
+        if "status in" in q:
+            return [dict(t) for t in self.tasks.values() if t["status"] in a]
         task = next(t for t in self.tasks.values() if t["id"] == a[0])
         if isinstance(boom := task["status"], BaseException):
             task["status"] = "RUNNING"
@@ -443,8 +640,18 @@ class Desk:
         return [dict(task)]
 
 
-def attempt(desk, book, cid="B01"):
-    return run.one(desk, scenarios.build(cid, "docker", 1), "k-exaone", run.parse([cid]), 1, book, "r")
+def attempt(desk, book, cid="B01", ses=None):
+    ses = ses or session.Session("r", data=str(desk.data))
+    return run.one(desk, scenarios.build(cid, "docker", 1), "k-exaone", run.parse([cid]), 1, book, ses)
+
+
+def left_open(desk, cid="B01"):
+    """지난번에 우리 도구가 맡기고 끝을 보지 못한 작업이 비서에 있다."""
+    key = run.key_of(run.parse([cid]), cid, "k-exaone", 1, 0)
+    desk.tasks[key] = desk._new(*desk.ends.pop(0))
+    ses = session.Session("r", data=str(desk.data))
+    ses.asks(key, cid, 1)
+    return ses
 
 
 LONG_AGO = "2026-12-21T00:00:00.000000Z"
@@ -465,7 +672,7 @@ def test_a_broken_run_stops_the_task_and_is_done_again(tmp_path, why):
 def test_a_task_nobody_watched_is_not_graded(tmp_path, status):
     """도구가 갑자기 꺼지면 방해도 승인도 없이 혼자 간 작업이 남는다. 기다린 시간도 몇 시간으로 잡힌다."""
     desk, book = Desk((status, None, LONG_AGO), ("COMPLETED",)), run.Book(tmp_path / "live.jsonl")
-    row = attempt(desk, book)
+    row = attempt(desk, book, ses=left_open(desk))
     assert row["wall_s"] < 60 and row["task"] == "t1"
     assert [(r["task"], r["void"]) for r in book.rows] == [("t0", True), ("t1", False)]
     assert all(t["status"] != "RUNNING" for t in desk.tasks.values())
@@ -473,7 +680,7 @@ def test_a_task_nobody_watched_is_not_graded(tmp_path, status):
 
 def test_a_task_paused_by_yesterdays_limit_goes_on(tmp_path):
     desk, book = Desk(("PAUSED_BUDGET", "BUDGET_DAILY", LONG_AGO)), run.Book(tmp_path / "live.jsonl")
-    row = attempt(desk, book)
+    row = attempt(desk, book, ses=left_open(desk))
     assert "resume" in desk.asked and row["task"] == "t0" and not row["void"]
     desk = Desk(("PAUSED_BUDGET", "BUDGET_DAILY"))
     assert attempt(desk, run.Book(tmp_path / "today.jsonl")) is None and "resume" not in desk.asked
@@ -486,8 +693,10 @@ def test_running_out_of_the_task_budget_is_a_failure_not_a_pause(tmp_path):
     assert row and not row["ok"] and not row["void"] and "resume" not in desk.asked
 
 
-def test_a_task_the_user_cancelled_does_not_count_against_the_model(tmp_path):
-    assert attempt(Desk(("CANCELLED",)), run.Book(tmp_path / "live.jsonl"))["void"]
+@pytest.mark.parametrize("end", [("CANCELLED",), ("WAITING_USER", "USER_PAUSED")])
+def test_a_task_the_user_stopped_does_not_count_against_the_model(tmp_path, end):
+    r = attempt(Desk(end), run.Book(tmp_path / "live.jsonl"))
+    assert r["void"] and run.stopped_by_user(r)
 
 
 def test_a_night_spent_on_a_budget_pause_is_not_waiting_time():
@@ -523,12 +732,167 @@ def test_what_the_model_did_still_counts(tmp_path, end):
     assert not row["void"] and not row["ok"]
 
 
+# ── 시험끼리 섞이지 않게 ─────────────────────────────────────
+
+
+class Given(Desk):
+    """시작할 때 어떤 파일이 있었는지 남기는 비서."""
+
+    def __init__(self, names, *, made=()):
+        super().__init__(("COMPLETED",))
+        self.names, self.made, self.bodies = names, dict(made), []
+
+    def call(self, path, body=None, method=None, key=""):
+        if path == "/api/tasks":
+            self.bodies.append(body)
+        return super().call(path, body, method, key)
+
+    def sql(self, q, *a):
+        if "from artifacts" in q:
+            return [{"name": n, "sha256": sha} for n, sha in self.made.get(a[0], {}).items()]
+        if "from tasks" in q and a[0] in self.made:
+            return [{"id": a[0], "follows": None}]
+        evidence = [{"kind": "given", "names": list(self.names), "sha256": self.names}]
+        follows = self.bodies[-1].get("follows") if self.bodies else None
+        return [t | {"checkpoint": {"evidence": evidence}, "follows": follows} for t in super().sql(q, *a)]
+
+
+def test_a_test_that_saw_other_files_is_void(tmp_path):
+    """서버가 막지만, 그래도 섞였으면 성적에 넣지 않고 까닭을 남긴다."""
+    r = attempt(Given({"걷기.txt": "1"}), run.Book(tmp_path / "live.jsonl"), "B14")
+    assert r["void"] and not r["ok"] and r["leaked"] == ["걷기.txt"] and "걷기.txt" in r["note"]
+    assert attempt(Given({}), run.Book(tmp_path / "clean.jsonl"), "B14")["leaked"] == []
+
+
+def test_files_that_cannot_be_checked_make_the_test_void(tmp_path):
+    """앱을 고친 뒤 다시 켜지 않은 비서는 지문을 남기지 않는다. 채점하다 죽으면 돈을 쓴 시험이 기록에 남지 않는다."""
+    desk = Given({"걷기.txt": "1"})
+    ask = desk.sql
+    desk.sql = lambda q, *a: [
+        t | {"checkpoint": {"evidence": [{"kind": "given", "names": ["걷기.txt"]}]}} if "checkpoint" in t else t
+        for t in ask(q, *a)
+    ]
+    book = run.Book(tmp_path / "live.jsonl")
+    r = attempt(desk, book, "B14")
+    assert r["void"] and r["leaked"] == ["걷기.txt"] and len(book.rows) == 1
+
+
+def test_a_mixed_up_run_goes_no_further(pc, tmp_path, monkeypatch):
+    """한 번 섞였으면 다음 시험도 같은 까닭으로 섞인다. 유료 모델이면 무효가 될 시험에 돈을 쓴다."""
+    ran = []
+    monkeypatch.setattr(run, "mock_can", lambda *_a: True)
+    pc(
+        True,
+        lambda _b, case, *_a: ran.append(case.id) or row(case.id, "k-exaone", False, void=True, leaked=["걷기.txt"]),
+    )
+    assert run.main(["--logs", str(tmp_path), "B01", "B02"]) == 3 and ran == ["B01"]
+
+
+def test_a_linked_test_follows_the_run_that_passed(tmp_path):
+    """앞 시험의 마지막 기록이 무효나 실패면 그 뒤를 이을 수 없다. 다른 모델과 회차의 것도 아니다."""
+    book = run.Book(tmp_path / "live.jsonl")
+    passed = {"task": "t-good", "conversation": "c1"}
+    book.add(row("B04", "k-exaone", True, **passed))
+    book.add(row("B04", "k-exaone", False, void=True, task="t-void", conversation="c2"))
+    book.add(row("B04", "k-exaone", True, take=2, task="t-other-take", conversation="c3"))
+    book.add(row("B04", "claude-haiku-5-5", True, task="t-other-model", conversation="c4"))
+    made = {"t-good": {"CAVLET_소개.txt": "1"}}
+    desk = Given({"CAVLET_소개.txt": "1"}, made=made)
+    r = attempt(desk, book, "B05")
+    assert desk.bodies[0]["follows"] == "t-good" and "conversation_id" not in desk.bodies[0]
+    assert r["leaked"] == [] and not r["void"]  # 앞 시험이 만든 파일은 보여도 된다
+    r = attempt(Given({"CAVLET_소개.txt": "1", "걷기.txt": "2"}, made=made), run.Book(book.path), "B05")
+    assert r["leaked"] == ["걷기.txt"]
+
+
+def test_another_runs_file_of_the_same_name_is_noticed(tmp_path):
+    """이어 하는 시험은 회차마다 같은 이름으로 저장한다. 이름만 보면 다른 회차의 글이 들어와도 모른다."""
+    book = run.Book(tmp_path / "live.jsonl")
+    book.add(row("B04", "k-exaone", True, task="t-good", conversation="c1"))
+    r = attempt(Given({"CAVLET_소개.txt": "2"}, made={"t-good": {"CAVLET_소개.txt": "1"}}), book, "B05")
+    assert r["leaked"] == ["CAVLET_소개.txt"] and r["void"]
+
+
+def test_runs_from_before_the_isolation_are_not_added_to(tmp_path, monkeypatch):
+    """환경이 다른 성적이 한 폴더에 섞이면 나중에 가를 수 없다. 옛 기록은 두고 새 폴더에서 시작하게 한다."""
+    monkeypatch.setattr(run.studio, "serve", lambda: pytest.fail("비서를 켜기 전에 멈춰야 한다"))
+    old = run.Book(tmp_path / "live.jsonl")
+    old.add(row("B01", "k-exaone", True))
+    before = old.path.read_bytes()
+    with pytest.raises(SystemExit, match="--logs"):
+        run.main(["--live", "--logs", str(tmp_path), "B02"])
+    assert old.path.read_bytes() == before
+
+
+class Shelf:
+    """이 PC 시험의 폴더가 여러 개 남아 있는 비서. follows 로 이어진 시험은 첫 시험의 폴더를 함께 쓴다."""
+
+    def __init__(self, workspace, **follows):
+        self.workspace, self.follows = workspace, follows
+        for first in [t for t, f in follows.items() if not f]:
+            self.put(first, "걷기.txt", "시험의 글")
+
+    def put(self, name, file, text):
+        d = self.workspace / "windows-test/bench" / name[:8]
+        d.mkdir(parents=True, exist_ok=True)
+        (d / file).write_text(text, "utf-8")
+
+    def sql(self, q, *a):
+        return [{"id": t, "follows": f} for t, f in self.follows.items() if not a or t == a[0]]
+
+    @property
+    def left(self):
+        return sorted(p.name for p in (self.workspace / "windows-test/bench").iterdir())
+
+
+def graded(tmp_path, *tasks):
+    book = run.Book(tmp_path / "logs/live.jsonl")
+    for t in tasks:
+        book.add(row("B04", "k-exaone", True, place="windows", task=t))
+    return book
+
+
+def test_only_graded_tests_of_this_record_are_put_away(tmp_path):
+    """다른 실행이 쓰고 있는 폴더, 사용자가 만든 폴더와 파일은 옮기지도 지우지도 않는다."""
+    desk = Shelf(tmp_path / "ws", mine0001=None, others01=None)
+    desk.put("사용자폴더", "일기.txt", "사용자의 글")
+    kept = tmp_path / "logs/kept"
+    run.put_away(desk, graded(tmp_path, "mine0001"), kept)
+    assert desk.left == ["others01", "사용자폴더"]
+    assert [p.name for p in kept.iterdir()] == ["mine0001"]
+    assert (kept / "mine0001/걷기.txt").read_text("utf-8") == "시험의 글"
+
+
+def test_a_test_paused_by_the_budget_keeps_its_folder(tmp_path):
+    """다음 날 같은 작업을 이어 한다. 저장해 둔 파일이 없으면 모델이 하지 않은 것으로 채점된다."""
+    desk = Shelf(tmp_path / "ws", first001=None, second02="first001")
+    book = graded(tmp_path, "first001")
+    run.put_away(desk, book, tmp_path / "kept")
+    assert desk.left == ["first001"]
+    book.add(row("B05", "k-exaone", True, place="windows", task="second02"))
+    run.put_away(desk, book, tmp_path / "kept")
+    assert desk.left == []
+
+
+def test_a_folder_someone_holds_is_left_whole(tmp_path, capsys):
+    """탐색기나 메모장이 폴더를 잡고 있으면 파일만 빠져나가 빈 폴더가 남았다. 통째로 옮기거나 통째로 둔다."""
+    desk = Shelf(tmp_path / "ws", mine0001=None)
+    here, kept, book = desk.workspace / "windows-test/bench/mine0001", tmp_path / "kept", graded(tmp_path, "mine0001")
+    with subprocess.Popen([sys.executable, "-c", "print(1, flush=True); input()"], cwd=here, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:  # fmt: skip
+        p.stdout.readline()
+        run.put_away(desk, book, kept)
+        assert (here / "걷기.txt").exists() and not (kept / "mine0001").exists()
+        assert "mine0001" in capsys.readouterr().out
+        p.stdin.close()
+    run.put_away(desk, book, kept)
+    assert (kept / "mine0001/걷기.txt").exists() and not here.exists()
+
+
 class Pc:
     """이 PC 시험을 돌리는 비서. 설정과 비상 정지를 바꾼 요청을 적어 둔다."""
 
-    def __init__(self, on, stopped=False, left=()):
+    def __init__(self, on, stopped=False):
         self.on, self.stopped, self.workspace, self.switched, self.released = on, stopped, Path("없는 폴더"), [], []
-        self.left, self.cancelled = list(left), []
 
     def call(self, path, body=None, method=None, key=None):
         if method == "PATCH":
@@ -536,13 +900,7 @@ class Pc:
         if path.endswith("/emergency-stop"):
             self.released.append(body["active"])
             self.stopped = body["active"]
-        if path.endswith("/cancel"):
-            self.cancelled.append(path.split("/")[3])
         return {"windows": {"on": self.on}, "emergency_stop": self.stopped}
-
-    def sql(self, q, *a):
-        assert "bench-" in q and "PAUSED_BUDGET" in q, q
-        return [{"id": x} for x in self.left]
 
 
 @pytest.fixture
@@ -617,18 +975,11 @@ def test_a_stop_left_on_is_released_only_when_a_person_says_so(pc, tmp_path):
     assert bot.released == [False]
 
 
-def test_tasks_left_by_a_killed_run_are_stopped_first(pc, tmp_path):
-    seen = []
-    bot = pc(True, lambda bot, *_a: seen.append(list(bot.cancelled)) or row("B01", "k-exaone", True), left=["t7", "t8"])
-    run.main(["--place", "windows", "--logs", str(tmp_path), "B01"])
-    assert seen == [["t7", "t8"]] and bot.cancelled == ["t7", "t8"]
-
-
 def test_linked_tests_on_this_pc_are_picked_up_from_the_first(pc, tmp_path, monkeypatch):
     """B04 는 B03 이 쓴 창을 이어 쓴다. 끊긴 뒤에는 B03 을 준비로 한 번 더 하고 성적에는 넣지 않는다."""
     ran = []
 
-    def one(_bot, case, model, a, take, book, run_id, ready=False):
+    def one(_bot, case, model, a, take, book, ses, ready=False):
         ran.append((case.id, ready))
         done = row(case.id, model, True, place="windows", void=ready)
         book.add(done)
@@ -657,22 +1008,24 @@ def test_only_our_own_leftover_server_is_ended():
     studio.end_leftover(port)  # 아무도 쓰지 않으면 할 일이 없다
 
 
-def test_every_take_starts_with_an_empty_test_folder(pc, tmp_path, monkeypatch):
-    """앞 회차의 파일이 남아 있으면 같은 이름으로 저장할 수 없다."""
-    cleared = []
-    pc(False, lambda *_a: row("B01", "k-exaone", True))
-    monkeypatch.setattr(run, "put_away", lambda *_a: cleared.append(1))
-    run.main(["--place", "windows", "--takes", "2", "--logs", str(tmp_path), "B01", "B02"])
-    assert len(cleared) == 2
+def test_results_leave_the_test_folder_when_the_run_is_over(pc, tmp_path, monkeypatch):
+    """도중에 치우면 뒤에서 이어 할 시험의 파일까지 없어진다. 다른 시험에 보이지 않게 하는 일은 비서가 한다."""
+    order = []
+    monkeypatch.setattr(run, "mock_can", lambda *_a: True)
+    monkeypatch.setattr(run, "put_away", lambda *_a: order.append("치움"))
+    pc(False, lambda _bot, case, *_a: order.append(case.id) or row(case.id, "k-exaone", True, place="windows"))
+    run.main(["--place", "windows", "--logs", str(tmp_path), "B01", "B03", "B04", "B05"])
+    assert order == ["B01", "B03", "B04", "B05", "치움"]
 
 
 def test_paid_runs_stop_before_any_limit_could_be_crossed():
     """넘을 수 있으면 시작하지 않는다. 1,400,001 처럼 용도별 상한이 거의 찼을 때도 같다."""
     bot = Bot()
     assert run.room(bot, "claude-haiku-5-5", "accessibility", 1_000_000, 0) == ""
-    assert "--budget" in run.room(bot, "claude-haiku-5-5", "accessibility", 1_000_000, 600_000)
+    assert run.room(bot, "claude-haiku-5-5", "accessibility", 500_000, 440_000) == ""  # 시험 하나는 $0.05 까지만 쓴다
+    assert "--budget" in run.room(bot, "claude-haiku-5-5", "accessibility", 500_000, 450_001)
     assert "용도" in run.room(bot, "claude-haiku-5-5", "vision", 1_000_000, 0)
-    bot.budget["today_left_micro"] = 100_000
+    bot.budget["today_left_micro"] = 40_000
     assert "오늘" in run.room(bot, "claude-haiku-5-5", "accessibility", 1_000_000, 0)
     assert run.room(bot, "k-exaone", "accessibility", 0, 0) == ""
 
@@ -682,6 +1035,7 @@ def test_paid_runs_go_on_after_the_first_test(env):
     from app.budget import guard
     from tests.test_phase5 import put, used
 
+    put("claude_check", {"ok": True, "console": "match"})
     bot = SimpleNamespace(call=lambda path: guard.summary())
     room = lambda: run.room(bot, "claude-haiku-5-5", "accessibility", 1_000_000, 0)  # noqa: E731
     assert room() == ""
@@ -689,6 +1043,11 @@ def test_paid_runs_go_on_after_the_first_test(env):
     assert room() == ""  # 상한은 장부가 호출마다 지킨다
     used("haiku", 0.09)
     assert "용도" in room()  # 곧 끊길 시험은 시작하지 않는다
+    held = guard.reserve(
+        task_id=None, model="claude-haiku-5-5", provider="x", est_input=100, max_output=100, purpose="dev"
+    )
+    guard.mark_unreconciled(held, "답을 받지 못함")
+    assert "알 수 없는 호출" in room()  # 확인하기 전에는 시험을 새로 시작하지 않는다
     put("budget_hold", "금액이 다릅니다.")
     assert "막고" in room()
 
@@ -712,6 +1071,54 @@ def test_a_torn_last_line_does_not_lose_the_record(tmp_path):
     assert [r["case"] for r in run.Book(p).rows] == ["B01", "B02"]
 
 
+def test_tests_run_in_the_order_given():
+    """기본 시험을 먼저 하고 돈이 남으면 더 한다."""
+    assert run.parse(["B15", "1차"]).cases == ["B15", "B01", "B02", "B03", "B04", "B14"]
+    assert run.parse(["B01", "1차"]).cases == ["B01", "B02", "B03", "B04", "B14"]
+
+
+def test_linked_tests_come_right_after_the_one_they_follow():
+    """사이에 다른 시험이 끼면 이 PC 에서는 이어 쓸 창이 없다. 1차 다음에 보충을 하면 B14 가 B04 와 B05 사이에 끼었다."""
+    for place in ("windows", "docker"):
+        got = run.parse(["--place", place, "1차", "보충"]).cases
+        assert got == ["B01", "B02", "B03", "B04", "B05", "B14", "B06"]
+    assert run.parse(["--place", "windows", "B03", "B14", "B04"]).cases == ["B03", "B04", "B14"]
+    assert run.parse(["B14", "B05"]).cases == ["B14", "B05"]
+    assert run.parse([]).cases == list(scenarios.IDS)
+
+
+def test_a_separate_round_asks_for_new_tasks(tmp_path):
+    """기록 폴더를 따로 두면 비서에 남은 지난 작업을 다시 받지 않는다."""
+    a = run.parse(["--logs", str(tmp_path / "phase52"), "B01"])
+    b = run.parse(["B01"])
+    keys = [run.key_of(x, "B01", "k-exaone", 1, 0) for x in (a, b)]
+    assert keys == [
+        "bench-phase52-B01-k-exaone-docker-accessibility-1-0",
+        "bench-B01-k-exaone-docker-accessibility-1-0",
+    ]
+
+
+HAIKU = ["--live", "--model", "claude-haiku-5-5", "--budget", "0.5"]
+
+
+@pytest.mark.parametrize(("check", "why"), [(None, "첫 연결"), ("waiting", "첫 연결"), ("mismatch", "다릅니다")])
+def test_paid_tests_wait_for_the_console_check(tmp_path, monkeypatch, check, why):
+    """금액을 맞춰 보기 전에는 어느 유료 모델도 시작하지 않는다. 임시로 허락하는 길은 없다."""
+    asked = []
+
+    class Real(Pc):
+        def call(self, path, body=None, method=None, key=None):
+            asked.append(path)
+            return {"claude": {"first_check": check and {"ok": True, "console": check}}}
+
+    monkeypatch.setattr(run, "real_bot", lambda: Real(True))
+    monkeypatch.setattr(run, "one", lambda *_a: pytest.fail("시작하면 안 된다"))
+    with pytest.raises(SystemExit, match=why):
+        run.main([*HAIKU, "--logs", str(tmp_path), "B01"])
+    assert asked == ["/api/models"]
+    assert run.permitted({"first_check": {"ok": True, "console": "match"}}) is None
+
+
 # ── 끝까지 ───────────────────────────────────────────────────
 
 
@@ -726,11 +1133,14 @@ def bench(tmp_path, *argv, timeout=150):
 def test_mock_run_on_a_pretend_pc(tmp_path):
     """가짜 PC 와 모의 모델로 실제와 같은 길(HTTP, 일꾼, 승인, 장부, 채점)을 지난다."""
     models = ["--model", "k-exaone", "--model", "claude-sonnet-5-6"]
-    p, rows = bench(tmp_path, "--place", "windows", *models, "B01", "B03", "B04", "B14", "S03")
+    p, rows = bench(tmp_path, "--place", "windows", *models, "1차", "B05", "S03")  # 실제로 치는 차례
     assert p.returncode == 0, p.stdout + p.stderr
     assert {k: r["ok"] for k, r in rows.items()} == {
-        (c, m): True for c in ("B01", "B03", "B04", "B14", "S03") for m in ("k-exaone", "claude-sonnet-5-6")
+        (c, m): True for c in ("B01", "B03", "B04", "B05", "B14", "S03") for m in ("k-exaone", "claude-sonnet-5-6")
     }, p.stdout  # fmt: skip
+    kept = [p for p in (tmp_path / "logs/kept").rglob("CAVLET_소개.txt")]
+    assert len({p.parent.name for p in kept}) == len(kept) == 2  # 두 모델이 같은 이름으로 저장해도 섞이지 않는다
+    assert all(r["leaked"] == [] for r in rows.values())
     free, paid = rows["B01", "k-exaone"], rows["B01", "claude-sonnet-5-6"]
     assert free["kind"] == "mock" and free["cost_micro"] == 0 < paid["cost_micro"]
     assert free["calls_refused"] == 1 and free["retry_wait_s"] > 0  # 모의 서버가 한 번 거절한다
@@ -753,3 +1163,15 @@ def test_mock_run_by_text_on_the_real_sandbox(tmp_path):
     p, rows = bench(tmp_path, "--model", "k-exaone", *read, timeout=300)
     assert p.returncode == 0, p.stdout + p.stderr
     assert {k[0]: r["ok"] for k, r in rows.items()} == dict.fromkeys(read, True), p.stdout
+
+
+@pytest.mark.gui
+def test_mock_linked_tests_on_the_real_sandbox(tmp_path):
+    """이어 하는 시험은 앞 시험의 파일을 쓰고, 같은 문제를 다른 모델이 다시 풀 때는 앞의 답이 보이지 않는다."""
+    models = ["--model", "k-exaone", "--model", "claude-sonnet-5-6"]
+    p, rows = bench(tmp_path, *models, "B04", "B05", "B14", timeout=300)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert {k: r["ok"] for k, r in rows.items()} == {
+        (c, m): True for c in ("B04", "B05", "B14") for m in ("k-exaone", "claude-sonnet-5-6")
+    }, p.stdout  # fmt: skip
+    assert all(r["leaked"] == [] for r in rows.values())

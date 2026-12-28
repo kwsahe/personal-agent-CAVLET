@@ -1,6 +1,7 @@
 """작업 하나의 기록에서 지표를 뽑는다. 재지 못한 값은 None 으로 두고 어림으로 채우지 않는다."""
 
 import json
+from collections import Counter
 from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
@@ -31,6 +32,40 @@ def _paused(events: Iterable[Row]) -> float:
     return total
 
 
+# 오류 이름 → 갈래. 모델이 못한 것과 우리 코드, 서버, 요금의 문제를 나눠 본다
+KINDS = {
+    "AUTH": "API 인증", "HTTP_401": "API 인증", "HTTP_403": "API 인증", "TIMEOUT": "API 시간 초과",
+    "BUSY": "서버 혼잡", "RATE_LIMIT": "서버 혼잡", "COOLDOWN": "서버 혼잡", "SERVER": "서버 혼잡",
+    "CONNECTION": "연결 끊김", "STREAM": "연결 끊김", "INPUT_TOO_LARGE": "토큰 부족", "BAD_RESPONSE": "도구 호출",
+    "NO_CREDIT": "크레딧 부족",
+}  # fmt: skip
+
+
+def _kind(code: str) -> str:
+    if code.startswith("HTTP_5"):
+        return "서버 혼잡"
+    return KINDS.get(code) or ("모델 호환성" if code.startswith("HTTP_4") else "그 밖")
+
+
+def _silent(message: Row) -> bool:
+    """생각만 하고 글도 도구 요청도 없이 끝낸 답."""
+    if message["role"] != "assistant" or not isinstance(message["content"], list):
+        return False
+    return not any(b.get("type") in ("text", "tool_use") for b in message["content"])
+
+
+def faults(task: Row, calls: list[Row], steps: Iterable[Row], tools: Iterable[Row]) -> dict[str, int]:
+    """이 작업에서 생긴 오류를 갈래마다 센다."""
+    ends = [c["stop_reason"] for c in calls]
+    found = [_kind(s["code"] or "") for s in steps if s["kind"] == "model" and s["status"] == "FAILED"]
+    found += ["토큰 부족"] * ends.count("max_tokens") + ["JSON Schema"] * ends.count("schema_enforcement_failed")
+    found += ["도구 호출" for t in tools if t["status"] == "FAILED"]
+    found += ["Thinking 응답" for m in (task["checkpoint"] or {}).get("messages", []) if _silent(m)]
+    found += ["비용 계산" for c in calls if c["status"] == "UNRECONCILED"]
+    found += ["비용 계산"] * (task["error_code"] in ("BUDGET_HOLD", "PRICE_UNKNOWN", "LEDGER_MISMATCH"))
+    return dict(Counter(found))
+
+
 def collect(task: Row, calls: list[Row], tools: list[Row], approvals: list[Row], events: Iterable[Row] = ()) -> Row:
     """시간은 초. 체감 = 맡긴 때부터 끝난 때까지, 순수 작업 = 체감에서 거절·쉼·승인 대기를 뺀 것.
 
@@ -51,6 +86,7 @@ def collect(task: Row, calls: list[Row], tools: list[Row], approvals: list[Row],
     cp = task["checkpoint"] or {}
     return {
         "response_models": sorted({c["response_model"] for c in calls if c["response_model"]}),
+        "cap": next((e["payload"]["limit"] for e in events if e["type"] == "model_call"), None),
         "calls": len(calls),
         "calls_ok": sum(ok),
         "calls_refused": sum(refused),
@@ -68,6 +104,7 @@ def collect(task: Row, calls: list[Row], tools: list[Row], approvals: list[Row],
         "tokens_in": _total(calls, "input_tokens"),
         "tokens_out": _total(calls, "output_tokens"),
         "tokens_cache": _total(calls, "cache_read_input_tokens"),
+        "tokens_cache_write": _total(calls, "cache_creation_input_tokens"),
         "screens": json.dumps(cp.get("messages", [])).count('"_file"'),
         "tool_fee_micro": 0,  # 따로 돈이 드는 서버 도구(웹 검색 따위)는 쓰지 않는다
         "cost_micro": sum(c["actual_micro"] or 0 for c in calls),

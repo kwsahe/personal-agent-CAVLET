@@ -33,7 +33,7 @@ from app.core.policy import ALLOW, Decision
 from app.core.util import now_iso, redact, whole_characters
 from app.db.session import get_setting, read
 from app.providers import outbound
-from app.tools import files
+from app.tools import files, isolation
 from app.tools.base import Args, Tool, ToolContext, ToolResult, fail
 from app.tools.net import EgressProxy
 
@@ -152,7 +152,7 @@ class BrowserSession:
         await self._proxy.start()
         self._pw = await async_playwright().start()
         try:
-            self._ctx = await launch(self._pw, self._proxy.url, headless=True)
+            self._ctx = await launch(self._pw, self._proxy.url, headless=True, task_id=self.task_id)
         except PlaywrightError:
             await self.close()  # 다시 켤 때마다 프로세스가 쌓이지 않게 한다
             raise
@@ -225,14 +225,16 @@ class BrowserSession:
         self.refs.clear()
 
 
-def profile_dir() -> Path:
-    return get_config().data_dir / "browser-profile"
+def profile_dir(task_id: str = "") -> Path:
+    """사용자의 로그인이 남는 전용 프로필. 비교 시험에는 시험마다 빈 것을 따로 준다."""
+    test = isolation.group(task_id) if task_id else ""
+    return isolation.scratch(test) / "browser" if test else get_config().data_dir / "browser-profile"
 
 
-async def launch(pw: Playwright, proxy: str, *, headless: bool) -> BrowserContext:
+async def launch(pw: Playwright, proxy: str, *, headless: bool, task_id: str = "") -> BrowserContext:
     """쿠키는 Chromium 이 Windows 사용자 계정 키(DPAPI)로 암호화해 이 전용 프로필에만 저장한다."""
     return await pw.chromium.launch_persistent_context(
-        str(profile_dir()),
+        str(profile_dir(task_id)),
         headless=headless,
         proxy={"server": proxy, "bypass": "<-loopback>"},
         viewport={"width": VIEW[0], "height": VIEW[1]},

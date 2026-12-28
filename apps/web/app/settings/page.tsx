@@ -514,13 +514,14 @@ export default function SettingsPage() {
           <div>
             <dt>가상 데스크톱 작업 하나</dt>
             <dd>
-              {s.limits.gui_minutes}분, 행동 {s.limits.gui_actions}번까지
+              {s.limits.gui_minutes}분, 행동 {s.limits.gui_actions}번, 모델 호출은 K-EXAONE {s.limits.gui_model_calls}번,
+              Claude {s.limits.model_calls}번까지
             </dd>
           </div>
           <div>
             <dt>이 PC를 다루는 작업 하나</dt>
             <dd>
-              {s.limits.windows_minutes}분, 행동 {s.limits.windows_actions}번까지
+              {s.limits.windows_minutes}분, 행동 {s.limits.windows_actions}번, 모델 호출 {s.limits.model_calls}번까지
             </dd>
           </div>
         </dl>

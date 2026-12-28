@@ -1,10 +1,11 @@
 """K-EXAONE Computer Use: 글로 다루는 가상 데스크톱. 모델은 가짜, 컨테이너 시험의 프로그램은 진짜다."""
 
 import json
+import time
 
 import pytest
 
-from app.agents import prompts, verifier
+from app.agents import harness, prompts, verifier
 from app.agents.backend import Runtime
 from app.core import policy
 from app.core.config import Config, get_config
@@ -430,6 +431,61 @@ def press(i="s1-1"):
     return use("desktop_invoke_element", element_id=i)
 
 
+@pytest.mark.parametrize(
+    ("kw", "most"),
+    [
+        ({"caps": ("gui",)}, 20),  # "자동"은 언제나 무료다
+        ({"caps": ("gui",), "model_choice": EXAONE}, 20),
+        ({"caps": ("web", "gui")}, 20),
+        ({"caps": ("gui",), "model_choice": "claude-haiku-5-5"}, 12),
+        ({"caps": ("gui",), "model_choice": "claude-opus-5-6"}, 12),
+        ({"caps": ("gui",), "model_choice": "모르는-모델"}, 12),
+        ({"caps": ("gui",), "environment": "windows"}, 12),
+        ({"caps": ("gui",), "environment": "windows", "model_choice": EXAONE}, 12),
+        ({"caps": ("web",)}, 12),
+        ({"caps": (), "kind": "chat"}, 12),
+    ],
+)
+def test_only_free_work_on_the_virtual_desktop_gets_more_calls(kw, most):
+    """사용자가 2026-12-26 에 K-EXAONE 의 가상 데스크톱만 20번으로 늘렸다. 유료 모델과 다른 일의 한도는 그대로다."""
+    assert harness.call_limit(get(make_task("일", **kw))) == most
+
+
+async def test_the_longer_limit_is_told_shown_and_kept(screen):
+    """모델에게 알리는 값, 화면에 보이는 값, 실제로 멈추는 값이 같다."""
+    from app.api.system import settings
+    from app.api.work import get_task
+
+    tid = make_task("찾아 줘", caps=("gui",))
+    e, _, w = team([[use("desktop_find_element", query=f"찾을 말 {i}")] for i in range(30)])
+    await drain(w)
+    t = get(tid)
+    assert (t.status, t.error_code, len(e.requests)) == ("FAILED", "LIMIT_MODEL_CALLS", 20), t.status_detail
+    assert "20번을 다 썼습니다" in t.status_detail and "모델 호출은 최대 20번이다" in e.requests[0].system
+    said = [str(r.messages[-1]) for r in e.requests]
+    assert not any("남았습니다" in x and "모델 호출이" in x for x in said[:18])
+    assert "모델 호출이 2번 남았습니다" in said[18] and "마지막 모델 호출" in said[19]
+    assert events(tid, "model_call")[0].payload["limit"] == 20
+    assert get_task(tid)["progress"]["model_limit"] == 20
+    limits = settings()["limits"]
+    assert (limits["gui_model_calls"], limits["model_calls"]) == (20, 12)
+
+
+async def test_a_paused_task_is_not_lost_by_switching_to_a_model_with_fewer_calls(api):  # noqa: F811
+    """12번을 넘겨 쓴 작업을 유료 모델로 바꿔 이어 가면 곧바로 실패로 끝나 되살릴 수 없었다. 바꾸기 전에 알린다."""
+    busy = {"caps": ("gui",), "status": "WAITING_USER"}
+    late = make_task("일", checkpoint={"model_calls": 12, "notes": []}, **busy)
+    r = await api.post(f"/api/tasks/{late}/resume", json={"model": "claude-haiku-5-5", "message": "이어서"})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "LIMIT_MODEL_CALLS", r.text
+    assert "12번" in r.json()["error"]["message"]
+    t = get(late)
+    assert (t.status, t.model_choice, t.checkpoint["notes"]) == ("WAITING_USER", "auto", [])  # 아무것도 바뀌지 않는다
+    assert (await api.post(f"/api/tasks/{late}/resume", json={"model": EXAONE})).status_code == 200
+
+    early = make_task("일", checkpoint={"model_calls": 11, "notes": []}, **busy)
+    assert (await api.post(f"/api/tasks/{early}/resume", json={"model": "claude-haiku-5-5"})).status_code == 200
+
+
 async def test_exaone_runs_the_desktop_by_text(screen):
     tid = make_task("편집기를 열고 다음을 눌러 줘", caps=("gui",))
     e, c, w = team([[use("desktop_launch_application", application="editor")], [press()], "눌렀어요"])
@@ -437,7 +493,7 @@ async def test_exaone_runs_the_desktop_by_text(screen):
     t = get(tid)
     assert t.status == "COMPLETED", t.status_detail
     assert t.checkpoint["desktop_mode"] == "accessibility" and not c.requests
-    assert e.requests[0].system == prompts.WORK_ACCESSIBILITY
+    assert e.requests[0].system == prompts.work("accessibility", calls=20)
     assert {d["name"] for d in e.requests[0].tools} == TOOL_NAMES | {"ask_user"}
     assert results(e.requests[1])[0]["state"]["elements"][0]["name"] == "다음"
     texts = [x.payload["text"] for x in events(tid, "action")]
@@ -672,6 +728,62 @@ async def test_closing_a_dialog_is_not_reported_as_a_failure(hand):
         assert r["state"]["active_window"]["title"] == f"/work/글{n}.txt - Mousepad"
 
 
+def losing(monkeypatch, times):
+    """요청마다 화면을 읽을 때 요소가 times 번 사라진 것처럼 만든다."""
+    real, code = (
+        gui.Desktop.exec,
+        (
+            "import importlib.util as i\n"
+            "s = i.spec_from_file_location('ui', '/usr/local/bin/ui.py'); u = i.module_from_spec(s); s.loader.exec_module(u)\n"
+            f"left, real = [{times}], u.windows\n"
+            "def windows():\n"
+            "    if left[0]:\n"
+            "        left[0] -= 1\n"
+            "        raise u.GLib.Error('object /org/a11y/atspi/accessible/595 does not exist')\n"
+            "    return real()\n"
+            "u.windows = windows; u.main()"
+        ),
+    )
+
+    async def execute(self, *cmd, **kw):
+        return await real(self, *(("python3", "-c", code) if cmd[-1].endswith("/ui.py") else cmd), **kw)
+
+    monkeypatch.setattr(gui.Desktop, "exec", execute)
+
+
+@needs_docker
+@pytest.mark.gui
+async def test_an_element_vanishing_while_reading_does_not_stop_the_action(hand, monkeypatch):
+    """2026-12-24 비교 시험: 저장 창을 읽는 사이 요소가 사라지면, 누르지도 않고 '답하지 않습니다'로 끝났다."""
+    h = hand
+    await h("launch_application", application="editor")
+    losing(monkeypatch, 1)
+    r = await h("set_text", element_id=h.id("text"), text="첫 글")
+    assert r["ok"], r
+    r = await h("press_key", key="ctrl+Home")
+    r = await h("press_key", key="Return")
+    assert r["ok"] and (await h("read_text", element_id=h.id("text")))["text"] == "\n첫 글"  # 키는 한 번만 눌렸다
+    await h("refresh_state")
+    r = await save_as(h, "사라짐.txt")
+    assert r["ok"] and r["state"]["active_window"]["title"] == "/work/사라짐.txt - Mousepad", r
+
+
+@needs_docker
+@pytest.mark.gui
+async def test_a_program_that_never_answers_is_reported_without_acting(hand, monkeypatch):
+    """끝내 읽지 못하면 누르지 않고 알린다. 다시 읽기를 끝없이 하지 않는다."""
+    h = hand
+    await h("launch_application", application="editor")
+    await h("set_text", element_id=h.id("text"), text="그대로")
+    with monkeypatch.context() as m:
+        losing(m, 10_000)
+        began = time.monotonic()
+        r = await h("press_key", key="Return")
+        assert r["error"] == "UI_NO_ANSWER" and time.monotonic() - began < 15
+    await h("refresh_state")
+    assert (await h("read_text", element_id=h.id("text")))["text"] == "그대로"
+
+
 @needs_docker
 @pytest.mark.gui
 async def test_menu_dialogs_and_stale_ids(hand):
@@ -807,6 +919,36 @@ COVERS = """<meta charset=utf-8><title>처음</title><style>.on{position:relativ
 <div id=pop hidden role=dialog aria-label="알림" style="position:fixed;inset:0;background:rgba(0,0,0,.6)">
 <button onclick="pop.hidden=true" style="margin:200px">알겠어요</button></div>
 <button style="margin-top:3000px;display:block" onclick="hit('맨 아래')">맨 아래</button>"""
+
+
+@needs_docker
+@pytest.mark.gui
+@pytest.mark.parametrize("first", [None, "editor"])
+async def test_the_taskbar_is_not_taken_for_the_opened_program(hand, first, monkeypatch):
+    """막 켠 데스크톱에서는 작업 표시줄이 프로그램보다 늦게 뜨기도 한다. 그것을 열린 창으로 보고
+    브라우저가 뜨기 전의 화면을 읽었다(2026-12-28 전체 검사)."""
+    await (hand("launch_application", application=first) if first else hand("get_active_window"))
+    bar = "xdotool search --sync --onlyvisible --class tint2"
+    listed, picked = gui.Desktop._windows, []
+
+    async def late_bar(self):
+        monkeypatch.setattr(gui.Desktop, "_windows", listed)  # 처음 한 번만
+        await self.exec("sh", "-c", f"{bar} windowkill; sleep 0.3")
+        before = await listed(self)
+        await gui.docker("exec", "-d", self.name, "sh", "-c", 'exec tint2 -c "$XDG_CONFIG_HOME/tint2rc"')
+        await self.exec("sh", "-c", bar)
+        return before
+
+    async def xdo(self, *cmd):
+        if cmd[0] == "windowactivate":
+            picked.append((await self.exec("xdotool", "getwindowname", cmd[-1])).decode().strip())
+        return await self.exec("xdotool", *cmd)
+
+    monkeypatch.setattr(gui.Desktop, "_windows", late_bar)
+    monkeypatch.setattr(gui.Desktop, "xdo", xdo)
+    r = await hand("launch_application", application="browser")
+    assert len(picked) == 1 and "Firefox" in picked[0], picked
+    assert r["ok"] and r["state"]["active_window"]["application"] == "Firefox", r
 
 
 @needs_docker

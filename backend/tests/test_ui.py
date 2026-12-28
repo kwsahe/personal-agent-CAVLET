@@ -6,7 +6,9 @@ import pytest
 from playwright.sync_api import Page, expect, sync_playwright
 
 from app.core.config import ROOT, get_config
-from tests.test_process import server  # noqa: F401
+from app.core.util import now_iso
+from app.db.session import put_setting, write
+from tests.test_process import Server, server  # noqa: F401
 
 pytestmark = pytest.mark.e2e
 
@@ -172,6 +174,27 @@ def test_this_pc_needs_to_be_switched_on(unlocked, page, tmp_path):
     expect(band).to_be_in_viewport()  # 대화를 아래로 내려도 늘 보인다
     page.get_by_role("button", name="이 PC 다루기 끄기").click()
     expect(band).to_have_count(0)
+
+
+@pytest.fixture
+def checked(monkeypatch):
+    """첫 연결은 마쳤고 Console 금액은 아직 맞춰 보지 못한 상태. 키는 가짜이고 이 시험은 모델을 부르지 않는다."""
+    keys = {"ANTHROPIC_API_KEY": "test-key", "ALLOW_LIVE_API": "true", "MODEL_PROVIDER": "auto"}
+    monkeypatch.setattr(Server, "extra", keys)
+    first = {
+        "at": now_iso(), "ok": True, "console": "waiting", "requested": "claude-haiku-5-5", "micro": 5,
+        "answered": "claude-haiku-5-5", "text": "서울", "input_tokens": 29, "output_tokens": 4, "latency_ms": 562,
+    }  # fmt: skip
+    with write() as s:
+        put_setting(s, "live_consent", True)
+        put_setting(s, "claude_check", first)
+
+
+def test_nothing_but_the_console_check_opens_paid_tests(checked, page):
+    page.get_by_role("link", name="설정", exact=True).click()
+    section = page.locator("#models")
+    expect(section.get_by_role("button", name="같습니다", exact=True)).to_be_visible()
+    expect(section.get_by_text("Haiku 비교 시험")).to_have_count(0)
 
 
 def test_only_possible_combinations_can_be_chosen(page, tmp_path):

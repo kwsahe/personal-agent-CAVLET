@@ -28,7 +28,7 @@ from app.core.util import now_iso
 from app.db.models import Artifact, Task
 from app.db.session import read as db_read
 from app.memory.store import SensitiveContent, check_sensitive
-from app.tools import files, gui
+from app.tools import files, gui, isolation
 from app.tools.base import Args, Tool, ToolContext, ToolResult, fail
 from app.tools.gui import Desktop, SandboxError, keyspec
 from app.tools.ui_driver import AtspiDriver, UiDriver, UiError
@@ -721,12 +721,16 @@ def earlier_results(task_id: str) -> list[tuple[str, bytes, str]]:
     """전에 만든 글 파일(이름, 내용, 만든 때). 이름이 같으면 가장 새것만.
 
     로그인한 사이트를 읽은 작업의 파일은 넣지 않는다. 글로 다루는 화면은 K-EXAONE 으로 나갈 수 있기 때문이다.
+    비교 시험에는 이어 하기로 한 앞 시험의 것만 넣는다(isolation.py). 다른 시험의 답도, 사용자의 글도 넣지 않는다.
     """
     with db_read() as s:
+        is_test = s.get_one(Task, task_id).purpose == "dev"
+        whose = Task.id.in_(isolation.lineage(s, task_id)) if is_test else Task.purpose == "user"
         rows = s.execute(
             select(Artifact, Task.checkpoint)
             .join(Task, Task.id == Artifact.task_id)
             .where(Artifact.kind == "file", Artifact.task_id != task_id, Artifact.size <= EARLIER_LIMIT)
+            .where(whose)
             .order_by(Artifact.created_at.desc())
         )
         newest: dict[str, Artifact] = {}

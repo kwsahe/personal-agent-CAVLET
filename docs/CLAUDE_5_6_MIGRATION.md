@@ -2,7 +2,7 @@
 
 2026-12-21에 나온 Claude Sonnet 5.6과 Opus 5.6을 더하면서 바꾼 것을 적는다. 기준은 2026-12-22에 읽은 공식 문서다.
 
-> **실제로 부른 것은 Haiku 5.5 한 번뿐이다(2026-12-23, [결과](CLAUDE_LIVE_REPORT.md#a02의-결과)).** 아래 "확인"은 SDK에 가짜 HTTP 응답을 넣은 시험이다. Sonnet 5.6과 Opus 5.6의 실제 응답과 Console의 청구액은 검증 대기다.
+> **실제로 부른 것은 Haiku 5.5뿐이다([결과](CLAUDE_LIVE_REPORT.md)).** 아래 "확인"은 SDK에 가짜 HTTP 응답을 넣은 시험이다. Sonnet 5.6과 Opus 5.6의 실제 응답은 아직 보지 못했다.
 
 ## 등록한 모델
 

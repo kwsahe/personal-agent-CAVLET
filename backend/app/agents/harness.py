@@ -30,7 +30,7 @@ from app.db.session import get_setting, read, write
 from app.memory import store
 from app.providers import exaone_policy, outbound
 from app.providers.base import ModelRequest, ProviderError
-from app.providers.models import label
+from app.providers.models import MODELS, label
 from app.providers.router import Route, Router, Unavailable
 from app.tools import desktop, files, gui, registry, windows
 from app.tools.base import Tool, ToolContext, ToolResult, fail
@@ -189,6 +189,16 @@ def _outdated(s: Session, m: Message) -> bool:
     return any(x is None or x.updated_at > m.created_at for x in used)
 
 
+def call_limit(task: Task) -> int:
+    """작업 하나에 모델을 부를 수 있는 횟수. 돈이 들지 않는 모델이 가상 데스크톱을 다룰 때만 넉넉하다(docs/adr/0012)."""
+    cfg = get_config()
+    picked = MODELS.get(task.model_choice)
+    free = task.model_choice == "auto" or (picked is not None and not picked.paid)  # "자동"은 언제나 무료다
+    if free and "gui" in task.capabilities and task.environment != "windows":
+        return cfg.max_gui_model_calls
+    return cfg.max_agent_model_calls
+
+
 class Runner:
     def __init__(self, task: Task, router: Router, backend: ExecutionBackend, runtime: Runtime) -> None:
         cfg = get_config()
@@ -202,6 +212,7 @@ class Runner:
         self.max_seconds = cfg.max_gui_task_seconds if self.gui else cfg.max_task_seconds
         if self.host:
             self.max_actions, self.max_seconds = cfg.max_windows_actions, cfg.max_windows_task_seconds
+        self.max_calls = call_limit(task)
         self.cap_usd = cfg.budget_gui_task_usd if self.gui else cfg.budget_task_usd
         self._t0 = awake_seconds()
 
@@ -236,7 +247,7 @@ class Runner:
         t = self.task
         with read() as s:
             name = get_setting(s, "assistant_name", "Personal Agent")
-        memories = store.recall(t.goal)
+        memories = [] if t.purpose == "dev" else store.recall(t.goal)  # 시험에는 사용자의 기억을 보내지 않는다
         messages: list[dict[str, Any]] = []
         if t.kind == "chat":
             messages += self._history()
@@ -271,7 +282,7 @@ class Runner:
             "schema_fails": 0,
         }
         if self.host:
-            self.cp |= {"desktop_mode": "accessibility", "before": windows.snapshot()}
+            self.cp |= {"desktop_mode": "accessibility", "before": windows.snapshot(windows.folder(self.task.id))}
             self.runtime.before = self.cp["before"]
         if memories:
             emit(t.id, "memory_used", items=self.cp["memories"])
@@ -345,6 +356,9 @@ class Runner:
     def _elapsed(self) -> int:
         return self.task.elapsed_ms + int((awake_seconds() - self._t0) * 1000)
 
+    def _late(self) -> bool:
+        return self._elapsed() > self.max_seconds * 1000
+
     def _save(self) -> None:
         with write() as s:
             t = s.get_one(Task, self.task.id)
@@ -364,16 +378,17 @@ class Runner:
             raise Stop("WAITING_USER", "USER_PAUSED", "잠시 멈췄습니다. '이어서 하기'를 누르면 계속합니다.")
         if self.host and self.host.paused:  # 모델이 생각하는 동안 사용자가 마우스나 키보드를 썼다
             raise Stop("WAITING_USER", "USER_INPUT", self.host.paused)
-        if self._elapsed() > self.max_seconds * 1000:
+        # 다 쓴 답이 늦게 왔으면 점검까지는 마친다. 모델을 더 부르거나 새 행동을 하지는 않는다(docs/adr/0013).
+        if self.cp["answer"] is None and self._late():
             raise Stop("FAILED", "LIMIT_TIME", f"제한 시간 {self.max_seconds // 60}분을 넘겨 멈췄습니다.")
 
     # ── 모델 단계 ────────────────────────────────────────────
 
     async def _model_step(self) -> None:
         cfg = get_config()
-        if self.cp["model_calls"] >= cfg.max_agent_model_calls:
-            raise Stop("FAILED", "LIMIT_MODEL_CALLS", f"모델 호출 한도 {cfg.max_agent_model_calls}번을 다 썼습니다.")
-        left = cfg.max_agent_model_calls - self.cp["model_calls"]
+        if self.cp["model_calls"] >= self.max_calls:
+            raise Stop("FAILED", "LIMIT_MODEL_CALLS", f"모델 호출 한도 {self.max_calls}번을 다 썼습니다.")
+        left = self.max_calls - self.cp["model_calls"]
         if left == 1:
             self.cp["notes"].append(
                 "[안내] 이번이 마지막 모델 호출입니다. 도구를 부르지 말고 지금까지 한 일로 답을 마무리하세요."
@@ -392,7 +407,7 @@ class Runner:
             model=route.model,
             system=prompts.CHAT
             if self.task.kind == "chat"
-            else prompts.work(self.cp.get("desktop_mode"), self.task.environment),
+            else prompts.work(self.cp.get("desktop_mode"), self.task.environment, self.max_calls, self.task.id),
             messages=self._hydrate(self.cp["messages"]),
             tools=registry.definitions(self.tools),
             max_tokens=cfg.exaone_max_output_tokens if route.provider.restricted else self._output_room(),
@@ -409,9 +424,10 @@ class Runner:
         with write() as s:
             s.get_one(Task, self.task.id).model = name
             emit_in(
-                s, self.task.id, "model_call", call=self.cp["model_calls"], limit=cfg.max_agent_model_calls,
+                s, self.task.id, "model_call", call=self.cp["model_calls"], limit=self.max_calls,
                 model=name, reason=route.reason,
             )  # fmt: skip
+        asked = awake_seconds()
         try:
             call_id, r = await gateway.invoke(
                 route.provider,
@@ -426,6 +442,7 @@ class Runner:
             status = "PAUSED_POLICY" if e.code == "EMERGENCY_STOP" else "PAUSED_BUDGET"
             raise Stop(status, e.code, e.message) from e
         except ProviderError as e:
+            self._t0 += awake_seconds() - asked  # 답을 받지 못한 시간은 일한 시간이 아니다
             if e.code == "HTTP_400" and self._drop_thoughts():
                 # 지시문이나 도구가 바뀐 뒤 이어서 하면 예전 생각 기록 때문에 거절당한다. 그것만 빼고 다시 보낸다.
                 self.cp["model_calls"] -= 1
@@ -865,8 +882,8 @@ class Runner:
             await d.start()  # 프로그램을 다시 켠 뒤라면 켜져 있던 데스크톱을 이어받는다
             given = await desktop.given_files(d)
             evidence, skipped = await gui.export_files(d, given)
-            names = [path.rpartition("/")[2] for path in given]
-            evidence += [{"kind": "given", "names": names}, await desktop.final_windows(d)]
+            shas = {path.rpartition("/")[2]: sha for path, sha in given.items()}
+            evidence += [{"kind": "given", "names": list(shas), "sha256": shas}, await desktop.final_windows(d)]
         except (gui.SandboxError, UiError, TimeoutError) as e:
             emit(self.task.id, "action_failed", tool="export", code="EXPORT_FAILED", text=str(e))
             return
@@ -889,9 +906,12 @@ class Runner:
         emit(t.id, "verified", checks=checks, ok=not bad)
         if bad:
             reason = " / ".join(f"{c['name']}: {c['detail']}" for c in bad)
-            if self.cp["verify_fails"]:
+            late = not self.cp["verify_fails"] and self._late()  # 다시 맡길 시간이 없다. 온 답은 지우지 않고 남긴다
+            if self.cp["verify_fails"] or late:
                 if why := self.cp.get("last_error"):
                     reason += f" / 마지막 오류: {why}"
+                if late:
+                    reason += f" / 제한 시간 {self.max_seconds // 60}분이 지나 다시 맡기지 않았습니다."
                 raise Stop("FAILED", "VERIFY_FAILED", f"결과 점검을 통과하지 못했습니다. {reason}")
             # 같은 모델에게 한 번만 다시 맡긴다. 더 비싼 모델로 바꾸는 것은 사용자가 정한다.
             self.cp["verify_fails"] = 1

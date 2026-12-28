@@ -36,6 +36,11 @@
 | 파일 이름으로 다른 폴더를 덮어씀 | 폴더 없는 이름과 정해진 확장자만 받는다. 링크·정션·장치 이름을 거절하고 내용이 확장자와 맞는지 본다 | `test_unsafe_names_rejected`, `test_junction_out_of_workspace_rejected`, `test_content_must_match_extension` |
 | 다른 웹사이트가 이 앱의 API를 부름 | 127.0.0.1에만 열고 Host와 Origin을 검사한다. 화면에는 CSP를 건다 | `test_other_hosts_are_refused`, `test_other_sites_cannot_change_anything` |
 | 예산 초과 | 부르기 전에 최대 비용을 한 트랜잭션으로 예약한다. 장부는 추가만 된다. 단가를 모르면 부르지 않는다. DB가 지워지면 DB 밖의 최고 기록으로 알아챈다 | `test_concurrent_reservations_cannot_exceed_limit`, `test_total_survives_restart_and_wiped_db`, `test_db_error_fails_closed` |
+| 시험이라고 속여 유료 호출을 내보냄 | 용도나 이름은 요청하는 쪽이 적는 값이라 승인으로 치지 않는다. 유료 시험은 첫 호출의 금액을 사용자가 Console과 맞춰 본 뒤에만 나가고 예외가 없다. 전에 있던 임시 허락은 [없앴다](adr/0011-haiku-임시-허락.md#폐기한-까닭) | `test_no_name_opens_the_door_before_the_bill_is_checked`, `test_the_trial_is_gone` |
+| 요금을 모르는 채로 시험이 계속됨 | 미확정 요금이 하나라도 있으면 유료 시험을 모두 막는다. 사용자가 실제 금액을 적어야 풀린다 | `test_an_unknown_bill_stops_every_paid_test`, `test_a_call_cut_by_a_crash_stops_the_tests_too` |
+| 시험 도구가 남의 작업을 취소하거나 두 번 과금함 | 실제 시험은 Windows 뮤텍스로 한 번에 하나만 돈다. 자기 기록에 있는 작업만 취소하고, 모르는 작업이 돌고 있으면 시작하지 않는다. 사용자가 취소한 시험은 저절로 다시 하지 않는다([ADR 0015](adr/0015-실제-시험은-한-번에-하나.md)) | `test_of_many_started_at_once_only_one_runs`, `test_only_what_a_dead_run_left_open_is_cancelled`, `test_nothing_starts_while_the_assistant_works_for_someone_else`, `test_a_test_the_user_cancelled_is_not_started_again_by_itself`, `test_a_task_made_without_an_answer_is_cancelled`, `test_a_paused_test_is_not_lost_when_the_first_request_fails` |
+| 비교 시험에 사용자의 기억, 글, 로그인이 섞여 모델로 감 | 시험에는 기억을 넣지 않는다. 사용자의 일이 만든 파일도 넣지 않고, 사용자가 로그인해 둔 브라우저 프로필 대신 빈 프로필을 준다 | `test_tests_do_not_carry_the_users_memories`, `test_a_test_starts_without_anyone_elses_files`, `test_tests_never_open_the_users_signed_in_browser` |
+| 비교 시험이 다른 시험의 답을 봄 | 독립 시험은 아무것도 물려받지 않는다. 이어 하는 시험은 서버가 확인한 앞 시험의 결과만 받는다. 그래도 섞이면 무효로 적고 멈춘다([ADR 0014](adr/0014-시험마다-자료를-나눈다.md)) | `test_a_mark_left_by_another_test_is_nowhere_in_the_new_desktop`, `test_only_a_finished_twin_can_be_followed`, `test_a_changed_state_is_not_picked_up_again`, `test_a_test_that_saw_other_files_is_void`, `test_another_runs_file_of_the_same_name_is_noticed`, `test_the_users_work_cannot_open_the_tests` |
 | 끊긴 호출을 다시 불러 두 번 과금 | 미정산으로 남기고 사용자에게 묻는다. SDK 자동 재시도는 0회 | `test_timeout_keeps_reservation_and_definite_failure_releases`, `test_paid_call_cut_by_crash_is_not_retried` |
 | 끊긴 동작을 다시 해서 두 번 보냄 | 실행 전에 시작을 기록하고, 결과를 모르면 다시 하지 않는다 | `test_interrupted_side_effect_is_not_repeated`, `test_finished_action_is_not_repeated_after_crash`, `test_model_is_told_that_form_was_sent` |
 | 키가 새어 나감 | 키는 `.env`에만 있고 화면과 컨테이너에 넘기지 않는다. 로그·이벤트·모델로 나가는 글에서 키 모양을 지운다 | `test_api_keys_and_images_are_not_sent`, `test_secrets_are_refused_even_when_asked` |
@@ -57,6 +62,7 @@
 | 가려진 단추 대신 위에 뜬 것을 누름 | 누르기 직전에 그 자리에서 클릭을 받을 창과 요소를 다시 확인한다 | `test_checks_the_element_again_right_before_acting`, `test_a_click_through_overlay_does_not_hide_the_window` |
 | 비밀번호와 키가 모델로 감 | 비밀번호 칸과 비밀로 보이는 칸의 값은 제어 프로세스 안에서 뺀다. 제어 프로세스에는 API 키를 넘기지 않는다. 화면 그림은 모델에 보내지 않는다 | `test_secrets_never_leave_the_process`, `test_the_control_process_never_sees_the_keys` |
 | 웹페이지가 시킨 일을 함 | 시험용 Chrome은 로그인하지 않은 프로필이고 접속 관문을 지난다. 허락하지 않은 사이트의 내용은 가린다 | `test_contents_of_an_unapproved_site_are_hidden` |
+| 비교 시험이 사용자의 파일이나 다른 시험의 폴더와 창을 봄 | 시험마다 시험 폴더 안에 따로 폴더를 두고 그 밖은 모두 막는다. 폴더가 바뀌면 앞서 연 창을 비서의 창으로 치지 않는다. 사용자의 일에서도 시험들의 폴더는 밖이다 | `test_a_test_cannot_reach_out_of_its_folder`, `test_the_users_work_cannot_open_the_tests`, `test_windows_of_another_test_are_forgotten`, `test_a_same_name_in_another_test_does_not_make_it_ours` |
 
 ## K-EXAONE으로 나가는 글
 
@@ -77,6 +83,7 @@
 - **가상 데스크톱 화면의 글은 K-EXAONE으로 나간다.** 글로 다루는 방식에서는 지금 창의 글 앞부분이, 모델이 본문 읽기를 부탁하면 그 본문이 나간다. 위의 전송 검사를 똑같이 거친다. 로그인한 사이트를 읽은 작업의 파일은 가상 데스크톱에 넣지 않는다.
 - **가상 데스크톱의 위험 판정은 프로그램에 적힌 이름에 기댄다.** 영어 화면의 Save, Replace, Remove 같은 이름을 본다. 프로그램을 바꾸면 규칙을 다시 확인해야 한다.
 - **이 PC를 다룰 때는 격리가 없다.** 판정이 틀리면 실제 PC에서 일이 벌어진다. 판정은 한국어 Windows 11의 단추 이름에 기댄다. 프로그램이 바뀌어 이름이 달라지면 대개 막히지만, 규칙을 다시 확인해야 한다.
+- **이 PC에서는 비교 시험끼리 완전히 나누지 못한다.** 폴더, 비서가 다루는 창, 브라우저 프로필은 나눴다. 앞 시험의 창이 화면에 남는 것과 메모장·계산기의 설정이 이어지는 것은 막지 못한다. 모델이 읽을 길은 막았지만 창이 가려 시험이 실패할 수는 있다.
 - **비서가 연 창의 글은 K-EXAONE으로 나간다.** 메모장을 켜면 지난번에 저장하지 않은 글이 함께 뜰 수 있다. 그런 창은 비서의 창으로 치지 않아 읽지 않고, 빈 창을 하나 더 열어 그 창만 다룬다.
 - **호칭도 이름표도 없이 처음 나온 이름은 가리지 못한다.** "김철수 씨"나 "김철수에게"는 알아보고 그 뒤로는 "김철수"만 나와도 가리지만, 처음부터 "철수가 그러는데"라고 하면 놓친다. 정규식 어림이기 때문이다. 두 모델 모두 그렇다.
 - **사용자가 확인한 기억은 출처를 따지지 않는다.** 로그인한 사이트에서 읽은 내용을 기억으로 확인하면 다른 대화에서 K-EXAONE으로 갈 수 있다.

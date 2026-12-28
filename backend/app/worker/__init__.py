@@ -23,7 +23,7 @@ from app.host.client import switched_on
 from app.providers import exaone_policy
 from app.providers.base import ModelProvider
 from app.providers.router import Fixed, ModelRouter, Router
-from app.tools import gui
+from app.tools import gui, isolation, windows
 
 log = logging.getLogger("worker")
 ACTIVE = ("PLANNING", "RUNNING", "VERIFYING")
@@ -138,7 +138,7 @@ class Worker:
                 await rt.suspend()
         rt = self.runtimes.setdefault(task.id, self.backend.open(task.id))
         if rt.host:
-            rt.host.begin(visible=task.input_mode == "visible")
+            rt.host.begin(visible=task.input_mode == "visible", folder=windows.folder(task.id))
         job = asyncio.create_task(Runner(task, self.router, self.backend, rt).run())
         why = await self._watch(task.id, job)
         try:
@@ -206,12 +206,13 @@ class Worker:
             await host.close()
 
     async def sweep(self) -> None:
-        """남은 컨테이너와 보존 기간이 지난 화면을 지운다."""
+        """남은 컨테이너와 비교 시험의 임시 프로필, 보존 기간이 지난 화면을 지운다."""
         with read() as s:
             alive = set(s.scalars(select(Task.id).where(Task.status.not_in(TERMINAL))))
         if get_config().enable_computer_use:
             with contextlib.suppress(gui.SandboxError, TimeoutError):  # Docker 가 꺼져 있으면 치울 것도 없다
                 await gui.remove_orphans(alive)
+        isolation.sweep(alive)
         delete_screens(before=now_iso(-get_config().screenshot_retention_days * 86400))
 
     async def serve(self) -> None:

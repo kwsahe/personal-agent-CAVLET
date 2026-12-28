@@ -3,6 +3,7 @@
 예산 장부와 승인은 어떤 장치가 일하든 이 앱의 중앙 DB 가 관리한다.
 """
 
+import shutil
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -13,6 +14,7 @@ from app.core.util import now_iso
 from app.db.models import Artifact, LedgerEntry, Task
 from app.db.session import get_setting, put_setting, read, write
 from app.host.client import HostClient
+from app.tools import isolation
 from app.tools.browser import BrowserSession
 from app.tools.gui import Desktop
 
@@ -52,6 +54,8 @@ class Runtime:
             self._desktop = None
         if self.host:
             await self.host.rest()
+        elif test := isolation.group(self.task_id):  # 이 PC 의 Chrome 은 열려 있어 일꾼이 나중에 치운다
+            shutil.rmtree(isolation.scratch(test), ignore_errors=True)
 
 
 class ExecutionBackend(Protocol):

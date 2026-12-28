@@ -57,6 +57,8 @@ def kill(pid):
 
 
 class Server:
+    extra: dict[str, str] = {}
+
     def __init__(self):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
@@ -66,7 +68,7 @@ class Server:
     def start(self):
         env = {
             **os.environ, "APP_PORT": str(self.port), "MODEL_PROVIDER": "fake", "ALLOW_LIVE_API": "false",
-            "ANTHROPIC_API_KEY": "", "EXAONE_API_KEY": "", "PYTHONUTF8": "1",
+            "ANTHROPIC_API_KEY": "", "EXAONE_API_KEY": "", "PYTHONUTF8": "1", **self.extra,
         }  # fmt: skip
         self.p = subprocess.Popen([sys.executable, "-m", "app.main"], cwd=ROOT / "backend", env=env)
         self.http = httpx2.Client(base_url=f"http://127.0.0.1:{self.port}", timeout=10)
