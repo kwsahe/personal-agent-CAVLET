@@ -28,16 +28,17 @@ from app.tools import hancom, hwpx  # noqa: E402
 from app.tools.ui_driver import UiError  # noqa: E402
 
 LOGS = ROOT / "demo/youtube/exaone-hwp/reports"
-TITLE = "봄맞이 산책 모임 안내"
+# 한글이 숫자 키로 잘못 받는 글자(기, 문, 따, 옴)를 일부러 넣었다
+TITLE = "봄맞이 산책 모임 안내문"
 BODY = [
     "1. 모임 소개",
-    "주말 아침에 천천히 걸으며 이야기를 나눕니다. 준비물은 물 1병과 편한 신발입니다.",
+    "주말 아침에 따뜻하게 입고 걷기를 즐깁니다. 준비물은 물 1병과 편한 신발이고, 문의는 따로 받습니다.",
     "2. 준비 비용",
 ]
 ROWS = [
     ["항목", "계산", "금액"],
     ["간식", "12명 × 2,500원", "30,000원"],
-    ["지도", "12장", "6,000원"],
+    ["기념품", "12개", "6,000원"],
     ["합계", "", "36,000원"],
 ]
 
@@ -56,7 +57,7 @@ class Session:
         self.host, self.turn, self.doc = HostClient(), 0, []
         self.folder = hancom.place("")
         stamp = datetime.now().strftime("%m%d_%H%M%S")
-        self.first, self.second = f"드라이버_{stamp}.hwpx", f"드라이버_{stamp}_수정본.hwpx"
+        self.first, self.second = f"드라이버_{stamp}_기본문서.hwpx", f"드라이버_{stamp}_수정본.hwpx"
         self.before = b""
 
     async def do(self, what: str, **args: object) -> dict:
@@ -79,11 +80,11 @@ class Session:
 
     async def put_away(self) -> None:
         """남은 한글을 닫는다. 켜져 있으면 다음 시험이 시작하지 못한다. 쓰던 글은 버리지 않고 새 이름으로 저장한다."""
-        if not (windows := (await self.state())["windows"]):
+        if not (await self.state())["windows"]:
             return
         await self.do("save", path=str(self.folder / self.first.replace(".hwpx", "_정리.hwpx")), again=False)
-        self.turn += 1
-        await self.host.act(self.turn, "close", windows[0]["id"])
+        s = await self.state()  # 저장하면 화면이 바뀌어 앞의 번호는 쓸 수 없다
+        await self.host.act(self.turn + 1, "close", s["windows"][0]["id"])
 
     # ── 차례로 이어지는 시험 ─────────────────────────────────
 
@@ -186,7 +187,8 @@ class Session:
         await self.edit({"target": n, "text": "2병", "replace_only": "1병"}, {"target": "t1r2c2", "text": "20명 × 2,500원"},
                         {"target": "t1r2c3", "text": "50,000원"}, {"target": "t1r4c3", "text": "56,000원"})  # fmt: skip
         await self.write(
-            {"text": "3. 다녀온 뒤", "size": 14, "bold": True, "align": "left"}, {"text": "소감을 짧게 나눕니다."}
+            {"text": "3. 다녀온 뒤", "size": 14, "bold": True, "align": "left"},
+            {"text": "걷기 소감을 짧게 나누고 마음에 남은 문장을 따옴표로 적습니다."},
         )
         return "문단 1곳과 칸 3곳을 고치고 문단 2개를 더함"
 

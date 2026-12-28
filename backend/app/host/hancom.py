@@ -15,6 +15,7 @@ from typing import Any
 import comtypes
 
 from app.host import hwp, win32
+from app.host.hand import dubeolsik
 from app.host.uia import Fail, Node, Uia
 
 COMError = comtypes.COMError  # type: ignore[attr-defined]
@@ -22,6 +23,9 @@ EDIT = "HwpMainEditWnd"  # 글을 쓰는 자리의 창 종류
 CHUNK = 30  # 글자를 이만큼 칠 때마다 한글이 아직 앞에 있는지 본다
 ALIGN = {"justify": "양쪽 정렬", "left": "왼쪽 정렬", "center": "가운데 정렬", "right": "오른쪽 정렬"}
 Shape = tuple[float, bool, str]  # 글자 크기, 굵기, 정렬
+# 한글은 유니코드로 들어온 글자의 끝 두 자리가 30~39 이면 숫자 키를 누른 것으로 안다. ‘문’(U+BB38)은 8 이 된다.
+# ponytail: 한글 음절만 돌려 친다. 같은 자리의 한자나 ㄱ~ㄹ 은 넣은 뒤의 대조(TEXT_MISMATCH)에 걸린다.
+LIKE_DIGITS = re.compile(f"([{''.join(chr(c) for c in range(0xAC00, 0xD7A4) if 0x30 <= c & 0xFF <= 0x39)}]+)")
 
 
 def label(node: Node) -> str:
@@ -217,10 +221,37 @@ class Hancom:
             raise Fail("BLOCKED_BY_DIALOG", f"한글이 다른 창을 띄웠습니다: {win32.title(front)}")
         self.ui.on_top(hwnd)  # 남의 창이 앞에 있으면 여기서 멈춘다
 
-    def _type(self, hwnd: int, text: str) -> None:
-        for i in range(0, len(text), CHUNK):
-            self._still(hwnd)
-            self.hand.type(text[i : i + CHUNK])
+    def _type(self, hwnd: int, app: Any, text: str) -> None:
+        first = re.match(r"[^\s가-힣]{1,4} ", text)  # ‘1. ’, ‘- ’, ‘* ’를 치면 한글이 자동 번호로 바꿔 글에서 뺀다
+        if first and not hwp.heading(app):
+            self._letters(hwnd, app, first[0])
+            if self._wait(lambda: hwp.heading(app), 0.2):
+                self._keys(hwnd, "ctrl+z")
+            text = text[first.end() :]
+        self._letters(hwnd, app, text)
+
+    def _letters(self, hwnd: int, app: Any, text: str) -> None:
+        for part in LIKE_DIGITS.split(text):
+            if LIKE_DIGITS.fullmatch(part):
+                self._spell(hwnd, app, part)
+                continue
+            for i in range(0, len(part), CHUNK):
+                self._still(hwnd)
+                self.hand.type(part[i : i + CHUNK])
+
+    def _spell(self, hwnd: int, app: Any, syllables: str) -> None:
+        """두벌식 자판으로 친다. 조합하는 글자는 커서를 움직이지 않는다. 키를 누른 만큼 갔으면 영문 상태다."""
+        keys = [k for s in syllables for k in dubeolsik(s)]
+        for _ in range(2):
+            before = hwp.position(app)[2]
+            self._keys(hwnd, *keys)
+            moved = hwp.position(app)[2] - before
+            if moved == len(syllables) - 1:
+                return
+            if moved != len(keys):
+                break
+            self._keys(hwnd, *["backspace"] * moved, "hangul")
+        raise Fail("TEXT_MISMATCH", f"‘{syllables}’을(를) 쓰지 못했습니다. hancom_read 로 문서를 확인하세요.")
 
     def _keys(self, hwnd: int, *keys: str) -> None:
         for k in keys:
@@ -249,6 +280,7 @@ class Hancom:
 
     def _style(self, hwnd: int, app: Any, want: Shape) -> None:
         """커서 자리나 고른 글의 모양을 맞춘다. 이미 맞는 것은 누르지 않는다."""
+        resized = False
         for _ in range(2):  # 한 번에 안 맞으면 한 번만 더 해 본다
             size, bold, align = hwp.shape(app)
             if align != want[2]:
@@ -260,9 +292,15 @@ class Hancom:
                 self.hand.press("ctrl+a")
                 self.hand.type(f"{want[0]:g}")
                 self.hand.press("return")
+                resized = True
             self._into_text(hwnd)
-            if self._wait(lambda: hwp.shape(app) == want, 1.5):
-                return
+            done = self._wait(lambda: hwp.shape(app) == want, 1.5)
+            if done:
+                break
+        if resized:  # 크기 칸을 쓴 뒤에는 Esc 를 눌러야 글이 다시 들어간다. 고른 것이 풀리므로 맨 끝에 한다
+            self._keys(hwnd, "escape")
+        if done:
+            return
         raise Fail("STYLE_FAILED", f"글자 모양을 맞추지 못했습니다. 부탁한 것 {want}, 지금 {hwp.shape(app)}")
 
     # ── 쓰기 ─────────────────────────────────────────────────
@@ -299,7 +337,7 @@ class Hancom:
                     self._keys(hwnd, "return")
                     at += 1
                 self._style(hwnd, app, (p["size"], p["bold"], p["align"]))
-                self._type(hwnd, p["text"])
+                self._type(hwnd, app, p["text"])
         except Fail as e:
             left = f"문단 {len(paragraphs)}개 가운데 {at - first}개까지 썼습니다. hancom_read 로 보고 남은 것만 쓰세요."
             raise Fail(e.code, f"{e.message} {left}") from e
@@ -370,7 +408,7 @@ class Hancom:
         self._into_text(hwnd)
         cells = [c for row in rows for c in row]
         for i, c in enumerate(cells):
-            self._type(hwnd, c)
+            self._type(hwnd, app, c)
             if i + 1 < len(cells):
                 self._keys(hwnd, "tab")
         made = lambda: (p := hwp.read(app)[at]).table and p.table.grid() == rows  # noqa: E731
@@ -476,7 +514,7 @@ class Hancom:
             if part:
                 self._keys(hwnd, "delete")
             self._style(hwnd, app, want)
-            self._type(hwnd, text)
+            self._type(hwnd, app, text)
         elif want != (para.size, para.bold, para.align):
             self._style(hwnd, app, want)
         whole = para.text if text is None else para.text.replace(old, text) if old else text
@@ -494,7 +532,7 @@ class Hancom:
                 self._keys(hwnd, "delete")
         self._style(hwnd, app, self._want(para, c))
         if text is not None:
-            self._type(hwnd, whole)
+            self._type(hwnd, app, whole)
 
         def now() -> hwp.Cell:
             table = [p.table for p in hwp.read(app) if p.table][number]

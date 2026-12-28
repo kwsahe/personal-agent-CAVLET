@@ -229,6 +229,11 @@ def position(app: Any) -> tuple[int, int, int]:
     return int(p.Item("List")), int(p.Item("Para")), int(p.Item("Pos"))
 
 
+def heading(app: Any) -> int:
+    """커서가 있는 문단의 자동 번호나 글머리표. 0 은 없음."""
+    return int(app.ParaShape.Item("HeadingType"))
+
+
 def shape(app: Any) -> tuple[float, bool, str]:
     """커서 자리의 글자 크기, 굵기, 문단 정렬."""
     c = app.CharShape

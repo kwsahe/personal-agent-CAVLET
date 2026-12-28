@@ -2,6 +2,7 @@
 
 import inspect
 import json
+import re
 
 import pytest
 from pydantic import ValidationError
@@ -9,9 +10,11 @@ from pydantic import ValidationError
 from app.agents import harness, prompts, verifier
 from app.core import policy
 from app.db import session
+from app.host import hancom as host_hancom
 from app.host import hwp
 from app.host.apps import APPS
 from app.host.hancom import Fail, Hancom
+from app.host.hand import chord, dubeolsik
 from app.providers.fake import use
 from app.tools import hancom, registry, windows
 from app.tools.ui_driver import UiError
@@ -415,3 +418,99 @@ def test_a_finished_step_does_not_count_as_an_unreadable_screen():
     seen = {"active_window": {"title": "새 문서 - 한글", "paragraphs": 1}, "elements": []}
     assert not harness.unseen(harness.ToolResult(True, {"state": seen}))
     assert harness.unseen(harness.ToolResult(True, {"state": {"active_window": {"title": "x"}, "elements": []}}))
+
+
+# ── 실제 한글에서 재어 보고 안 것 ────────────────────────────
+
+
+class Keyboard:
+    """실제 한글의 행동(2026-12-28 에 잼).
+
+    한글 상태면 글자를 조합하는 동안 커서가 멈춰 있고 다음 글자로 넘어갈 때 한 칸 간다. 영문이면 친 만큼 간다.
+    문단 맨 앞의 ‘1. ’은 자동 번호로 바뀌어 글에서 빠지고, 바로 되돌리면 글자로 돌아온다.
+    """
+
+    def __init__(self, korean):
+        self.korean, self.done, self.run, self.keys, self.typed, self.heading = korean, 0, "", [], "", 0
+
+    @property
+    def at(self):
+        syllables = len(re.findall(r"[a-z]*?[hjklmnbyuiop]+", self.run))
+        return self.done + max(0, syllables - 1)
+
+    def press(self, key):
+        self.keys.append(key)
+        if key == "hangul":
+            self.korean = not self.korean
+        elif key == "ctrl+z":
+            self.heading = 0
+        elif key == "backspace":
+            self.done -= 1
+        elif self.korean:
+            self.run += key[-1]
+        else:
+            self.done += 1
+
+    def type(self, text):
+        self.done, self.run = self.at + bool(self.run) + len(text), ""
+        if not self.typed and text in ("1. ", "- ", "* "):
+            self.heading = 2
+        self.typed += text
+
+
+def driver(monkeypatch, keyboard):
+    d = Hancom(type("Ui", (), {"hand": keyboard, "press": lambda self, node: None})())
+    monkeypatch.setattr(d, "_still", lambda hwnd: None)
+    monkeypatch.setattr(d, "_wait", lambda ready, seconds: ready())
+    monkeypatch.setattr(d, "_into_text", lambda hwnd: None)
+    monkeypatch.setattr(d, "_find", lambda hwnd, name, role="": name)
+    monkeypatch.setattr(host_hancom.time, "sleep", lambda s: None)
+    monkeypatch.setattr(host_hancom.hwp, "position", lambda app: (0, 0, keyboard.at))
+    monkeypatch.setattr(host_hancom.hwp, "heading", lambda app: keyboard.heading, raising=False)
+    return d
+
+
+def test_syllables_are_spelled_on_the_two_set_keyboard():
+    assert dubeolsik("문") == ["a", "n", "s"] and dubeolsik("따") == ["shift+e", "k"]
+    assert dubeolsik("값") == ["r", "k", "q", "t"] and dubeolsik("의") == ["d", "m", "l"]
+    assert all(chord(k) for c in "기옴쨔힣" for k in dubeolsik(c))
+
+
+@pytest.mark.parametrize(("korean", "extra"), [(True, []), (False, ["r", "l", *["backspace"] * 2, "hangul"])])
+def test_letters_hancom_takes_for_digits_are_spelled_instead(monkeypatch, korean, extra):
+    """한글은 '기'(U+AE30)를 유니코드로 받으면 0 을 쓴다. 그 글자만 자판으로 치고, 한/영 상태가 다르면 고쳐서 다시 친다."""
+    k = Keyboard(korean)
+    driver(monkeypatch, k)._type(1, None, "행사 기획 안내문.")
+    assert k.typed == "행사 획 안내." and k.korean
+    assert k.keys == [*extra, "r", "l", "a", "n", "s"]
+
+
+@pytest.mark.parametrize("korean", [True, False])
+def test_such_letters_in_a_row_are_spelled_together(monkeypatch, korean):
+    """‘따옴’은 둘 다 그런 글자다. 뒤 글자를 치면 앞 글자가 정해지며 커서가 한 칸 간다. 영문이라서 간 것이 아니다."""
+    k = Keyboard(korean)
+    driver(monkeypatch, k)._type(1, None, "큰따옴표")
+    spelled = ["shift+e", "k", "d", "h", "a"]
+    assert k.typed == "큰표" and k.korean
+    assert k.keys == (spelled if korean else [*spelled, *["backspace"] * 5, "hangul", *spelled])
+
+
+@pytest.mark.parametrize(
+    ("text", "undone"), [("1. 모임 소개", True), ("- 물", True), ("2. 준비", False), ("모임", False)]
+)
+def test_automatic_numbering_is_undone(monkeypatch, text, undone):
+    """부탁받은 글이 그대로 남아야 한다. 한글의 설정은 사용자의 것이라 바꾸지 않고, 생긴 번호만 바로 되돌린다."""
+    k = Keyboard(True)
+    driver(monkeypatch, k)._type(1, None, text)
+    assert k.typed == text and k.heading == 0 and k.keys == (["ctrl+z"] if undone else [])
+
+
+@pytest.mark.parametrize("now", [(10, False, "left"), (14, False, "left")])
+def test_typing_works_again_after_the_size_box(monkeypatch, now):
+    """크기 칸을 쓰고 나면 Esc 를 눌러야 글이 들어간다. 안 쓰면 누르지 않는다."""
+    k, shape = Keyboard(True), [now]
+    d = driver(monkeypatch, k)
+    monkeypatch.setattr(host_hancom.hwp, "shape", lambda app: shape[0])
+    monkeypatch.setattr(d, "_wait", lambda ready, seconds: shape.insert(0, (14, False, "left")) or ready())
+    d._style(1, None, (14, False, "left"))
+    assert k.keys == ([] if now[0] == 14 else ["ctrl+a", "return", "escape"])

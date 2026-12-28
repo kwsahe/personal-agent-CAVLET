@@ -24,7 +24,7 @@ MODIFIERS = {"ctrl": 0x11, "shift": 0x10, "alt": 0x12}
 KEYS = {
     "return": 0x0D, "escape": 0x1B, "tab": 0x09, "backspace": 0x08, "delete": 0x2E, "space": 0x20,
     "home": 0x24, "end": 0x23, "page_up": 0x21, "page_down": 0x22, "left": 0x25, "up": 0x26, "right": 0x27,
-    "down": 0x28,
+    "down": 0x28, "hangul": 0x15,
     "multiply": 0x6A, "add": 0x6B, "subtract": 0x6D, "decimal": 0x6E, "divide": 0x6F, "equals": 0xBB,
     **{f"f{i}": 0x6F + i for i in range(1, 13)},
     **{c: ord(c.upper()) for c in "abcdefghijklmnopqrstuvwxyz0123456789"},
@@ -68,6 +68,19 @@ def strokes(text: str) -> list[tuple[str, int]]:
             raw = c.encode("utf-16-le")
             out += [("unit", int.from_bytes(raw[i : i + 2], "little")) for i in range(0, len(raw), 2)]
     return out
+
+
+# 두벌식 자판에서 첫소리, 가운뎃소리, 끝소리를 치는 키. 대문자는 Shift 와 함께 누른다. 순서는 유니코드와 같다.
+_FIRST = "r R s e E f a q Q t T d w W c z x v g".split()
+_MIDDLE = "k o i O j p u P h hk ho hl y n nj np nl b m ml l".split()
+_LAST = " r R rt s sw sg e f fr fa fq ft fx fv fg a q qt t T d w c z x v g".split(" ")
+
+
+def dubeolsik(syllable: str) -> list[str]:
+    """한글 한 글자를 두벌식 자판으로 칠 때 누르는 키."""
+    n = ord(syllable) - 0xAC00
+    letters = _FIRST[n // 588] + _MIDDLE[n % 588 // 28] + _LAST[n % 28]
+    return [f"shift+{k.lower()}" if k.isupper() else k for k in letters]
 
 
 def chord(key: str) -> list[int]:

@@ -262,4 +262,4 @@ async def test_an_emergency_stop_ends_the_driver_test(kit, monkeypatch):
     # H18 은 스스로 누른 정지를 확인했을 때만 성공한다
     assert drive.pressed_by_us(await drive.play(["h18"]))
     # 끝까지 마쳤으면 쓰던 글을 저장하고 창을 닫는다. 남은 한글이 있으면 다음 시험이 시작하지 못한다
-    assert did == ["h18", "보기", "save", "close w1"]
+    assert did == ["h18", "보기", "save", "보기", "close w1"]
