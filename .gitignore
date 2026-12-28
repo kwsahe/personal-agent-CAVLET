@@ -34,5 +34,6 @@ next-env.d.ts
 /demo/windows/logs/
 /demo/windows/studio*/
 /demo/benchmark/logs/
+/demo/youtube/exaone-hwp/
 *.mp4
 *.mkv

@@ -11,13 +11,14 @@ from app.core import policy
 from app.core.config import get_config
 from app.db import session
 from app.db.models import Task
+from app.host.apps import APPS
 from app.host.client import HostClient
 from app.host.hand import chord
 from app.providers import exaone_policy
 from app.providers.fake import use
 from app.providers.models import EXAONE
 from app.providers.router import Unavailable
-from app.tools import registry, windows
+from app.tools import hancom, registry, windows
 from app.tools.base import ToolContext
 from app.tools.ui_driver import UiError
 from tests.test_api import api  # noqa: F401 준비물
@@ -35,6 +36,7 @@ class FakePC:
 
     def __init__(self):
         self.alive, self.paused, self.proxy, self.model, self.visible = True, "", None, "", None
+        self.resumed = False
         self.apps, self.expr, self.shown, self.done = [], "", "0", False
         self.text, self.path, self.dirty, self.saving, self.name = "", None, False, False, ""
         self.n, self.shots, self.log = 0, [], []
@@ -43,15 +45,15 @@ class FakePC:
     def begin(self, *, visible, folder):
         if folder != getattr(self, "folder", None):  # 진짜처럼, 이어지지 않는 일의 창은 보이지 않는다
             self.apps = []
-        self.visible, self.paused, self.folder = visible, "", folder
+        self.visible, self.paused, self.resumed, self.folder = visible, "", False, folder
 
     async def ready(self):
         if self.paused:
             raise UiError("USER_INPUT", self.paused)
         return self
 
-    async def rest(self, text=""):
-        self.log.append(("rest", text))
+    async def rest(self, text="", resume=False):
+        self.log.append(("rest", text, resume))
 
     async def close(self):
         self.alive = False
@@ -96,7 +98,7 @@ class FakePC:
             text = {"text": self.name if aid else self.text, "editable": True} if role == "text" else {}
             out.append({"id": i, "role": role, "name": name, **text})
         win = self._window()
-        sig = json.dumps([win, out[0].get("text"), self.expr], ensure_ascii=False)
+        sig = json.dumps([win, out and out[0].get("text"), self.expr], ensure_ascii=False)
         return {"active_window": win, "windows": [{"id": f"s{self.n}-w1", **win}], "elements": out, "signature": sig}
 
     def _find(self, turn, element_id):
@@ -182,7 +184,9 @@ def press(request, *names):
 
 def test_windows_tasks_get_the_same_tools_with_stricter_rules():
     mine = registry.for_task("work", ["gui"], "accessibility", "windows")
-    assert mine.keys() == TOOL_NAMES | {"ask_user", "desktop_arrange_window"}  # 파일을 바로 쓰는 지름길은 없다
+    documents = {t.name for t in hancom.TOOLS} if "hancom" in APPS else set()  # 한글이 설치된 PC 에서만
+    extra = {"ask_user", "desktop_arrange_window", "desktop_enter_keys"}
+    assert mine.keys() == TOOL_NAMES | extra | documents  # 파일을 바로 쓰는 지름길은 없다
     docker = registry.for_task("work", ["gui"], "accessibility")
     judged = ("desktop_invoke_element", "desktop_set_text", "desktop_select_item", "desktop_press_key")
     assert all(mine[n].assess is not docker[n].assess for n in judged)
@@ -423,7 +427,7 @@ async def test_calculator_task(pc):
     assert pc.visible is True and pc.model == "K-EXAONE 2.5"
     assert [x for x in pc.log if x[0] == "invoke"][-1] == ("invoke", "같음")
     assert ("tell", "계산기에서 누르기: 곱하기") in pc.log  # 상태 표시창에 지금 하는 일을 적는다
-    assert pc.log[-1] == ("rest", "")  # 끝나면 손을 뗀다
+    assert pc.log[-1] == ("rest", "", False)  # 끝나면 손을 뗀다
 
 
 async def test_pressing_without_equals_is_not_a_result(pc):
@@ -568,6 +572,43 @@ async def test_touching_the_mouse_while_the_model_thinks_also_pauses(pc):
     await drain(w)
     assert (get(tid).status, get(tid).error_code) == ("WAITING_USER", "USER_INPUT")
     assert not [x for x in pc.log if x[0] == "invoke"]
+    assert pc.log[-1] == ("rest", "키보드를 쓰셔서 멈췄습니다.", True)  # 상태 표시창에 ‘이어서 하기’가 뜬다
+
+
+async def test_the_button_on_the_status_window_resumes_the_work(pc):
+    tid = on_windows("계산기를 열고 1 더하기 2를 계산해줘.")
+    again = lambda r: press(r, "1", "더하기", "2", "같음")  # noqa: E731
+
+    def thinking(r):
+        pc.paused = "키보드를 쓰셔서 멈췄습니다."
+        return again(r)
+
+    opening = [use("desktop_launch_application", application="calculator")]
+    _, _, w = team([opening, thinking, [use("desktop_refresh_state")], again, "3입니다."])
+    await drain(w)
+    assert get(tid).error_code == "USER_INPUT"
+    with session.write() as s:
+        session.put_setting(s, "emergency_stop", True)
+    pc.resumed = True
+    await drain(w)  # 비상 정지는 이 단추로 풀리지 않는다
+    assert get(tid).error_code == "EMERGENCY_STOP" and not pc.resumed
+    with session.write() as s:
+        session.put_setting(s, "emergency_stop", False)
+        s.get_one(Task, tid).status, s.get_one(Task, tid).error_code = "WAITING_USER", "USER_INPUT"
+    pc.resumed = True
+    await drain(w)
+    assert get(tid).status == "COMPLETED", get(tid).status_detail
+
+
+async def test_a_question_is_not_answered_by_the_resume_button(pc):
+    """답이나 승인이 필요한 일은 비서 화면에서 내용을 보고 정한다."""
+    tid = on_windows("메모장에 적어줘.")
+    _, _, w = team([[use("ask_user", question="무엇을 적을까요?")], "끝"])
+    await drain(w)
+    assert get(tid).status == "WAITING_USER" and pc.log[-1][0] == "rest" and pc.log[-1][2] is False
+    pc.resumed = True
+    await drain(w)
+    assert get(tid).status == "WAITING_USER"
 
 
 def test_the_hotkey_stops_the_whole_app(env):

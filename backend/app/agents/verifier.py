@@ -27,6 +27,11 @@ _EDITS = re.compile(
 _DOCUMENT = re.compile(r"파일|문서|메모|편집기|목록|노트")
 _FOLDER = re.compile(r"폴더(를|을|도)?\s*(하나\s*|새로\s*)*만들")
 _SITE = re.compile(r"브라우저|홈페이지|웹\s?사이트|웹\s?페이지|접속")
+_NO_TABLE = re.compile(r"표(는|를|도)?\s*(없이|빼고|말고|넣지|만들지)")
+_TABLE = re.compile(
+    r"((?<![가-힣])|(?<=예산)|(?<=일정)|(?<=비교)|(?<=시간)|(?<=계획)|(?<=정리)|(?<=요약)|(?<=가격)|(?<=비용))"
+    r"표(?=$|[^가-힣]|[를로가는도에와의])"
+)
 _CALCULATES = re.compile(r"계산(?!기)|더하|더한|빼|뺀|곱|나누|나눈|합계|합산")
 
 
@@ -44,6 +49,11 @@ def wanted_files(goal: str, known: Iterable[str] = ()) -> list[str]:
         return next((n for n in known if n.lower().endswith(f" {f}".lower()) and n.lower() in text.lower()), f)
 
     return list(dict.fromkeys(map(full, found)))
+
+
+def wants_table(goal: str) -> bool:
+    """표를 만들거나 고쳐 달라는 말이 있는지. 발표, 목표, 표현 같은 낱말은 표가 아니다."""
+    return bool(_TABLE.search(_NO_TABLE.sub(" ", goal)))
 
 
 def _decimal(text: str) -> Decimal:
@@ -113,6 +123,16 @@ def _verify_desktop(
         facts += [f"내용이 없는 빈 파일: {', '.join(empty)}"] if empty else []
         facts += [f"요청한 {', '.join(named)}은(는) 그대로입니다"] if named and not new and not ok else []
         out.append(("만든 문서", ok, ". ".join(facts)))
+    if papers := [e for e in evidence if e.get("kind") == "file" and "document" in e]:
+        # 저장된 파일을 따로 읽은 사실이다. 글자로 흉내 낸 표는 표가 아니다.
+        last_paper = papers[-1]
+        if last_paper["document"] is None:
+            out.append(("한글 문서", False, f"{last_paper['name']}을(를) 한글 문서로 읽지 못했습니다."))
+        elif wants_table(asked):
+            tables = last_paper["document"]["tables"]
+            shape = ", ".join(f"{t['rows']}줄 {t['columns']}칸" for t in tables)
+            detail = f"{last_paper['name']}에 표 {len(tables)}개({shape})" if tables else "저장된 문서에 표가 없습니다."
+            out.append(("문서의 표", bool(tables), detail))
     if here and _FOLDER.search(goal):
         folders = final["folders"]
         out.append(("만든 폴더", bool(folders), f"새 폴더: {', '.join(folders)}" if folders else "새 폴더가 없습니다."))

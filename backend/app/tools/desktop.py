@@ -48,7 +48,9 @@ MAX_EARLIER = 50
 EARLIER_LIMIT = 1024 * 1024
 READ_SIZE = 4000
 # 이 PC 를 다룰 때 사용자가 풀어 주어야 이어 갈 수 있는 일
-NEEDS_USER = ("USER_INPUT", "USER_BUSY", "WINDOWS_OFF", "HOTKEY_FAILED", "INPUT_BLOCKED", "BROWSER_LEFT")
+NEEDS_USER = (
+    *("USER_INPUT", "USER_BUSY", "WINDOWS_OFF", "HOTKEY_FAILED", "INPUT_BLOCKED", "BROWSER_LEFT", "HANCOM_OPEN"),
+)
 
 
 # ── 위험 판정 ────────────────────────────────────────────────
@@ -454,7 +456,7 @@ def _tool(run: Run) -> Callable[[Any, ToolContext], Awaitable[ToolResult]]:
             r = fail(e.code, e.message)
             if e.code in NEEDS_USER:
                 r.needs_user = e.message
-                r.data["message"] += " 이어서 할 때는 지금 화면부터 다시 확인하세요."
+                r.data["message"] += " " + c.memo.get("resume", "이어서 할 때는 지금 화면부터 다시 확인하세요.")
                 return r
             state = e.state
             if state is None and e.code != "UI_NO_ANSWER":  # 판정하다 멈춘 것이면 지금 화면을 따로 읽어 준다

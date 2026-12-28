@@ -92,7 +92,7 @@ def test_menu_items_under_an_empty_shell_are_shown(ui):
     """탐색기의 새로 만들기 메뉴는 크기도 없고 '숨김'인 껍데기 안에 보이는 항목이 들어 있다."""
 
     def node(role, name="", offscreen=False, box=(0, 0, 9, 9), kids=()):
-        p = {"type": 0, "offscreen": offscreen}
+        p = {"type": 0, "aid": "", "offscreen": offscreen}
         return SimpleNamespace(role=role, name=name, p=p, box=box, kids=list(kids))
 
     item, away = node("menu item", "폴더"), node("button", "가려진 단추", offscreen=True)
@@ -127,7 +127,7 @@ def test_the_status_window_does_not_take_the_focus():
     before = win32.foreground()
     code = (
         "from app.host import win32; from app.host.panel import Panel; b = win32.foreground()\n"
-        "p = Panel(lambda: 0, lambda: 0); p.show('waiting', model='시험')\n"
+        "p = Panel(lambda: 0, lambda: 0, lambda: 0); p.show('waiting', model='시험')\n"
         "p.root.after(400, lambda: (print(win32.foreground() == b, p.hwnd == win32.foreground()), p.root.destroy()))\n"
         "p.root.mainloop()"
     )
@@ -135,6 +135,28 @@ def test_the_status_window_does_not_take_the_focus():
         [sys.executable, "-c", code], capture_output=True, text=True, timeout=30, cwd=Path(__file__).parents[1]
     )
     assert before and out.stdout.split() == ["True", "False"], out.stderr
+
+
+def test_the_status_window_can_resume_the_work():
+    """멈췄을 때만 ‘이어서 하기’가 된다. 승인처럼 비서 화면에서 봐야 하는 것을 기다릴 때는 누를 수 없다."""
+    code = (
+        "import sys; sys.stdout.reconfigure(encoding='utf-8')\n"
+        "from app.host.panel import Panel; hit = []\n"
+        "p = Panel(lambda: hit.append('pause'), lambda: 0, lambda: hit.append('resume'))\n"
+        "def look(): print(p.pause.cget('text'), p.pause.cget('state'), sep='/')\n"
+        "steps = [lambda: p.show('armed'), look, p.pause.invoke, lambda: p.show('paused', '멈춤'), look, p.pause.invoke, look,\n"
+        "    lambda: p.show('idle', text='승인'), look, lambda: p.show('idle', text='멈춤', resume=True), look,\n"
+        "    lambda: p.show('stopped', '정지'), look, lambda: print(*hit), p.root.destroy]\n"
+        "for i, f in enumerate(steps): p.root.after(300 + i * 100, f)\n"
+        "p.root.mainloop()"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, encoding="utf-8", timeout=30, cwd=Path(__file__).parents[1]
+    )
+    assert out.stdout.split("\n")[:7] == [
+        "일시 정지/normal", "이어서 하기/normal", "이어서 하기/disabled", "일시 정지/disabled", "이어서 하기/normal",
+        "일시 정지/disabled", "pause resume",
+    ], out.stderr  # fmt: skip
 
 
 def test_secrets_never_leave_the_process(ui):

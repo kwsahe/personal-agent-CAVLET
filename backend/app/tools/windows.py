@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import psutil  # type: ignore[import-untyped]
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from sqlalchemy import select
 
 from app.core.config import get_config
@@ -26,7 +26,7 @@ from app.db.models import Artifact
 from app.db.session import read as db_read
 from app.host.apps import APPS
 from app.memory.store import SensitiveContent, check_sensitive
-from app.tools import browser, desktop, files, isolation
+from app.tools import browser, desktop, files, hwpx, isolation
 from app.tools.base import Args, Tool, ToolContext, ToolResult
 from app.tools.gui import SandboxError, keyspec
 from app.tools.net import EgressProxy
@@ -146,8 +146,8 @@ def _outside(c: ToolContext) -> Decision:
 
 
 def _leaf(name: str) -> str:
-    """단추 이름에서 (S) 같은 단축 글자와 말줄임표를 뗀다."""
-    return re.sub(r"\s*\(&?\w\)|\.{3}$|…$|:$", "", name).strip()
+    """단추 이름에서 (S) 나 ‘: ALT+N’ 같은 단축 글자와 말줄임표를 뗀다."""
+    return re.sub(r"\s*\(&?\w\)|\s+: ALT\+\w$|\.{3}$|…$|:$", "", name).strip()
 
 
 def _judge_path(info: dict[str, Any], text: str, c: ToolContext) -> Decision:
@@ -226,6 +226,8 @@ def _judge_press(info: dict[str, Any], c: ToolContext, item: str = "") -> Decisi
     name, app, kind = _leaf(item or info["name"]), info["app"], info["window_kind"]
     if app == "browser" and kind != "frame":  # 내려받기와 알림 창은 닫기만 한다
         return ALLOW if _DECLINE.match(name) else _unlisted(name)
+    if app == "hancom" and (kind != "dialog" or info["role"] != "button"):  # 문서와 저장 창은 hancom.py 의 도구가 쓴다
+        return ALLOW if kind != "frame" and _DECLINE.match(name) else _unlisted(name)
     if kind == "file chooser":
         if _SAVE.match(name) or re.match(r"^(열기|open)$", name, re.I):
             return _judge_path(info, info.get("file_name", ""), c)
@@ -237,6 +239,8 @@ def _judge_press(info: dict[str, Any], c: ToolContext, item: str = "") -> Decisi
         only = [b for b in info["buttons"] if not _DECLINE.match(_leaf(b))]
         if app != "editor" and not (len(only) == 1 and re.match(r"^(확인|ok)$", name, re.I)):
             return _unlisted(name)
+        if app == "hancom":  # 답이 하나뿐인 알림이다
+            return ALLOW
     if _DECLINE.match(name) and app not in ("files", "browser"):
         return ALLOW
     if app == "calculator":
@@ -263,7 +267,7 @@ def _judge_text(info: dict[str, Any], text: str, c: ToolContext) -> Decision:
         return _block("비밀번호나 카드 번호로 보이는 내용은 입력하지 않습니다.", "SECRET_TEXT")
     app, where = info["app"], f"{info['name']} {info['automation_id']}"
     if info["window_kind"] == "file chooser":
-        if app == "browser" or info["automation_id"] not in ("1001", "1148"):
+        if app in ("browser", "hancom") or info["automation_id"] not in ("1001", "1148"):
             return _unlisted(info["name"])
         return _judge_path(info, text, c)
     if app == "editor":
@@ -315,6 +319,8 @@ def _judge_enter(info: dict[str, Any], c: ToolContext) -> Decision:
 def _judge_key(info: dict[str, Any], key: str, repeat: int, c: ToolContext) -> Decision:
     *held, last = keyspec(key).lower().split("+")
     combo = "+".join([*sorted(held), last])
+    if info["app"] == "hancom" and combo != "escape":
+        return _block("한글 문서는 키 대신 hancom_ 으로 시작하는 도구로 읽고 쓰고 저장합니다.", "KEY_NOT_ALLOWED")
     if (last in _MOVE and set(held) <= {"shift", "ctrl"}) or combo == "escape":
         return ALLOW
     if info["protected"]:
@@ -370,6 +376,10 @@ async def _assess_key(a: desktop.KeyArgs, c: ToolContext) -> Decision:
         return _block(e.message, e.code)
     info = await desktop._look(c, None)
     return desktop._named(_judge_key(info, a.key, a.repeat, c), info, a.key) if info else ALLOW
+
+
+async def _assess_launch(a: "LaunchArgs", c: ToolContext) -> Decision:
+    return ALLOW if a.application in APPS else _block("이 PC 에 설치되어 있지 않습니다.", "NOT_INSTALLED")
 
 
 async def _assess_window(a: desktop.WindowArgs, c: ToolContext) -> Decision:
@@ -452,6 +462,12 @@ class Driver:
     async def look(self, turn: int, element_id: str | None) -> dict[str, Any]:
         return await self.host.look(turn, element_id)
 
+    async def enter(self, turn: int, keys: str) -> dict[str, Any]:
+        return await self.host.enter(turn, keys)
+
+    async def hancom(self, turn: int, do: str, **args: Any) -> dict[str, Any]:
+        return await self.host.hancom(turn, do, **args)
+
     async def act(self, turn: int, verb: str, element_id: str | None, **args: Any) -> dict[str, Any]:
         root = folder(self.c.task_id)
         before = snapshot(root)
@@ -468,6 +484,25 @@ class Driver:
 
 
 # ── 도구 ────────────────────────────────────────────────────
+
+
+class LaunchArgs(Args):
+    application: Literal["editor", "files", "calculator", "browser", "hancom"]
+
+
+class EnterArgs(Args):
+    keys: str = Field(
+        description="누를 차례대로. 숫자, + - * / . = 와 지우기 C 만 쓴다. 예: 12*3= 식이 여럿이면 줄을 바꿔 적는다. "
+        "결과는 results 에 식마다 온다."
+    )
+
+    @field_validator("keys")
+    @classmethod
+    def _only(cls, v: str) -> str:
+        v = re.sub(r"=[\s;]+", "=", v).replace(" ", "")  # = 뒤에서만 나눈다. 다른 곳에서 붙이면 다른 수가 된다
+        if not re.fullmatch(r"[0-9+\-*/.=C]{1,60}", v):
+            raise ValueError("숫자와 + - * / . = C 만, 60개까지 적으세요. × 는 *, ÷ 는 / 로 적습니다.")
+        return v
 
 
 class ArrangeArgs(Args):
@@ -495,11 +530,26 @@ async def _arrange(a: ArrangeArgs, c: ToolContext, d: Any) -> ToolResult:
     return desktop._result(await d.act(c.turn, "arrange", a.window_id, how=a.how), c, "arrange", a.how)
 
 
+async def _enter(a: EnterArgs, c: ToolContext, d: Any) -> ToolResult:
+    """식마다 = 까지 누르고 그때 화면에 나온 결과를 읽는다. 앞 식의 결과는 다음 식을 누르면 사라진다."""
+    shown, evidence = [], []
+    for one in re.findall(r"[^=]*=|[^=]+$", a.keys):
+        out = await d.enter(c.turn, one)
+        if one.endswith("="):
+            shown.append({"keys": one, "display": out["state"]["active_window"].get("display", "")})
+            evidence += desktop._evidence(out["state"])
+    r = desktop._result({**out, "pressed": len(a.keys), "results": shown}, c, "enter", a.keys)
+    r.evidence = evidence or r.evidence
+    return r
+
+
 _CHANGED: dict[str, dict[str, Any]] = {
     "desktop_list_applications": {"execute": desktop._tool(_list_apps)},
     "desktop_launch_application": {
         "description": "이 PC 의 허용된 프로그램 하나를 새 창으로 연다. "
-        + " ".join(f"{k}={a.about}" for k, a in APPS.items())
+        + " ".join(f"{k}={a.about}" for k, a in APPS.items()),
+        "args": LaunchArgs,
+        "assess": _assess_launch,
     },
     "desktop_invoke_element": {"assess": _assess_invoke},
     "desktop_set_text": {"assess": _assess_text},
@@ -518,6 +568,14 @@ TOOLS = [
         "gui",
         "MEDIUM",
         assess=_assess_window,
+    ),
+    Tool(
+        "desktop_enter_keys",
+        "열어 둔 계산기의 단추를 적은 차례대로 하나씩 누른다. 여러 단추를 한 번에 부탁할 때 쓴다.",
+        EnterArgs,
+        desktop._tool(_enter),
+        "gui",
+        "MEDIUM",
     ),
 ]
 
@@ -540,16 +598,21 @@ async def collect(task_id: str, before: dict[str, str], host: "HostClient") -> t
         except (files.UnsafePath, OSError) as e:
             skipped.append(f"{name}: {e}")
             continue
-        evidence.append(
-            {"kind": "file", "name": art.name, "size": art.size, "sha256": art.sha256, "made_in": "desktop"}
-        )
+        found = {"kind": "file", "name": art.name, "size": art.size, "sha256": art.sha256, "made_in": "desktop"}
+        if path.suffix.lower() == ".hwpx":
+            try:
+                found["document"] = hwpx.summary(path)
+            except (hwpx.NotHwpx, OSError):  # 읽히지 않는 문서는 완료 점검에서 떨어진다
+                found["document"] = None
+        evidence.append(found)
     skipped += [f"{n}: 한 번에 {MAX_EXPORT}개까지만 남깁니다." for n in fresh[MAX_EXPORT:]]
     titles, written = None, 0
     if host.alive:
         try:
             s = await host.state(1_000_000)
             titles = [w["title"] for w in s["windows"]]
-            written = max((x.get("text_length", len(x.get("text", ""))) for x in s["elements"]), default=0)
+            sizes = [x.get("text_length", len(x.get("text", ""))) for x in s["elements"]]
+            written = max([*sizes, *(w.get("characters", 0) for w in s["windows"])], default=0)
         except UiError:  # 읽지 못했으면 모른다고 남긴다
             titles = None
     given = {n.rpartition("/")[2]: sha for n, sha in before.items() if sha}
@@ -561,7 +624,9 @@ async def collect(task_id: str, before: dict[str, str], host: "HostClient") -> t
             "titles": titles,
             "written": written,
             "left": [n.rpartition("/")[2] for n, sha in now.items() if sha],
-            "folders": [n.rpartition("/")[2] for n, sha in now.items() if not sha and n not in before],
+            "folders": [
+                n.rpartition("/")[2] for n, sha in now.items() if not sha and n not in before and n != "hancom"
+            ],  # 한글 문서의 자리는 프로그램이 만든다
             "at": now_iso(),
         }
     )

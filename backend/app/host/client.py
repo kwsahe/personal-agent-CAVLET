@@ -38,6 +38,7 @@ class HostClient:
     def __init__(self) -> None:
         self.model, self.visible = "", True
         self.paused = ""  # 사용자가 끼어들어 멈춘 이유. 이어서 할 때 지운다
+        self.resumed = False  # 상태 표시창의 ‘이어서 하기’를 눌렀다. 일꾼이 보고 지운다
         self._stop_heard = False  # 지금 제어 프로세스가 비상 정지를 알렸다
         self._stop_unsaved = False  # 비상 정지를 아직 DB 에 적지 못했다. 적기 전에는 움직이지 않는다
         self.proxy: EgressProxy | None = None  # 시험용 Chrome 이 지나는 관문
@@ -53,7 +54,7 @@ class HostClient:
 
     def begin(self, *, visible: bool, folder: Path) -> None:
         """작업을 시작하거나 이어서 한다. 폴더가 다르면 이어지는 일이 아니라서 앞서 연 창을 잊는다."""
-        self.visible, self.paused, self._armed = visible, "", False
+        self.visible, self.paused, self.resumed, self._armed = visible, "", False, False
         if folder != self._folder:
             self._folder, self._windows = folder, {}
 
@@ -96,12 +97,12 @@ class HostClient:
             await self.close()
             raise
 
-    async def rest(self, text: str = "") -> None:
-        """조작을 마치거나 사용자의 답을 기다린다. text 가 있으면 상태 표시창에 남겨 둔다."""
+    async def rest(self, text: str = "", resume: bool = False) -> None:
+        """조작을 마치거나 사용자를 기다린다. text 는 상태 표시창에 남길 말이고, resume 이면 거기서 이어 갈 수 있다."""
         self._armed = False
         if self.alive:
             with contextlib.suppress(UiError):
-                await self._ask("disarm", text=text)
+                await self._ask("disarm", text=text, resume=resume)
 
     async def close(self) -> None:
         if self.proxy:
@@ -134,10 +135,13 @@ class HostClient:
                 f.set_result(gone)
 
     def _event(self, event: str, why: str) -> None:
-        self._armed = False
         log.info("Windows 제어 %s: %s", event, why)
+        if event == "resume":
+            self.resumed = True
+            return
+        self._armed = False
         if event == "paused":
-            self.paused = why
+            self.paused, self.resumed = why, False
         else:  # 비상 정지. 모델의 답을 기다리는 중이라도 0.3초 안에 일꾼이 보고 멈춘다
             self._stop_heard = self._stop_unsaved = True
             self.keep_stop()
@@ -205,6 +209,14 @@ class HostClient:
 
     async def act(self, turn: int, verb: str, element_id: str | None, **args: Any) -> dict[str, Any]:
         return await self._ask("act", turn=turn, verb=verb, element_id=element_id, args=args)
+
+    async def enter(self, turn: int, keys: str) -> dict[str, Any]:
+        return await self._ask("enter", turn=turn, keys=keys)
+
+    async def hancom(self, turn: int, do: str, **args: Any) -> dict[str, Any]:
+        out = await self._ask("hancom", turn=turn, do=do, args=args)
+        self._windows = out.pop("windows")  # 문서를 열면 창이 새로 생긴다
+        return out
 
     async def tell(self, text: str) -> None:
         """상태 표시창에 지금 하는 일을 적는다."""

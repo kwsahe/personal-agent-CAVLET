@@ -24,6 +24,13 @@ def chrome() -> str:
     return str(Path(os.environ["PROGRAMFILES"]) / r"Google\Chrome\Application\chrome.exe")
 
 
+def hancom() -> str:
+    """설치된 한글 가운데 가장 새 판. 없으면 빈 글."""
+    base = Path(os.environ.get("PROGRAMFILES(X86)", os.environ["PROGRAMFILES"])) / "HNC"
+    found = sorted(base.glob(r"Office */HOffice*/Bin/Hwp.exe"))
+    return str(found[-1]) if found else ""
+
+
 APPS = {
     "calculator": App(
         "계산기",
@@ -58,6 +65,14 @@ APPS = {
         lambda _: [chrome()],
     ),
 }
+if hancom():  # 설치된 PC 에서만 보인다. 한컴오피스의 다른 프로그램은 넣지 않는다
+    APPS["hancom"] = App(
+        "한컴오피스 한글",
+        "한글 문서(.hwpx)를 쓰고 고친다. 새 빈 문서로 열린다. 내용은 hancom_ 으로 시작하는 도구로 다룬다.",
+        r"%PF86%\\hnc\\office \d{4}\\hoffice\d+\\bin\\hwp\.exe",
+        ("HwndWrapper[Hwp.exe",),
+        lambda _: [hancom()],
+    )
 BY_NAME = {a.name: alias for alias, a in APPS.items()}
 
 
@@ -65,7 +80,8 @@ def app_of(image: str, window_class: str) -> str | None:
     """실행 파일 경로와 창 클래스로 본 프로그램. 허용 목록에 없으면 None."""
     for alias, a in APPS.items():
         pattern = a.image.replace("%PF%", re.escape(os.environ["PROGRAMFILES"]))
+        pattern = pattern.replace("%PF86%", re.escape(os.environ.get("PROGRAMFILES(X86)", os.environ["PROGRAMFILES"])))
         pattern = pattern.replace("%WIN%", re.escape(os.environ["SYSTEMROOT"]))
-        if window_class in a.window and re.fullmatch(pattern, image, re.I):
+        if window_class.partition(";")[0] in a.window and re.fullmatch(pattern, image, re.I):
             return alias
     return None

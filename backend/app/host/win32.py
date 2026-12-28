@@ -55,6 +55,16 @@ _top = _f(user32, "BringWindowToTop", BOOL, HWND)
 _show = _f(user32, "ShowWindow", BOOL, HWND, INT)
 _from_point = _f(user32, "WindowFromPoint", HWND, POINT)
 _ancestor = _f(user32, "GetAncestor", HWND, HWND, UINT)
+
+
+class _Focus(Structure):
+    _fields_ = (
+        ("size", DWORD), ("flags", DWORD), ("active", HWND), ("focus", HWND), ("capture", HWND), ("menu", HWND),
+        ("move", HWND), ("caret", HWND), ("at", RECT),
+    )  # fmt: skip
+
+
+_gui = _f(user32, "GetGUIThreadInfo", BOOL, DWORD, POINTER(_Focus))
 _owner = _f(user32, "GetWindow", HWND, HWND, UINT)
 _style = _f(user32, "GetWindowLongPtrW", ctypes.c_ssize_t, HWND, INT)
 _set_style = _f(user32, "SetWindowLongPtrW", ctypes.c_ssize_t, HWND, INT, ctypes.c_ssize_t)
@@ -240,6 +250,12 @@ def owner(hwnd: int) -> int:
 
 def foreground() -> int:
     return int(_foreground() or 0)
+
+
+def focused(hwnd: int) -> int:
+    """그 창의 프로그램에서 지금 키보드를 받는 안쪽 창."""
+    info = _Focus(size=ctypes.sizeof(_Focus))
+    return int(info.focus or 0) if _gui(_pid(hwnd, None), byref(info)) else 0
 
 
 def child_at(x: int, y: int) -> int:

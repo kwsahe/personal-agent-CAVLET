@@ -29,6 +29,8 @@ log = logging.getLogger("worker")
 ACTIVE = ("PLANNING", "RUNNING", "VERIFYING")
 LEASE_SECONDS = 12
 IDLE_BROWSER_SECONDS = 600
+# 이 PC 를 다루다 멈춘 까닭 가운데 답할 것도 승인할 것도 없는 것. 상태 표시창에서 바로 이어 갈 수 있다
+RESUME_HERE = ("USER_INPUT", "USER_BUSY", "USER_PAUSED", "HANCOM_OPEN", "INPUT_BLOCKED", "BROWSER_LEFT")
 
 
 class Worker:
@@ -43,6 +45,7 @@ class Worker:
         self.router: Router = Fixed(provider) if provider else router or ModelRouter()
         self.runtimes: dict[str, Runtime] = {}
         self.stopping = asyncio.Event()
+        self.paused_here = ""  # 상태 표시창의 ‘이어서 하기’로 이어 갈 작업
 
     # ── 일꾼 하나만 일하게 하기 ───────────────────────────────
 
@@ -105,8 +108,21 @@ class Worker:
         for tid in started:
             set_status(tid, "PAUSED_POLICY", code="EMERGENCY_STOP", detail="비상 정지로 멈췄습니다.", not_before=None)
 
+    def _resume(self) -> None:
+        """상태 표시창의 ‘이어서 하기’. 비서 화면의 단추와 같은 일이다. 비상 정지 중이면 뒤의 _hold 가 다시 멈춘다."""
+        host = self.backend.host
+        if not host.resumed:
+            return
+        host.resumed = False
+        with read() as s:
+            t = s.get(Task, self.paused_here)
+            waiting = t is not None and t.status == "WAITING_USER" and t.error_code in RESUME_HERE
+        if waiting:
+            set_status(self.paused_here, "QUEUED")
+
     def claim(self) -> Task | None:
         """줄의 맨 앞 작업을 원자적으로 가져온다."""
+        self._resume()
         self._hold()
         with write() as s:
             if get_setting(s, "emergency_stop", False):
@@ -155,7 +171,11 @@ class Worker:
             if rt.host:  # 마우스와 키보드에서 손을 떼고, 기다리는 것이 있으면 상태 표시창에 남긴다
                 asks = "승인을 기다립니다." if t.status == "WAITING_APPROVAL" else t.status_detail
                 waiting = t.status not in (*TERMINAL, "QUEUED")
-                await rt.host.rest(f"{asks} 비서 화면에서 답해 주세요." if waiting else "")
+                here = t.status == "WAITING_USER" and t.error_code in RESUME_HERE
+                self.paused_here = task.id if here else ""
+                await rt.host.rest(
+                    f"{asks}{'' if here else ' 비서 화면에서 답해 주세요.'}" if waiting else "", resume=here
+                )
             rt.idle_since = now_iso()
             await self._tidy()
 

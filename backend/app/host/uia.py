@@ -41,6 +41,10 @@ SECRET = re.compile(
     r"|보안\s*코드|카드\s*번호|cvc|cvv",
     re.I,
 )
+KEYPAD = {  # 계산기 단추의 이름표(AutomationId). 화면의 이름과 달리 언어에 따라 바뀌지 않는다
+    **{str(i): f"num{i}Button" for i in range(10)}, "+": "plusButton", "-": "minusButton", "*": "multiplyButton",
+    "/": "divideButton", "=": "equalButton", ".": "decimalSeparatorButton", "C": "clearButton",
+}  # fmt: skip
 KEEP = 6  # 기억해 둘 지난 화면 수. 모델의 한 차례에 하나씩이다
 MAX_NODES = 4000
 MAX_ELEMENTS = 160
@@ -152,6 +156,7 @@ class Uia:
         self.folder: Path | None = None  # 탐색기로 볼 수 있는 폴더
         self._shell: Any = None
         self.dodge: Callable[[int, int], None] = lambda _x, _y: None
+        self.paper: Callable[[int], dict[str, Any]] = lambda _hwnd: {}  # 한글 창이 열고 있는 문서의 요약
 
     def _request(self) -> Any:
         r = self.auto.CreateCacheRequest()
@@ -164,7 +169,7 @@ class Uia:
     def _node(self, el: Any, up: Node | None = None) -> Node:
         return Node(el, {k: el.GetCachedPropertyValue(n) for k, n in P.items()}, up)
 
-    def _again(self, node: Node) -> Node:
+    def again(self, node: Node) -> Node:
         """같은 요소를 지금 상태로 다시 읽는다."""
         now = self._node(node.el.BuildUpdatedCache(self.one), node.up)
         now.kids = node.kids
@@ -240,16 +245,16 @@ class Uia:
     def kind(self, hwnd: int, node: Node | None) -> str:
         if hwnd in self.mine:
             return "frame"
-        if node and self._file_box(node):
+        if node and self.file_box(node):
             return "file chooser"
         return "dialog" if win32.class_name(hwnd) == "#32770" or (node and node.role == "window") else "menu"
 
     @staticmethod
-    def _file_box(node: Node) -> Node | None:
+    def file_box(node: Node) -> Node | None:
         """저장·열기 창의 파일 이름 칸."""
         return next((n for n in node.walk() if n.role == "text" and n.p["aid"] in ("1001", "1148")), None)
 
-    def _blocking(self, found: list[tuple[int, str]]) -> int | None:
+    def blocking(self, found: list[tuple[int, str]]) -> int | None:
         """먼저 답해야 하는 창. 딸린 창이 떠 있고 원래 창이 막혀 있으면 그 딸린 창이다."""
         top = found[0][0] if found else 0
         return top if top and top not in self.mine and not win32.enabled(win32.owner(top)) else None
@@ -272,6 +277,8 @@ class Uia:
         role = node.role
         if kind == "file chooser":
             return role in ("list", "table", "tree", "row", "menu bar") or node.p["type"] == 50021  # 도구 모음
+        if app == "hancom" and kind == "frame":  # 단추 90개 대신 문서의 요약을 준다. 시작 화면의 최근 문서도 가려진다
+            return True
         return app == "files" and role == "tree"
 
     def listed(self, root: Node, app: str, kind: str, hidden: bool = False) -> Iterator[tuple[Node, dict[str, Any]]]:
@@ -287,8 +294,8 @@ class Uia:
             if role in PRESSED and node.name:
                 yield node, self.describe(node)
                 inside = True
-            elif role == "label" and node.name and not inside:
-                yield node, {"role": role, "name": node.name}
+            elif (role == "label" or node.p["aid"] == "PART_Message") and node.name and not inside:  # 한글의 알림 글
+                yield node, {"role": "label", "name": node.name}
             for k in node.kids:
                 yield from visit(k, inside)
 
@@ -343,7 +350,8 @@ class Uia:
         if root and found[0][1] == "files" and found[0][0] in self.mine and not self.place(found[0][0]):
             root = None  # 시험 폴더 밖을 보고 있다. 사용자의 파일 이름을 읽지 않는다
         rows = list(self.listed(root, found[0][1], self.kind(found[0][0], root))) if root else []
-        body = repr([[win32.title(h) for h, _ in found], [d for _, d in rows]])
+        paper = self.paper(found[0][0]) if found and found[0][1] == "hancom" else {}
+        body = repr([[win32.title(h) for h, _ in found], [d for _, d in rows], *([paper] if paper else [])])
         return found, root, rows, hashlib.sha256(body.encode("utf-8", "replace")).hexdigest()[:24]
 
     def _remember(
@@ -366,10 +374,14 @@ class Uia:
         if app == "calculator" and root:
             named = {n.p["aid"]: n.name for n in root.walk() if n.p["aid"]}
             shown = re.sub(r"^(표시는|Display is)\s*", "", named.get("CalculatorResults", ""))
-            done = named.get("CalculatorExpression", "").rstrip().endswith("=")  # = 를 누르기 전의 숫자는 결과가 아니다
+            said = re.sub(r"^(식은|Expression is)\s*", "", named.get("CalculatorExpression", "")).rstrip()
+            done = said.endswith("=")  # = 를 누르기 전의 숫자는 결과가 아니다
             d |= {"display" if done else "entering": shown} if shown else {}
+            d |= {"expression": said} if said else {}
         if app == "browser" and root and (page := self._page(root)):
             d["url"] = page
+        if app == "hancom" and hwnd in self.mine:
+            d |= {k: v for k, v in self.paper(hwnd).items() if k != "document"}
         return d
 
     @staticmethod
@@ -383,7 +395,7 @@ class Uia:
         if menus and root:
             rows = list(self.listed(root, found[0][1], self.kind(found[0][0], root), hidden=True))
         n, ids = self._remember(turn, sig, rows[:MAX_ELEMENTS], found)
-        blocking = self._blocking(found)
+        blocking = self.blocking(found)
         wins = []
         for i, (h, app) in enumerate(found, 1):
             w: dict[str, Any] = {"id": f"s{n}-w{i}", **self._window(h, app)}
@@ -515,12 +527,14 @@ class Uia:
         if app == "editor" and hwnd in self.mine:  # 저장하면 파일에 들어갈 글
             text = "\n".join(self.text_of(n) for n in root.walk() if n.role == "text" and n.p["type"] == 50030)
             info |= {"document_sha": hashlib.sha256(text.encode()).hexdigest(), "document_chars": len(text)}
+        if app == "hancom":
+            info["document_sha"] = self.paper(self.belongs(hwnd)).get("document", "")
         if app == "browser":
             up: Node | None = node
             while up and up.p["type"] != 50030:
                 up = up.up
             info |= {"in_page": bool(up), "page": self._page(root), "url": str(node.p["content"] or "")}
-        if file_box := self._file_box(root):
+        if file_box := self.file_box(root):
             info["file_name"] = self.text_of(file_box, 1000)
         return info
 
@@ -608,12 +622,12 @@ class Uia:
             raise Fail("HIDDEN", "그 요소가 화면에 보이지 않습니다. 넘기거나 먼저 그 부분을 여세요.")
         return b[0] + b[2] // 2, b[1] + b[3] // 2
 
-    def _press(self, node: Node, times: int = 1) -> None:
+    def press(self, node: Node, times: int = 1) -> None:
         """커서를 요소로 옮겨 실제로 누른다. 옮기는 사이 요소가 움직였으면 따라가고, 덮였으면 누르지 않는다."""
         self._front(node)
         point = self._spot(node)
         self.hand.move(*point)
-        if (now := self._spot(self._again(node))) != point:
+        if (now := self._spot(self.again(node))) != point:
             point = now
             self.hand.move(*point)
         if why := self.covered(node, *point):
@@ -625,13 +639,13 @@ class Uia:
             raise Fail("PROTECTED", "비밀번호나 인증 값을 적는 칸에는 사용자가 직접 입력해야 합니다.")
         if not node.p["enabled"]:
             raise Fail("DISABLED", "지금은 누를 수 없는 요소입니다. 먼저 해야 할 일이 있는지 보세요.")
-        blocking = self._blocking(self.windows())
+        blocking = self.blocking(self.windows())
         if blocking and self._top(node) != blocking:
             raise Fail("BLOCKED_BY_DIALOG", f"먼저 답해야 하는 창이 있습니다: {win32.title(blocking)}")
         if node.p["offscreen"] and node.p["item_scroll"]:
             self._pattern(node, "ScrollItem").ScrollIntoView()
             time.sleep(0.2)
-            node = self._again(node)
+            node = self.again(node)
         if node.p["offscreen"]:
             raise Fail("HIDDEN", "그 요소가 화면에 보이지 않습니다. 넘기거나 먼저 그 부분을 여세요.")
         return node
@@ -645,7 +659,7 @@ class Uia:
 
     def do_invoke(self, node: Node, _q: dict[str, Any]) -> dict[str, Any]:
         if self.visible:
-            self._press(node, 2 if node.role == "row" else 1)  # 목록의 줄은 두 번 눌러야 열린다
+            self.press(node, 2 if node.role == "row" else 1)  # 목록의 줄은 두 번 눌러야 열린다
             return {"method": "mouse"}
         p = node.p
         if p["invoke"]:
@@ -675,7 +689,7 @@ class Uia:
         elif not node.p["select"]:
             raise Fail("UNSUPPORTED", "고르는 요소가 아닙니다. 누르려면 desktop_invoke_element 를 쓰세요.")
         if self.visible:
-            self._press(node)
+            self.press(node)
             return {"method": "mouse", "selected": node.name}
         self._pattern(node, "SelectionItem").Select()
         return {"method": "accessibility:select", "selected": node.name}
@@ -698,7 +712,7 @@ class Uia:
             self._pattern(node, "Value").SetValue(want.replace("\n", "\r\n"))
             method = "accessibility:set_text"
         for _ in range(20):
-            if self.text_of(self._again(node)).rstrip("\n") == want.rstrip("\n"):
+            if self.text_of(self.again(node)).rstrip("\n") == want.rstrip("\n"):
                 return {"method": method, "text_length": len(want)}
             time.sleep(0.1)
         raise Fail("TEXT_MISMATCH", "쓴 글이 화면에 그대로 들어가지 않았습니다. 지금 내용을 확인하세요.")
@@ -706,7 +720,7 @@ class Uia:
     def _write(self, node: Node, text: str, old: str | None) -> None:
         """칸을 누르고 키보드로 쓴다. 일부만 바꿀 때는 그 부분을 골라 놓고 쓴다."""
         if self.visible:
-            self._press(node)
+            self.press(node)
         else:
             self._front(node)
             node.el.SetFocus()
@@ -721,6 +735,23 @@ class Uia:
             self.hand.type(text)
         else:
             self.hand.press("delete")
+
+    def enter(self, turn: int, keys: str) -> dict[str, Any]:
+        """계산기의 단추를 적은 차례대로 하나씩 누른다. 무엇을 어떤 차례로 누를지는 모델이 정한다."""
+        found = self.windows()
+        hwnd = next((h for h, a in found if a == "calculator" and h in self.mine), 0)
+        if not hwnd:
+            raise Fail("NO_WINDOW", "열어 둔 계산기가 없습니다. 먼저 계산기를 여세요.")
+        if not self.on_top(hwnd):
+            raise Fail("NOT_IN_FRONT", "계산기를 앞으로 가져오지 못했습니다.")
+        before, root = self.observe()[3], self.tree(hwnd)
+        pad = {n.p["aid"]: n for n in root.walk() if n.role == "button" and n.box} if root else {}
+        if missing := [k for k in keys if KEYPAD[k] not in pad]:
+            raise Fail("NO_KEY", f"지금 계산기에는 {missing[0]} 단추가 없습니다. 표준 계산기인지 보세요.")
+        for k in keys:
+            self.do_invoke(pad[KEYPAD[k]], {})
+        now = self.settle(before)
+        return {"pressed": len(keys), "state": self.state(turn, seen=now)}
 
     def do_scroll(self, node: Node | None, q: dict[str, Any]) -> dict[str, Any]:
         found = self.windows()
@@ -748,7 +779,7 @@ class Uia:
         found = self.windows()
         if hwnd not in [h for h, _ in found]:
             raise Fail("WINDOW_GONE", "그 창이 없어졌습니다. 지금 화면을 보고 다시 정하세요.")
-        blocking = self._blocking(found)
+        blocking = self.blocking(found)
         if blocking and hwnd != blocking:
             raise Fail("BLOCKED_BY_DIALOG", f"먼저 답해야 하는 창이 있습니다: {win32.title(blocking)}")
         if verb == "focus":
