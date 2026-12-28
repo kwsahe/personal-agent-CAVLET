@@ -1,0 +1,96 @@
+{
+  "name": "레이아웃 테스트",
+  "output": "LAYOUT_TEST",
+  "version": "v1",
+  "out": "../layout-test/v1",
+  "adapter": "../filmkit/sample.py",
+  "source": {
+    "takes": {
+      "first": [["가", "1", "10"], ["나", "2", "20"]],
+      "second": [["가", "1", "10"], ["나", "5", "50"]]
+    }
+  },
+  "project": "SAMPLE",
+  "brand": "Shape Agent",
+  "model": "가상 모델 1.0",
+  "theme": "cavalier",
+  "tech": {
+    "tools": {"name": "가상 도구 호출", "by": "직접 개발", "own": true},
+    "uia": {"name": "가상 화면 읽기", "by": "외부 활용"}
+  },
+  "notices": [
+    "레이아웃 테스트입니다. 실제 프로그램을 찍은 영상이 아니라 도형으로 그린 가상 자료입니다."
+  ],
+  "films": {
+    "shorts": {
+      "title": "레이아웃 테스트 (공개하지 않음)",
+      "suffix": "Shorts",
+      "intro": ["템플릿의 제목과 자료를 바꿔 보는 시험입니다."],
+      "scenes": [
+        {
+          "id": "intro", "component": "ComputerUseIntro", "seconds": 2.0, "preview": true,
+          "lead": "다른 제목을 넣어 본", "name": "Shape Agent", "tail": "두 번째 에피소드", "sub": "도형으로 그린 가상 화면입니다",
+          "clips": [{"take": "first", "pick": {"tool": "shape_table", "part": [0.5, 0.8]}, "seconds": 2.0}],
+          "say": ["레이아웃 시험입니다."]
+        },
+        {
+          "id": "table", "component": "ScreenDemo", "seconds": 4.0, "take": "first", "marks": "cell",
+          "pick": {"tool": "shape_table"}, "hold": 1.0, "views": [{"aim": "window"}, {"at": 1.0, "aim": "table"}],
+          "title": "다른 프로그램의 [[표]]를\n채웁니다", "note": "합계 {first.total}",
+          "say": ["가상 프로그램의 표를 채웁니다."]
+        },
+        {
+          "id": "save", "component": "ScreenDemo", "seconds": 2.5, "take": "first",
+          "pick": {"tool": "shape_save"}, "hold": 0.5, "views": [{"aim": "cursor", "width": 500}],
+          "title": "[[저장]]을 누릅니다", "note": "파동은 기록된 클릭에만 나옵니다"
+        },
+        {
+          "id": "compare", "component": "ResultComparison", "seconds": 4.0,
+          "before": "first", "before_at": {"event": "end", "from": -1.0, "to": 0},
+          "after": "second", "after_at": {"event": "end", "from": -1.0, "to": 0},
+          "labels": ["처음", "고친 뒤"], "values": ["{first.total}", "{second.total}"], "items": [["나", "{diff}"]],
+          "title": "값이 [[이렇게]]\n바뀌었습니다"
+        },
+        {"id": "outro", "component": "ComputerUseOutro", "seconds": 1.5, "message": "레이아웃 테스트"}
+      ]
+    },
+    "demo": {
+      "title": "레이아웃 테스트 본편 (공개하지 않음)",
+      "suffix": "Demo",
+      "steps": ["요청", "작업", "결과"],
+      "intro": ["템플릿의 제목과 자료를 바꿔 보는 시험입니다."],
+      "scenes": [
+        {
+          "id": "structure", "component": "AgentArchitecture", "seconds": 3.0,
+          "title": "[[가상 구조]]도 설정으로 바뀝니다", "note": "상자 수와 이름을 설정 파일에서 바꿉니다",
+          "nodes": [
+            {"title": "사용자"}, {"title": "{model}", "text": "가상 판단", "by": "외부"},
+            {"title": "SAMPLE", "text": "가상 조작", "by": "직접 개발", "own": true}
+          ],
+          "back": [2, 1], "back_text": "결과를 다시 넘깁니다"
+        },
+        {
+          "id": "ask", "component": "RequestCard", "seconds": 3.0, "take": "first", "step": "요청",
+          "title": "가상 [[요청]]입니다", "note": "기록에 있는 요청을 그대로 보입니다", "mark": ["도형 편집기"],
+          "say": ["가상 요청입니다."]
+        },
+        {
+          "id": "open", "component": "ScreenDemo", "seconds": 2.5, "take": "first", "step": "작업",
+          "pick": {"tool": "shape_open"}, "hold": 0.5, "title": "[[도형 편집기]]를 엽니다", "note": "처음에는 빈 바탕입니다"
+        },
+        {
+          "id": "table", "component": "ScreenDemo", "seconds": 7.0, "take": "first", "step": "작업", "marks": "cell",
+          "pick": {"tool": "shape_table"}, "hold": 1.8, "views": [{"aim": "table", "width": 1120}],
+          "tags": [{"rows": [2], "text": "바뀔 줄", "at": 0.2}],
+          "title": "표를 [[한 칸씩]] 채웁니다", "note": "강조한 칸은 가상 기록의 글자 커서입니다"
+        },
+        {
+          "id": "metrics", "component": "ExecutionMetrics", "seconds": 3.0, "step": "결과",
+          "title": "가상 [[기록]]에서 읽은 값", "note": "실제 실행 수치가 아닙니다",
+          "items": [{"label": "가상 시간", "value": "{first.time}"}, {"label": "가상 호출", "value": "{first.calls}"}]
+        },
+        {"id": "outro", "component": "ComputerUseOutro", "seconds": 1.5, "message": "레이아웃 테스트"}
+      ]
+    }
+  }
+}

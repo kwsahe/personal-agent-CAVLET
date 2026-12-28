@@ -1,0 +1,563 @@
+{
+  "name": "K-EXAONE 한컴오피스 한글 시연",
+  "output": "CAVLET_EXAONE_HWP",
+  "version": "v2",
+  "out": "../exaone-hwp/v2",
+  "adapter": "../hancom/adapter.py",
+  "source": {"folder": "../exaone-hwp/raw", "takes": {"make": "K1", "edit": "K2"}},
+  "project": "CAVLET",
+  "brand": "Computer Use",
+  "model": "LG K-EXAONE 2.5",
+  "theme": "cavalier",
+  "tech": {
+    "plan": {"name": "LLM 작업 계획", "by": "외부 모델 활용"},
+    "tools": {"name": "Tool Calling", "by": "도구·위험 판정 직접 개발", "own": true},
+    "uia": {"name": "Windows UI Automation", "by": "Windows 기능 활용"},
+    "sendinput": {"name": "SendInput", "by": "Windows 기능 활용"},
+    "hand": {"name": "Mouse & Keyboard Control", "by": "직접 개발", "own": true},
+    "app": {"name": "Application Control", "by": "직접 개발", "own": true},
+    "hancom": {"name": "한글 공식 자동화", "by": "읽기·글 고르기에만 활용"}
+  },
+  "notices": [
+    "Computer Use 기능은 직접 개발한 CAVLET이 맡습니다. 무엇을 할지는 외부 모델({model})이 판단합니다. 이 모델에 컴퓨터 조작 기능이 들어 있는 것은 아닙니다.",
+    "모델에는 화면 그림을 보내지 않습니다. 프로그램의 접근성 정보(UI Automation)를 글로 읽습니다. 누를 단추는 모델이 고르고, 그 단추의 위치는 CAVLET이 찾습니다.",
+    "마우스와 키보드 입력은 Windows SendInput과 단축키로 합니다. 한글의 공식 자동화 기능은 문서를 읽고, 커서를 옮기고, 고칠 글을 고르는 데 썼습니다.",
+    "보여 드린 두 작업은 따로 찍은 것이며 둘 다 다시 찍은 촬영본입니다. 첫 작업은 두 번째, 수정 작업은 세 번째 촬영입니다. 앞 촬영에서도 작업은 마쳤지만 화면에 다른 창이 비쳐 쓰지 않았습니다.",
+    "실제 진행 시간은 {make.time}와 {edit.time}입니다. 기다린 시간은 빠르게 돌리거나 건너뛰었고 화면에 적었습니다.",
+    "모델 호출 {all.calls}에는 서버가 붐벼 거절된 {all.busy}이 들어 있습니다. API 비용 {all.cost}은 이번 시연 {all.tasks}에 한한 값입니다.",
+    "사용자의 요청은 촬영 도구가 대신 적어 넣었습니다. 창은 찍기 좋은 자리로 옮겼습니다.",
+    "폴더 목록처럼 개인정보가 보일 수 있는 곳은 가렸고, 한글이 켜지는 동안은 직전 화면에 멈춰 두었습니다.",
+    "저장된 파일을 따로 채점한 결과는 원본 {make.grade}, 수정본 {edit.grade}입니다. 두 문서 모두 붙임 줄의 글자가 기준보다 작았습니다. 늘 성공한다는 뜻이 아닙니다.",
+    "촬영한 뒤에 한글 수정 기능의 코드를 더 고쳤습니다. 영상은 고치기 전의 코드로 찍은 것입니다.",
+    "개인이 만든 비상업 실험이며 LG AI연구원과 한글과컴퓨터의 공식 영상이 아닙니다."
+  ],
+  "films": {
+    "shorts": {
+      "title": "국산 AI에게 마우스와 키보드를 줬습니다 | Computer Use 직접 개발 #shorts",
+      "suffix": "Shorts",
+      "intro": [
+        "AI가 사람처럼 컴퓨터를 직접 조작하는 기술, Computer Use를 직접 만들었습니다.",
+        "판단은 국산 AI({model})가, 마우스와 키보드는 제가 만든 CAVLET이 맡았습니다."
+      ],
+      "tags": ["ComputerUse", "AI에이전트", "엑사원", "한글", "shorts"],
+      "scenes": [
+        {
+          "id": "intro", "component": "ComputerUseIntro", "seconds": 3.2, "preview": true, "marks": "cell",
+          "lead": "AI가 내 컴퓨터를 조작하는", "name": "Computer Use", "tail": "직접 만들었습니다",
+          "sub": "국산 AI에게 마우스와 키보드를 줬습니다",
+          "clips": [
+            {"take": "make", "pick": {"tool": "desktop_enter_keys", "nth": 1, "part": [0.46, 0.58]}, "seconds": 1.5, "views": [{"aim": [590, 674, 740, 444]}]},
+            {"take": "make", "pick": {"tool": "hancom_table", "part": [0.335, 0.53]}, "seconds": 1.7, "views": [{"aim": "caret", "width": 716}]}
+          ],
+          "say": ["컴퓨터를 쓰는 AI를 직접 만들었습니다."]
+        },
+        {
+          "id": "who", "component": "AgentArchitecture", "seconds": 4.2,
+          "title": "국산 AI가 판단하고\n[[CAVLET]]이 움직입니다",
+          "note": "AI가 사람처럼 컴퓨터를 직접 조작하는 기술입니다",
+          "nodes": [
+            {"title": "{model}", "text": "다음에 할 일을 판단", "by": "외부 AI 모델"},
+            {"title": "CAVLET", "text": "마우스와 키보드를 조작", "by": "직접 개발", "own": true},
+            {"title": "내 Windows PC", "text": "계산기, 한컴오피스 한글"}
+          ],
+          "back": [2, 0],
+          "say": ["판단은 엑사원, 조작은 제가 만든 CAVLET이 합니다."]
+        },
+        {
+          "id": "ask", "component": "RequestCard", "seconds": 3.8, "take": "make",
+          "title": "[[말로]] 업무를 맡겼습니다",
+          "note": "계산부터 문서 저장까지 한 번에",
+          "pick": ["대상으로", "총예산을", "직접 열어서", "기획안을"],
+          "mark": ["{make.people}", "계산기", "한컴오피스 한글", "기획안"],
+          "say": ["예산을 계산해 기획안을 써 달라고 했습니다."]
+        },
+        {
+          "id": "calc", "component": "ScreenDemo", "seconds": 5.6, "take": "make",
+          "pick": {"tool": "desktop_enter_keys", "nth": 1}, "hold": 1.6,
+          "views": [{"aim": "window"}, {"at": 3.7, "aim": "display"}],
+          "title": "[[계산기]] 단추를\n직접 누릅니다",
+          "note": "누를 단추는 AI가 고르고 클릭은 CAVLET이 합니다",
+          "say": ["먼저 계산기를 켜고 마우스로 단추를 하나씩 누릅니다."]
+        },
+        {
+          "id": "open", "component": "ScreenDemo", "seconds": 2.4, "take": "make",
+          "pick": {"tool": "desktop_launch_application", "nth": 1, "part": [0.62, 1]}, "hold": 1.2,
+          "title": "이번엔 [[한컴오피스 한글]]",
+          "note": "프로그램도 스스로 엽니다",
+          "say": ["이번엔 한글을 엽니다."]
+        },
+        {
+          "id": "write", "component": "ScreenDemo", "seconds": 6.0, "take": "make",
+          "pick": {"tool": "hancom_write", "part": [0, 0.84]}, "hold": 0.2,
+          "views": [{"aim": "window"}, {"at": 0.9, "aim": "caret", "width": 716}],
+          "title": "제목부터 본문까지\n[[키보드]]로 씁니다",
+          "note": "글자 크기와 정렬은 마우스로 맞춥니다",
+          "say": ["제목을 키우고, 목적과 교육 내용까지 한 줄씩 직접 씁니다."]
+        },
+        {
+          "id": "table", "component": "ScreenDemo", "seconds": 3.5, "take": "make", "marks": "cell",
+          "pick": {"tool": "hancom_table", "part": [0.345, 0.59]}, "speed": 1, "hold": 0,
+          "views": [{"aim": "table"}],
+          "title": "[[진짜 표]]를 만들고\n금액을 채웁니다",
+          "note": "총예산 {make.합계}",
+          "say": ["표를 만들고 금액을 한 칸씩 채웁니다."]
+        },
+        {
+          "id": "style", "component": "ScreenDemo", "seconds": 2.5, "take": "make",
+          "pick": {"tool": "hancom_table", "part": [0.591, 1]}, "speed": 3, "hold": 0.4,
+          "views": [{"aim": "table"}],
+          "title": "[[정렬과 굵기]]까지\n맞춥니다",
+          "note": "서식 단추도 마우스로 누릅니다",
+          "say": ["정렬도 직접 맞춥니다."]
+        },
+        {
+          "id": "save", "component": "ScreenDemo", "seconds": 3.0, "take": "make",
+          "pick": {"tool": "hancom_save", "part": [0.3, 1]}, "speed": 1.5, "hold": 0.6,
+          "views": [{"aim": [560, 283, 610, 556]}, {"at": 2.06, "aim": "table", "cut": true}],
+          "title": "[[한글 파일]]로 저장합니다",
+          "note": "{make.file}",
+          "say": ["그리고 한글 파일로 저장합니다."]
+        },
+        {
+          "id": "ask2", "component": "RequestCard", "seconds": 2.8, "take": "edit",
+          "title": "이번엔 [[기존 문서]]를\n고쳐 달라고 했습니다",
+          "note": "인원이 {diff.people} 늘었습니다",
+          "pick": ["변경됐어", "인원과 예산 표", "총예산을 수정"],
+          "mark": ["{edit.people}", "기존 한글 기획안", "수정해줘"],
+          "say": ["인원이 {edit.people}으로 늘었습니다."]
+        },
+        {
+          "id": "fix", "component": "ScreenDemo", "seconds": 5.6, "take": "edit", "marks": "changed",
+          "pick": {"tool": "hancom_edit", "part": [0.69, 1]}, "speed": 0.5, "hold": 0.3,
+          "views": [{"aim": "table"}, {"at": 0.8, "aim": "changed"}],
+          "title": "저장된 문서를 열어\n[[바뀐 칸]]만 고칩니다",
+          "note": "새로 쓰지 않고 다섯 칸만 바꿨습니다",
+          "say": ["저장된 문서를 다시 열어 바뀐 칸만 찾아 고칩니다."]
+        },
+        {
+          "id": "save2", "component": "ScreenDemo", "seconds": 2.4, "take": "edit",
+          "pick": {"tool": "hancom_save", "part": [0.42, 1]}, "speed": 1.5, "hold": 0.4,
+          "views": [{"aim": [560, 283, 610, 556]}, {"at": 1.59, "aim": "window", "cut": true}],
+          "title": "원본은 그대로 두고\n[[수정본]]을 저장합니다",
+          "say": ["원본은 남겨 둡니다."]
+        },
+        {
+          "id": "compare", "component": "ResultComparison", "seconds": 4.2,
+          "before": "make", "before_at": {"event": "end", "from": -2.0, "to": 0},
+          "after": "edit", "after_at": {"tool": "hancom_read", "nth": 0, "part": [0, 1]},
+          "labels": ["{make.people}일 때", "{edit.people}으로 바뀐 뒤"],
+          "values": ["{make.합계.short}", "{edit.합계.short}"],
+          "items": [["교재비", "{diff.교재}"], ["다과비", "{diff.다과}"], ["강사비, 대관료", "{diff.강사}"]],
+          "title": "예산표가 [[이렇게]]\n바뀌었습니다",
+          "say": ["총예산이 {make.합계.short}에서 {edit.합계.short}이 됐습니다."]
+        },
+        {
+          "id": "metrics", "component": "ExecutionMetrics", "seconds": 3.4,
+          "title": "[[실제로]] 걸린\n시간과 비용입니다",
+          "note": "이번 시연 {all.tasks}을 합한 값입니다",
+          "items": [
+            {"label": "진행 시간", "value": "{all.time}"},
+            {"label": "모델 호출", "value": "{all.calls}"},
+            {"label": "API 비용", "value": "{all.cost}"}
+          ],
+          "say": ["이번 시연에 든 API 비용은 {all.cost}입니다."]
+        },
+        {
+          "id": "outro", "component": "ComputerUseOutro", "seconds": 2.4,
+          "message": "국산 AI로 직접 만든\nWindows AI 에이전트",
+          "say": ["직접 만든 CAVLET입니다."]
+        }
+      ]
+    },
+    "demo": {
+      "title": "국산 AI로 Computer Use를 직접 개발했습니다",
+      "suffix": "Demo",
+      "intro": [
+        "AI가 직접 마우스를 움직이고, 키보드를 입력하고, 컴퓨터 프로그램을 조작하는 기술을 Computer Use라고 합니다.",
+        "LG의 국산 AI 엑사원을 판단 모델로 쓰고, Windows를 조작하는 부분은 CAVLET이라는 이름으로 직접 만들었습니다.",
+        "이 영상에서는 계산기와 한컴오피스 한글로 행사 기획안을 만들고, 인원이 바뀐 뒤 그 문서를 다시 고칩니다."
+      ],
+      "tags": ["ComputerUse", "AI에이전트", "엑사원", "한컴오피스", "한글", "Windows"],
+      "steps": ["요청", "계산", "문서 작성", "수정", "결과"],
+      "scenes": [
+        {
+          "id": "mouse", "component": "ScreenDemo", "seconds": 2.6, "take": "make", "preview": true, "chapter": "Computer Use란",
+          "pick": {"tool": "desktop_enter_keys", "nth": 1, "part": [0.3, 0.46]}, "hold": 0,
+          "views": [{"aim": "window"}],
+          "title": "AI가 직접 [[마우스]]를 움직이고",
+          "say": ["AI가 직접 마우스를 움직이고,"]
+        },
+        {
+          "id": "keyboard", "component": "ScreenDemo", "seconds": 2.4, "take": "make", "preview": true,
+          "pick": {"tool": "hancom_write", "part": [0.03, 0.11]}, "hold": 0,
+          "views": [{"aim": "caret", "width": 1050}],
+          "title": "[[키보드]]를 입력하고",
+          "say": ["키보드를 입력하고,"]
+        },
+        {
+          "id": "program", "component": "ScreenDemo", "seconds": 2.8, "take": "make", "preview": true, "marks": "cell",
+          "pick": {"tool": "hancom_table", "part": [0.33, 0.53]}, "hold": 0,
+          "views": [{"aim": "caret", "width": 1050}],
+          "title": "프로그램을 [[조작]]하는 기술",
+          "say": ["프로그램을 조작하는 기술."]
+        },
+        {
+          "id": "title", "component": "ComputerUseIntro", "seconds": 7.4,
+          "lead": "AI가 사람처럼 컴퓨터를 직접 조작하는 기술", "name": "Computer Use",
+          "tail": "국산 AI로 직접 개발했습니다", "sub": "판단은 {model}, 조작은 직접 만든 CAVLET",
+          "say": ["Computer Use라고 합니다.", "LG의 국산 AI 엑사원으로 이 기능을 직접 만들어 봤습니다."]
+        },
+        {
+          "id": "teaser", "component": "ResultComparison", "seconds": 6.8,
+          "before": "make", "before_at": {"event": "end", "from": -2.0, "to": 0},
+          "after": "edit", "after_at": {"tool": "hancom_read", "nth": 0},
+          "labels": ["{make.people}일 때", "{edit.people}으로 바뀐 뒤"],
+          "values": ["{make.합계}", "{edit.합계}"],
+          "title": "먼저 결과부터: 고친 [[한글 문서]]",
+          "note": "저장된 두 문서의 예산표를 같은 자리에서 견줬습니다",
+          "say": ["교육 인원이 {diff.people} 늘었습니다.", "제가 만든 비서에게 기존 한글 파일을 고쳐 달라고 했습니다."]
+        },
+        {
+          "id": "structure", "component": "AgentArchitecture", "seconds": 11, "chapter": "어떻게 움직이나",
+          "title": "말 한마디가 [[클릭과 입력]]이 되기까지",
+          "note": "화면 그림이 아니라 프로그램의 접근성 정보를 글로 읽습니다",
+          "nodes": [
+            {"title": "사용자 명령", "text": "할 일을 말로 적음"},
+            {"title": "{model}", "text": "판단 및 작업 계획", "by": "외부 AI 모델"},
+            {"title": "CAVLET", "text": "Computer Use 시스템", "items": ["단추 찾기, 클릭, 입력", "안전 확인과 비용 기록"], "by": "직접 개발", "own": true},
+            {"title": "Windows", "text": "마우스, 키보드, 프로그램 제어"},
+            {"title": "결과 확인", "text": "바뀐 화면을 글로 읽음"}
+          ],
+          "back": [4, 1], "back_text": "결과를 보고 다음 행동을 다시 정합니다",
+          "say": [
+            "명령을 받으면 엑사원이 다음에 할 일을 정합니다.",
+            "직접 만든 CAVLET이 마우스와 키보드로 실행하고, 바뀐 화면을 글로 읽어 다시 엑사원에 알려 줍니다."
+          ]
+        },
+        {
+          "id": "ask", "component": "RequestCard", "seconds": 8.6, "take": "make", "step": "요청", "chapter": "첫 번째 요청과 계산기 조작",
+          "title": "행사 [[기획안]]을 부탁했습니다",
+          "note": "누르는 순서나 문서 내용은 정해 주지 않았습니다",
+          "mark": ["계산기", "한컴오피스 한글", "표로", "{make.file}"],
+          "say": ["비용 네 가지를 알려 주고, 계산은 계산기로, 문서는 한글로 만들어 달라고 했습니다."]
+        },
+        {
+          "id": "calc", "component": "ScreenDemo", "seconds": 7.4, "take": "make", "step": "계산", "aside": "모델이 보낸 식",
+          "pick": {"tool": "desktop_enter_keys", "nth": 0}, "plan": 1.4, "hold": 0.6,
+          "views": [{"aim": "window"}],
+          "title": "[[계산기]]를 켜고 단추를 누릅니다",
+          "note": "무엇을 누를지는 모델이, 단추의 위치는 CAVLET이 찾습니다",
+          "say": ["먼저 윈도우 계산기를 켭니다.", "엑사원이 적은 식을 CAVLET이 단추를 눌러 넣습니다."]
+        },
+        {
+          "id": "again", "component": "ScreenDemo", "seconds": 8.4, "take": "make", "step": "계산", "aside": "모델이 보낸 식",
+          "pick": {"tool": "desktop_enter_keys", "nth": 1}, "hold": 2.8,
+          "views": [{"aim": "window"}, {"at": 5.2, "aim": "display"}],
+          "title": "잘못 넣은 식을 [[다시]] 눌렀습니다",
+          "note": "다과비를 구하는 식의 인원이 틀려 한 번 더 계산했습니다",
+          "say": ["한 번에 맞히지는 못했습니다.", "인원을 잘못 넣은 식이 있어 다시 계산했고, 총예산은 {make.합계.short}입니다."]
+        },
+        {
+          "id": "open", "component": "ScreenDemo", "seconds": 4.2, "take": "make", "step": "문서 작성", "chapter": "한글 문서 작성",
+          "pick": {"tool": "desktop_launch_application", "nth": 1, "part": [0.55, 1]}, "speed": 2, "hold": 2.0,
+          "views": [{"aim": "display"}],
+          "title": "[[한컴오피스 한글]]을 엽니다",
+          "note": "켜지는 동안은 개인정보 보호를 위해 직전 화면에 멈춰 둡니다",
+          "say": ["이제 한컴오피스 한글을 엽니다."]
+        },
+        {
+          "id": "write", "component": "ScreenDemo", "seconds": 14.2, "take": "make", "step": "문서 작성",
+          "pick": {"tool": "hancom_write", "nth": 0}, "hold": 0.6,
+          "views": [{"aim": "display"}, {"at": 1.6, "aim": "caret", "width": 980}],
+          "title": "제목과 본문을 [[직접]] 씁니다",
+          "note": "글자 크기, 굵기, 정렬은 서식 단추를 마우스로 눌러 맞춥니다",
+          "say": [
+            "제목은 크게 가운데로 맞추고, 행사 목적과 교육 내용을 차례로 씁니다.",
+            "문장은 엑사원이 지었고, CAVLET이 키보드로 입력합니다."
+          ]
+        },
+        {
+          "id": "table", "component": "ScreenDemo", "seconds": 12.2, "take": "make", "step": "문서 작성", "marks": "cell",
+          "pick": {"tool": "hancom_table"}, "speed": 2, "hold": 4.8,
+          "views": [
+            {"aim": "caret", "width": 980},
+            {"at": 0.78, "aim": [60, 40, 1800, 796], "cut": true},
+            {"at": 2.33, "aim": "table", "width": 1040, "cut": true}
+          ],
+          "tags": [
+            {"rows": [1, 2], "text": "고정비", "at": 0.3, "tone": "planning"},
+            {"rows": [3, 4], "text": "변동비", "at": 2.3}
+          ],
+          "title": "예산을 [[진짜 표]]로 채웁니다",
+          "note": "줄과 칸의 수를 정하고, 금액을 한 칸씩 적습니다",
+          "say": [
+            "한글의 진짜 표를 만들고 금액을 한 칸씩 채웁니다.",
+            [7.3, "강사비와 대관료는 고정이고, 교재비와 다과비는 인원을 따라갑니다."]
+          ]
+        },
+        {
+          "id": "effect", "component": "ScreenDemo", "seconds": 4.6, "take": "make", "step": "문서 작성",
+          "pick": {"tool": "hancom_write", "nth": 1}, "hold": 0.8,
+          "views": [{"aim": "caret", "width": 980}],
+          "title": "[[기대 효과]]까지 이어서 씁니다",
+          "say": ["기대 효과까지 이어서 씁니다."]
+        },
+        {
+          "id": "save", "component": "ScreenDemo", "seconds": 6.2, "take": "make", "step": "문서 작성",
+          "pick": {"tool": "hancom_save"}, "speed": 1, "hold": 1.2,
+          "views": [{"aim": "display"}, {"at": 0.53, "aim": [250, 428, 920, 408], "cut": true}, {"at": 4.53, "aim": "display", "cut": true}],
+          "title": "[[HWPX 파일]]로 저장합니다",
+          "note": "저장 창의 폴더 목록은 개인정보라 가렸습니다",
+          "say": ["다 쓴 문서를 한글 파일로 저장합니다.", "첫 번째 작업이 끝났습니다."]
+        },
+        {
+          "id": "ask2", "component": "RequestCard", "seconds": 7.2, "take": "edit", "step": "요청", "chapter": "두 번째 요청",
+          "title": "인원이 {diff.people} 늘어 [[수정]]을 맡겼습니다",
+          "note": "따로 찍은 두 번째 작업입니다. 저장된 파일에서 다시 시작합니다",
+          "mark": ["{make.people}에서 {edit.people}으로", "인원과 예산 표", "만족도 조사 계획", "기존 파일은 보존"],
+          "say": ["이번에는 인원이 바뀌었으니 기존 문서를 고치고, 만족도 조사 계획도 넣어 달라고 했습니다."]
+        },
+        {
+          "id": "find", "component": "ScreenDemo", "seconds": 6.8, "take": "edit", "step": "수정",
+          "pick": {"event": "asked", "from": 5.35, "to": 15.4}, "hold": 1.0,
+          "views": [{"aim": [245, 198, 1200, 533]}, {"at": 3.75, "aim": "display"}],
+          "title": "저장된 [[기존 문서]]를 찾아 엽니다",
+          "note": "파일 탐색기에서 폴더를 열고 문서를 고릅니다",
+          "say": ["파일 탐색기에서 폴더를 열고, 아까 저장한 문서를 찾아 엽니다."]
+        },
+        {
+          "id": "wrong", "component": "ScreenDemo", "seconds": 7.8, "take": "edit", "step": "계산", "aside": "모델이 보낸 식", "chapter": "틀린 계산과 재계산",
+          "pick": {"tool": "desktop_enter_keys", "nth": 0}, "hold": 2.6,
+          "views": [{"aim": "window"}, {"at": 5.2, "aim": "display"}],
+          "title": "첫 계산은 [[틀렸습니다]]",
+          "note": "표준 계산기는 곱셈을 먼저 하지 않고 누른 순서대로 계산합니다",
+          "say": ["여기서도 첫 계산이 틀렸습니다.", "식을 한꺼번에 넣자 계산기가 누른 순서대로 계산한 겁니다."]
+        },
+        {
+          "id": "right", "component": "ScreenDemo", "seconds": 8.6, "take": "edit", "step": "계산", "aside": "모델이 보낸 식",
+          "pick": {"tool": "desktop_enter_keys", "nth": 1}, "hold": 1.8,
+          "views": [{"aim": "window"}, {"at": 6.8, "aim": "display"}],
+          "title": "결과를 읽고 식을 [[나눠서]] 다시 계산합니다",
+          "note": "교재비와 다과비를 따로 구한 뒤 더했습니다",
+          "say": ["결과를 읽은 엑사원은 식을 나눠서 다시 계산합니다.", "새 총예산은 {edit.합계.short}입니다."]
+        },
+        {
+          "id": "fixtext", "component": "ScreenDemo", "seconds": 5.8, "take": "edit", "step": "수정", "chapter": "기존 문서 수정",
+          "pick": {"tool": "hancom_edit", "part": [0, 0.68]}, "speed": 1, "hold": 0,
+          "views": [{"aim": "display"}, {"at": 0.5, "aim": "caret", "width": 980}],
+          "title": "본문의 [[인원과 금액]]을 고칩니다",
+          "note": "고칠 글을 찾아 고르는 데에는 한글 공식 자동화 기능을 썼습니다",
+          "say": ["새로 쓰지 않고, 인원과 금액이 나오는 문장부터 고칩니다."]
+        },
+        {
+          "id": "fixtable", "component": "ScreenDemo", "seconds": 8.4, "take": "edit", "step": "수정", "marks": "changed",
+          "pick": {"tool": "hancom_edit", "part": [0.69, 1]}, "speed": 0.5, "hold": 2.8,
+          "views": [{"aim": "table", "width": 900}],
+          "title": "표에서는 [[바뀐 칸]]만 고칩니다",
+          "note": "빨라서 절반 속도로 보여 드립니다. 고정비는 건드리지 않았습니다",
+          "say": ["표에서는 교재비와 다과비, 합계만 바꿉니다.", "강사비와 대관료는 그대로 뒀습니다."]
+        },
+        {
+          "id": "survey", "component": "ScreenDemo", "seconds": 6.4, "take": "edit", "step": "수정",
+          "pick": {"tool": "hancom_write", "nth": 0}, "hold": 1.0,
+          "views": [{"aim": "caret", "width": 980}],
+          "title": "[[만족도 조사 계획]]을 더합니다",
+          "note": "조사 시점, 대상, 문항, 결과 활용까지 새로 썼습니다",
+          "say": ["부탁한 만족도 조사 계획도 새 항목으로 덧붙입니다."]
+        },
+        {
+          "id": "save2", "component": "ScreenDemo", "seconds": 6.2, "take": "edit", "step": "수정",
+          "pick": {"tool": "hancom_save"}, "speed": 1, "hold": 1.2,
+          "views": [{"aim": "display"}, {"at": 0.5, "aim": [250, 428, 920, 408], "cut": true}, {"at": 4.43, "aim": "display", "cut": true}],
+          "title": "이름을 바꿔 [[수정본]]으로 저장합니다",
+          "note": "{edit.file}",
+          "say": ["새 이름으로 저장해서 원래 파일은 그대로 남겼습니다."]
+        },
+        {
+          "id": "verify", "component": "VerificationReport", "seconds": 8.6, "take": "edit", "step": "결과", "chapter": "결과와 비용",
+          "title": "끝났다는 말 대신 [[저장된 파일]]을 확인합니다",
+          "note": "왼쪽은 CAVLET의 자동 검사, 오른쪽은 촬영 뒤에 따로 한 채점입니다",
+          "heading": "CAVLET이 작업을 마치며 한 검사",
+          "grade_heading": "저장된 HWPX 파일을 따로 채점",
+          "grades": [["원본", "처음 만든 문서"], ["수정본", "고친 문서"], ["원본 보존", "원본 파일이 그대로인지"]],
+          "misses": {"모양: 본문": "붙임 줄의 글자가 기준보다 작음"},
+          "say": ["모델의 말만 믿지 않고 저장된 파일을 검사합니다.", "따로 채점해 보니 붙임 줄의 글자 크기는 기준에 못 미쳤습니다."]
+        },
+        {
+          "id": "compare", "component": "ResultComparison", "seconds": 9.6, "step": "결과",
+          "before": "make", "before_at": {"event": "end", "from": -2.0, "to": 0},
+          "after": "edit", "after_at": {"tool": "hancom_read", "nth": 0},
+          "labels": ["{make.people}일 때", "{edit.people}으로 바뀐 뒤"],
+          "values": ["{make.합계}", "{edit.합계}"],
+          "items": [["교재비", "{diff.교재}"], ["다과비", "{diff.다과}"], ["강사비", "{diff.강사}"], ["대관료", "{diff.대관}"]],
+          "title": "인원에 따라 달라지는 비용만 [[바뀌었습니다]]",
+          "note": "노란 칸은 두 화면을 견줘 달라진 칸입니다",
+          "say": ["교재비가 {diff.교재}, 다과비가 {diff.다과} 늘었습니다.", "총예산은 {make.합계.short}에서 {edit.합계.short}이 됐습니다."]
+        },
+        {
+          "id": "metrics", "component": "ExecutionMetrics", "seconds": 8.6, "step": "결과",
+          "title": "[[실제로]] 걸린 시간과 비용",
+          "note": "영상 길이가 아니라 실행 기록에서 읽은 값입니다. 이번 시연 {all.tasks}에 한합니다",
+          "items": [
+            {"label": "실제 진행 시간", "value": "{all.time}", "text": "처음 {make.time}, 수정 {edit.time}"},
+            {"label": "모델 호출", "value": "{all.calls}", "text": "처음 {make.calls}, 수정 {edit.calls}. 붐벼서 거절된 {all.busy} 포함"},
+            {"label": "API 비용", "value": "{all.cost}", "text": "이번 시연 {all.tasks}에 든 비용"}
+          ],
+          "say": ["실제로는 서버를 기다린 시간까지 {all.time}가 걸렸습니다.", "이번 두 작업에 든 API 비용은 {all.cost}입니다."]
+        },
+        {
+          "id": "outro", "component": "ComputerUseOutro", "seconds": 5.2,
+          "message": "국산 AI에 컴퓨터를 직접 조작하는 기능을 만들어 줬습니다",
+          "say": ["국산 AI로 직접 만든 Computer Use, CAVLET입니다."]
+        }
+      ]
+    },
+    "portfolio": {
+      "title": "CAVLET | 직접 개발한 Windows Computer Use Agent",
+      "suffix": "Portfolio",
+      "intro": [
+        "CAVLET은 Windows 프로그램을 마우스와 키보드로 조작하는 AI 에이전트입니다. 에이전트 루프, 도구와 위험 판정, Windows 제어, 한글 문서 조작, 결과 검증, 비용 관리를 직접 개발했습니다.",
+        "판단에는 외부 모델({model})을 활용했습니다."
+      ],
+      "tags": ["ComputerUse", "AIAgent", "ToolCalling", "Windows", "포트폴리오"],
+      "steps": ["구조", "계산", "문서 작성", "수정", "검증"],
+      "scenes": [
+        {
+          "id": "title",
+          "say": ["CAVLET은 제가 직접 개발한 윈도우 에이전트입니다."], "component": "ComputerUseIntro", "seconds": 4.8, "hero": "lead", "preview": true, "marks": "changed",
+          "lead": "CAVLET", "name": "Computer Use Agent", "tail": "직접 개발한 Windows AI 에이전트", "sub": "Powered by {model}",
+          "clips": [
+            {"take": "make", "pick": {"tool": "desktop_enter_keys", "nth": 1, "part": [0.46, 0.6]}, "seconds": 2.2, "views": [{"aim": "window"}]},
+            {"take": "edit", "pick": {"tool": "hancom_edit", "part": [0.69, 1]}, "seconds": 2.6, "speed": 0.5, "views": [{"aim": "caret", "width": 716}]}
+          ]
+        },
+        {
+          "id": "compare",
+          "say": ["실제 한글 문서를 열어 예산을 고친 결과입니다."], "component": "ResultComparison", "seconds": 4.6,
+          "before": "make", "before_at": {"event": "end", "from": -2.0, "to": 0},
+          "after": "edit", "after_at": {"tool": "hancom_read", "nth": 0},
+          "labels": ["원본 문서", "에이전트가 고친 문서"],
+          "values": ["{make.합계}", "{edit.합계}"],
+          "items": [["교재비", "{diff.교재}"], ["다과비", "{diff.다과}"], ["강사비", "{diff.강사}"], ["대관료", "{diff.대관}"]],
+          "title": "실제 한글 문서를 [[직접 수정]]한 결과",
+          "note": "아래 과정은 모두 실제 PC에서 녹화했습니다"
+        },
+        {
+          "id": "structure",
+          "say": ["엑사원은 어떤 도구를 쓸지 고릅니다.", "요소를 찾고, 입력을 보내고, 바뀐 화면을 글로 읽어 돌려주는 부분은 제가 만들었습니다."], "component": "AgentArchitecture", "seconds": 11, "step": "구조",
+          "title": "직접 [[설계하고 구현한]] 부분",
+          "note": "모델은 도구를 고를 뿐입니다. 요소를 찾고 누르고 확인하는 일은 CAVLET이 합니다",
+          "nodes": [
+            {"title": "{model}", "text": "LLM 작업 계획", "items": ["다음 도구와 인자 선택"], "by": "외부 모델 활용"},
+            {"title": "CAVLET", "text": "에이전트 루프와 Tool Calling", "items": ["도구별 위험 판정과 승인", "마우스·키보드 제어", "결과 검증, 비용 장부"], "by": "직접 개발", "own": true},
+            {"title": "Windows", "text": "UI Automation, SendInput", "items": ["요소 정보 읽기", "입력 보내기"], "by": "OS 기능 활용"},
+            {"title": "프로그램", "text": "계산기, 파일 탐색기, 한컴오피스 한글", "items": ["한글 공식 자동화는 읽기와 글 고르기만"], "by": "제어 대상"}
+          ],
+          "back": [3, 0], "back_text": "바뀐 화면을 글로 읽어 다음 판단에 넘깁니다",
+          "legend": [["직접 개발", true], ["외부 활용", false]]
+        },
+        {
+          "id": "calc",
+          "say": ["계산식은 모델이 적습니다.", "단추는 접근성 정보로 찾아 실제 마우스로 누릅니다."], "component": "ScreenDemo", "seconds": 7.8, "take": "make", "step": "계산",
+          "pick": {"tool": "desktop_enter_keys", "nth": 1}, "plan": 1.2, "hold": 1.6,
+          "views": [{"aim": "window"}, {"at": 6.2, "aim": "display"}],
+          "title": "모델이 식을 정하면 [[단추를 찾아]] 누릅니다",
+          "note": "UI Automation으로 위치를 찾고 SendInput으로 클릭합니다",
+          "tech": ["plan", "uia", "sendinput"]
+        },
+        {
+          "id": "write",
+          "say": ["제목부터 본문까지 키보드로 입력하고, 글자 크기와 정렬은 서식 단추를 눌러 맞춥니다."], "component": "ScreenDemo", "seconds": 7.4, "take": "make", "step": "문서 작성",
+          "pick": {"tool": "hancom_write", "nth": 0}, "hold": 0.4,
+          "views": [{"aim": "display"}, {"at": 1.2, "aim": "caret", "width": 1000}],
+          "title": "한글 문서를 [[키보드와 마우스]]로 작성",
+          "note": "본문은 키 입력으로, 서식은 단추 클릭으로 맞춥니다",
+          "tech": ["tools", "hand", "sendinput"]
+        },
+        {
+          "id": "table",
+          "say": ["표는 한글의 표 만들기 창으로 만들고, 한 칸씩 이동하며 채웁니다."], "component": "ScreenDemo", "seconds": 7.0, "take": "make", "step": "문서 작성", "marks": "cell",
+          "pick": {"tool": "hancom_table"}, "hold": 1.6,
+          "views": [{"aim": "caret", "width": 1000}, {"at": 0.52, "aim": [60, 44, 900, 562], "cut": true}, {"at": 1.57, "aim": "table", "width": 860, "cut": true}],
+          "title": "대화상자로 [[표를 만들고]] 칸마다 입력",
+          "note": "강조한 칸은 기록된 글자 커서의 위치입니다",
+          "tech": ["tools", "hand", "hancom"]
+        },
+        {
+          "id": "save",
+          "say": ["저장은 허용한 폴더 안에서만 됩니다."], "component": "ScreenDemo", "seconds": 3.4, "take": "make", "step": "문서 작성",
+          "pick": {"tool": "hancom_save"}, "hold": 0.6,
+          "views": [{"aim": "display"}, {"at": 0.26, "aim": [250, 262, 920, 574], "cut": true}, {"at": 2.26, "aim": "display", "cut": true}],
+          "title": "허용된 폴더에만 [[HWPX 저장]]",
+          "note": "정해 둔 시험 폴더 밖에는 저장하지 못합니다",
+          "tech": ["tools", "hand"]
+        },
+        {
+          "id": "find",
+          "say": ["두 번째 작업은 저장된 파일을 찾아 여는 것부터 시작합니다."], "component": "ScreenDemo", "seconds": 5.4, "take": "edit", "step": "수정",
+          "pick": {"event": "asked", "from": 5.35, "to": 15.4}, "hold": 0.8,
+          "views": [{"aim": [245, 198, 1200, 750]}, {"at": 2.5, "aim": "display"}],
+          "title": "[[저장된 문서]]를 찾아 다시 엽니다",
+          "note": "화면 그림이 아니라 접근성 정보로 폴더와 파일을 구분합니다",
+          "tech": ["app", "uia"]
+        },
+        {
+          "id": "fix",
+          "say": ["고칠 글을 고르는 데는 한글의 공식 자동화를 썼고, 새 값은 키보드로 넣었습니다."], "component": "ScreenDemo", "seconds": 6.8, "take": "edit", "step": "수정", "marks": "changed",
+          "pick": {"tool": "hancom_edit", "part": [0.69, 1]}, "speed": 0.5, "hold": 1.2,
+          "views": [{"aim": "table", "width": 860}],
+          "title": "기존 문서에서 [[바뀐 칸]]만 수정",
+          "note": "공식 자동화로 칸을 고르고, 새 값은 키보드로 넣습니다",
+          "tech": ["hancom", "hand", "sendinput"]
+        },
+        {
+          "id": "save2",
+          "say": ["원본은 두고 새 이름으로 저장합니다."], "component": "ScreenDemo", "seconds": 3.4, "take": "edit", "step": "수정",
+          "pick": {"tool": "hancom_save"}, "hold": 0.6,
+          "views": [{"aim": "display"}, {"at": 0.26, "aim": [250, 262, 920, 574], "cut": true}, {"at": 2.23, "aim": "display", "cut": true}],
+          "title": "원본을 보존하고 [[별도 저장]]",
+          "note": "{edit.file}",
+          "tech": ["tools", "hand"]
+        },
+        {
+          "id": "verify",
+          "say": ["모델의 말은 그대로 믿지 않습니다.", "저장된 파일을 따로 채점했고, 붙임 줄의 글자 크기가 기준에 못 미쳤습니다."], "component": "VerificationReport", "seconds": 8.0, "take": "edit", "step": "검증",
+          "title": "모델의 말이 아니라 [[남은 증거]]로 판정",
+          "note": "자동 검사와, 촬영 뒤에 따로 한 채점은 서로 다른 검사입니다",
+          "heading": "작업이 끝날 때 하는 자동 검사",
+          "grade_heading": "저장된 HWPX를 별도 도구로 채점",
+          "grades": [["원본", "처음 만든 문서"], ["수정본", "고친 문서"], ["원본 보존", "원본 파일이 그대로인지"]],
+          "misses": {"모양: 본문": "붙임 줄의 글자가 기준보다 작음"}
+        },
+        {
+          "id": "safety",
+          "say": ["되돌릴 수 없는 일은 먼저 묻고, 사람이 건드리면 멈춥니다.", "모델 호출마다 비용을 기록합니다."], "component": "FeatureList", "seconds": 7.4, "step": "검증", "columns": 1,
+          "title": "실제 PC를 맡기기 위한 [[안전장치]]",
+          "note": "앞의 둘은 이번 시연에서 쓸 일이 없었습니다. 뒤의 둘은 매 단계에서 작동했습니다",
+          "items": [
+            {"title": "사용자 승인", "text": "덮어쓰기처럼 되돌릴 수 없는 일은 멈추고 먼저 묻습니다", "by": "직접 개발", "own": true},
+            {"title": "비상 정지", "text": "Ctrl+Alt+F10을 누르거나 마우스를 건드리면 바로 멈춥니다", "by": "직접 개발", "own": true},
+            {"title": "허용 목록", "text": "정해 둔 프로그램과 폴더 안에서만 움직입니다", "by": "직접 개발", "own": true},
+            {"title": "API 비용 관리", "text": "호출마다 장부에 적고, 한도를 넘는 호출은 막습니다", "by": "직접 개발", "own": true}
+          ]
+        },
+        {
+          "id": "metrics",
+          "say": ["두 작업에 {all.time}, API 비용은 {all.cost}이었습니다."], "component": "ExecutionMetrics", "seconds": 5.0, "step": "검증",
+          "title": "이번 시연의 [[실행 기록]]",
+          "note": "실행 기록에서 읽은 값이며 이번 시연 {all.tasks}에 한합니다",
+          "items": [
+            {"label": "실제 진행 시간", "value": "{all.time}", "text": "처음 {make.time}, 수정 {edit.time}"},
+            {"label": "모델 호출", "value": "{all.calls}", "text": "붐벼서 거절된 {all.busy} 포함"},
+            {"label": "API 비용", "value": "{all.cost}", "text": "호출마다 장부에 기록"}
+          ]
+        },
+        {
+          "id": "outro",
+          "say": ["직접 개발한 CAVLET입니다."], "component": "ComputerUseOutro", "seconds": 4.0,
+          "message": "직접 개발한 Windows AI 에이전트"
+        }
+      ]
+    }
+  }
+}

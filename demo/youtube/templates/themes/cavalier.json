@@ -1,0 +1,26 @@
+{
+  "name": "카발리에의 AI 실험실",
+  "colors": {
+    "background": "#0B1224",
+    "glow": "#1A2C5E",
+    "text": "#F8FAFC",
+    "muted": "#A3B3CF",
+    "accent": "#FFE058",
+    "on_accent": "#0B1224",
+    "badge": "#2855D9",
+    "panel": "#141E3A",
+    "line": "#33456F",
+    "planning": "#8FC7FF",
+    "good": "#7BE3B0",
+    "wait": "#FFB877"
+  },
+  "fonts": [
+    {"regular": "PretendardVariable.ttf"},
+    {"regular": "NotoSansKR-VF.ttf"},
+    {"regular": "malgun.ttf", "bold": "malgunbd.ttf"}
+  ],
+  "grid": {"step": 72, "opacity": 0.04, "width": 2},
+  "frame": {"radius": 22, "border": 3},
+  "motion": {"cut": 0.28, "text": 0.25, "rise": 14, "ripple": 0.5, "zoom": 0.13},
+  "badge": "AI 실험실"
+}

@@ -44,6 +44,12 @@
 .\scripts\hwp-render.ps1
 ```
 
+채널 디자인을 입힌 두 번째 형식(v2)은 에피소드 이름을 적어 만듭니다. 새로 찍지 않고 같은 녹화를 씁니다. 끊겼다면 같은 명령을 다시 실행하면 끝난 장면은 건너뜁니다. 옵션과 문구를 고치는 법은 [영상 템플릿](../demo/youtube/templates/README.md)에 있습니다.
+
+```powershell
+.\scripts\hwp-render.ps1 -Episode exaone_hwp -Target all -Resume
+```
+
 썸네일에 쓸 그림은 따로 만듭니다.
 
 ```powershell
