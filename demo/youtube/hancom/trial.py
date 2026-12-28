@@ -1,6 +1,6 @@
 # ruff: noqa: E501, S311 (문구는 한 줄로 둔다. 무작위 값은 시험 문제일 뿐이다)
 """실제 K-EXAONE 에게 한글 문서를 맡겨 본다. 녹화하지 않는다.
-사용법: .venv\\Scripts\\python.exe demo\\youtube\\hancom\\trial.py K1 K2 [--fresh]
+사용법: .venv\\Scripts\\python.exe demo\\youtube\\hancom\\trial.py K1 K2 K3 [--fresh]
 
 **실제 마우스와 키보드가 움직인다. PC 앞의 사람이 허락했을 때만 돌린다.** 시험용 비서, 승인, 기록은 demo/windows/run.py 의
 것을 그대로 쓴다. K1 과 K2 는 지시서의 사용자 명령 1과 2, K3 은 돌릴 때마다 행사와 인원과 값이 바뀌는 문제다(H16).
@@ -8,6 +8,7 @@
 
 import random
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -121,7 +122,10 @@ if __name__ == "__main__":
     one = W.run
 
     def run(key, server, mode):  # noqa: ANN001, ANN201
+        since = (W.LOGS / "server.log").stat().st_size
         out = one(key, server, mode)
+        W.tidy(since)  # 촬영 때처럼 요청마다 창을 닫는다. 다음 요청은 저장된 파일을 여는 일부터 한다
+        time.sleep(2)
         if key == "K1" and (FOLDER / G.FIRST).exists():
             KEPT["sha"] = G.sha(FOLDER / G.FIRST)
         return out

@@ -13,7 +13,7 @@ from app.tools import registry
 from tests.test_hwp import NS, tc, write_hwpx
 
 TOOLS = Path(__file__).resolve().parents[2] / "demo/youtube/hancom"
-MINE = ["timeline", "captions", "grade", "shoot", "trial", "film", "run", "cut", "edit", "render"]
+MINE = ["timeline", "captions", "drive", "grade", "shoot", "trial", "film", "run", "cut", "edit", "render"]
 
 
 @pytest.fixture(scope="module")
@@ -22,13 +22,14 @@ def kit():
     path, before = list(sys.path), {n: sys.modules.pop(n, None) for n in MINE}
     sys.path.insert(0, str(TOOLS))
     import captions
+    import drive
     import grade
     import shoot
     import timeline
 
-    for m in (captions, grade, shoot, timeline):  # 이름이 같은 다른 시연 도구를 부르면 그쪽 비서가 켜진다
+    for m in (captions, drive, grade, shoot, timeline):  # 이름이 같은 다른 시연 도구를 부르면 그쪽 비서가 켜진다
         assert Path(m.__file__).parent == TOOLS
-    yield type("Kit", (), {"grade": grade, "timeline": timeline, "captions": captions, "shoot": shoot})
+    yield type("Kit", (), dict(grade=grade, timeline=timeline, captions=captions, shoot=shoot, drive=drive))
     sys.path[:] = path
     for n, m in before.items():
         sys.modules.pop(n, None)
@@ -207,3 +208,58 @@ def test_the_save_window_is_covered_except_the_file_name(kit, monkeypatch):
     assert cam.hide(2, "#32770", "hancom", box, []) == [[box, []]]
     assert cam.hide(3, "HwndWrapper[Hwp.exe;;1]", "hancom", box, []) == [[box, []]]
     assert cam.hide(4, "HwndWrapper[Hwp.exe;;1]", "hancom", box, []) == []
+
+
+# ── 드라이버 시험 ────────────────────────────────────────────
+
+
+class NoHost:
+    """창 하나가 열려 있는 가짜 제어 프로세스. 무엇을 시켰는지만 적는다."""
+
+    did: list[str] = []
+
+    def begin(self, **_):
+        pass
+
+    async def state(self, _turn):
+        self.did.append("보기")
+        return {"windows": [{"id": "w1"}]}
+
+    async def hancom(self, _turn, what, **_):
+        self.did.append(what)
+        return {}
+
+    async def act(self, _turn, verb, target):
+        self.did.append(f"{verb} {target}")
+
+    async def ready(self):
+        pass
+
+    async def close(self):
+        pass
+
+
+async def test_an_emergency_stop_ends_the_driver_test(kit, monkeypatch):
+    """사람이 비상 정지를 누르면 남은 시험을 하지 않고, 그 정지를 시험 도구가 풀지도 않는다."""
+    drive, did = kit.drive, []
+    monkeypatch.setattr(NoHost, "did", did)
+
+    async def stopped(_):
+        """멈춤"""
+        raise drive.UiError("EMERGENCY_STOP", "비상 정지")
+
+    async def next_one(_):
+        """다음 시험"""
+        did.append("h18")
+        return "했다"
+
+    monkeypatch.setattr(drive, "HostClient", NoHost)
+    monkeypatch.setattr(drive.Session, "h17", stopped)
+    monkeypatch.setattr(drive.Session, "h18", next_one)
+    rows = await drive.play(["h17", "h18"])
+    assert [r["id"] for r in rows] == ["H17"] and not did
+    assert not drive.pressed_by_us(rows)
+    # H18 은 스스로 누른 정지를 확인했을 때만 성공한다
+    assert drive.pressed_by_us(await drive.play(["h18"]))
+    # 끝까지 마쳤으면 쓰던 글을 저장하고 창을 닫는다. 남은 한글이 있으면 다음 시험이 시작하지 못한다
+    assert did == ["h18", "보기", "save", "close w1"]

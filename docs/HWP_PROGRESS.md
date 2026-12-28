@@ -8,7 +8,7 @@ Phase 5.3-HWP의 단계와 지금 상태입니다. 이어서 할 때는 [인수�
 |---|---|---|
 | 01 환경 분석 | 완료 | 아래 "환경" |
 | 02 한글 제어 구현 | 코드 완료. 실제 한글에서 고칠 것이 나올 수 있음 | `backend/app/host/hancom.py`, `backend/app/tools/hancom.py`, `backend/app/tools/hwpx.py` |
-| 03 모의 시험 | 완료 | `backend/tests/test_hancom.py`, `test_hwp.py`, `test_hancom_film.py` 58개. 기본 갈래 963개 통과(2026-12-28) |
+| 03 모의 시험 | 완료 | `backend/tests/test_hancom.py`, `test_hwp.py`, `test_hancom_film.py` 59개. 저장소 전체로는 1,063개 통과(2026-12-28) |
 | 04 실제 한글 제어 시험 | 도구(`drive.py`)만 만듦. PC 화면이 잠겨 있어 돌리지 못함 | |
 | 05 EXAONE 문서 작성 시험 | 도구(`trial.py`, `grade.py`)만 만듦 | |
 | 06 최종 촬영 | 도구(`shoot.py`)만 만듦. **녹화는 사용자 허락 뒤** | |

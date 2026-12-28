@@ -29,7 +29,7 @@ if ($Real) {
     if (-not (Confirm-Hands '시험용 새 문서로 한글을 움직여 봅니다. 3분쯤 걸립니다.')) { Write-Host '시작하지 않았습니다.'; exit 1 }
     & $python "$tools\drive.py"
 } else {
-    if (-not (Confirm-Hands 'K-EXAONE 에게 기획안 쓰기와 고치기를 맡깁니다. 서버가 붐비면 20분 넘게 걸릴 수 있습니다.')) { Write-Host '시작하지 않았습니다.'; exit 1 }
-    & $python "$tools\trial.py" K1 K2 --fresh
+    if (-not (Confirm-Hands 'K-EXAONE 에게 기획안 쓰기와 고치기, 무작위 행사 계획서 쓰기를 맡깁니다. 서버가 붐비면 30분 넘게 걸릴 수 있습니다.')) { Write-Host '시작하지 않았습니다.'; exit 1 }
+    & $python "$tools\trial.py" K1 K2 K3 --fresh
 }
 exit $LASTEXITCODE

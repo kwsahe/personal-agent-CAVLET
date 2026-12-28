@@ -77,6 +77,14 @@ class Session:
         blank = {"text": None, "replace_only": None, "size": None, "bold": None, "align": None, "delete": False}
         return await self.do("edit", changes=[blank | c for c in changes])
 
+    async def put_away(self) -> None:
+        """남은 한글을 닫는다. 켜져 있으면 다음 시험이 시작하지 못한다. 쓰던 글은 버리지 않고 새 이름으로 저장한다."""
+        if not (windows := (await self.state())["windows"]):
+            return
+        await self.do("save", path=str(self.folder / self.first.replace(".hwpx", "_정리.hwpx")), again=False)
+        self.turn += 1
+        await self.host.act(self.turn, "close", windows[0]["id"])
+
     # ── 차례로 이어지는 시험 ─────────────────────────────────
 
     async def h01(self) -> str:
@@ -270,16 +278,27 @@ async def play(names: list[str]) -> list[dict]:
             row["seconds"] = round(time.monotonic() - began, 1)
             out.append(row)
             print(f"{row['id']} {row['result']} {row['seconds']}초  {row['name']}: {row['detail']}", flush=True)
-            if row["result"] == "실패" and "USER_INPUT" in row["detail"]:
-                print("사용자가 PC를 쓰고 있어 멈춥니다.")
+            if row["result"] == "실패" and ("USER_INPUT" in row["detail"] or "EMERGENCY_STOP" in row["detail"]):
+                print("사용자가 PC를 쓰거나 비상 정지를 눌러 멈춥니다. 남은 시험은 돌리지 않았습니다.")
                 break
+        else:
+            try:
+                await s.put_away()
+            except UiError as e:
+                print(f"한글을 닫지 못했습니다({e.code}). 저장할지 보고 직접 닫아 주세요: {e}")
     finally:
         await s.host.close()
     return out
 
 
+def pressed_by_us(rows: list[dict]) -> bool:
+    """지금 걸린 비상 정지가 H18 이 스스로 누른 것인지. 아니면 사람이 누른 것이니 풀지 않는다."""
+    return any(r["id"] == "H18" and r["result"] == "성공" for r in rows)
+
+
 @W.only_one()
 def main(argv: list[str]) -> None:
+    rows: list[dict] = []
     names = [a.lower() for a in argv] or CHAIN
     W.prepare()
     win32.aware_of_dpi()
@@ -293,7 +312,7 @@ def main(argv: list[str]) -> None:
     finally:
         with session.write() as db:
             session.put_setting(db, "windows_control", None)
-            if "h18" in names:  # 이 시험이 스스로 누른 비상 정지만 푼다
+            if pressed_by_us(rows):
                 session.put_setting(db, "emergency_stop", False)
     path = LOGS / f"driver_{datetime.now():%Y%m%d_%H%M%S}.json"
     path.write_text(json.dumps(rows, ensure_ascii=False, indent=1), "utf-8")
