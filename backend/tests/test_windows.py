@@ -36,6 +36,7 @@ class FakePC:
 
     def __init__(self):
         self.alive, self.paused, self.proxy, self.model, self.visible = True, "", None, "", None
+        self.resumed = False
         self.apps, self.expr, self.shown, self.done = [], "", "0", False
         self.text, self.path, self.dirty, self.saving, self.name = "", None, False, False, ""
         self.n, self.shots, self.log = 0, [], []
@@ -44,15 +45,15 @@ class FakePC:
     def begin(self, *, visible, folder):
         if folder != getattr(self, "folder", None):  # 진짜처럼, 이어지지 않는 일의 창은 보이지 않는다
             self.apps = []
-        self.visible, self.paused, self.folder = visible, "", folder
+        self.visible, self.paused, self.resumed, self.folder = visible, "", False, folder
 
     async def ready(self):
         if self.paused:
             raise UiError("USER_INPUT", self.paused)
         return self
 
-    async def rest(self, text=""):
-        self.log.append(("rest", text))
+    async def rest(self, text="", resume=False):
+        self.log.append(("rest", text, resume))
 
     async def close(self):
         self.alive = False
@@ -426,7 +427,7 @@ async def test_calculator_task(pc):
     assert pc.visible is True and pc.model == "K-EXAONE 2.5"
     assert [x for x in pc.log if x[0] == "invoke"][-1] == ("invoke", "같음")
     assert ("tell", "계산기에서 누르기: 곱하기") in pc.log  # 상태 표시창에 지금 하는 일을 적는다
-    assert pc.log[-1] == ("rest", "")  # 끝나면 손을 뗀다
+    assert pc.log[-1] == ("rest", "", False)  # 끝나면 손을 뗀다
 
 
 async def test_pressing_without_equals_is_not_a_result(pc):
@@ -571,6 +572,43 @@ async def test_touching_the_mouse_while_the_model_thinks_also_pauses(pc):
     await drain(w)
     assert (get(tid).status, get(tid).error_code) == ("WAITING_USER", "USER_INPUT")
     assert not [x for x in pc.log if x[0] == "invoke"]
+    assert pc.log[-1] == ("rest", "키보드를 쓰셔서 멈췄습니다.", True)  # 상태 표시창에 ‘이어서 하기’가 뜬다
+
+
+async def test_the_button_on_the_status_window_resumes_the_work(pc):
+    tid = on_windows("계산기를 열고 1 더하기 2를 계산해줘.")
+    again = lambda r: press(r, "1", "더하기", "2", "같음")  # noqa: E731
+
+    def thinking(r):
+        pc.paused = "키보드를 쓰셔서 멈췄습니다."
+        return again(r)
+
+    opening = [use("desktop_launch_application", application="calculator")]
+    _, _, w = team([opening, thinking, [use("desktop_refresh_state")], again, "3입니다."])
+    await drain(w)
+    assert get(tid).error_code == "USER_INPUT"
+    with session.write() as s:
+        session.put_setting(s, "emergency_stop", True)
+    pc.resumed = True
+    await drain(w)  # 비상 정지는 이 단추로 풀리지 않는다
+    assert get(tid).error_code == "EMERGENCY_STOP" and not pc.resumed
+    with session.write() as s:
+        session.put_setting(s, "emergency_stop", False)
+        s.get_one(Task, tid).status, s.get_one(Task, tid).error_code = "WAITING_USER", "USER_INPUT"
+    pc.resumed = True
+    await drain(w)
+    assert get(tid).status == "COMPLETED", get(tid).status_detail
+
+
+async def test_a_question_is_not_answered_by_the_resume_button(pc):
+    """답이나 승인이 필요한 일은 비서 화면에서 내용을 보고 정한다."""
+    tid = on_windows("메모장에 적어줘.")
+    _, _, w = team([[use("ask_user", question="무엇을 적을까요?")], "끝"])
+    await drain(w)
+    assert get(tid).status == "WAITING_USER" and pc.log[-1][0] == "rest" and pc.log[-1][2] is False
+    pc.resumed = True
+    await drain(w)
+    assert get(tid).status == "WAITING_USER"
 
 
 def test_the_hotkey_stops_the_whole_app(env):

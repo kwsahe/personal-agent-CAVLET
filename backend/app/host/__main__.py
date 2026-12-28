@@ -49,7 +49,11 @@ class Service:
     def __init__(self) -> None:
         self.guard = Guard(on_change=self._changed)
         self.hand = Hand(self.guard, win32.RealDevice())
-        self.panel = Panel(lambda: self.guard.pause("button"), lambda: self.guard.stop("상태 표시창"))
+        self.panel = Panel(
+            lambda: self.guard.pause("button"),
+            lambda: self.guard.stop("상태 표시창"),
+            lambda: self.say(event="resume", why="상태 표시창"),  # 이어 갈지는 일꾼이 작업의 상태를 보고 정한다
+        )
         self.watch = win32.Watch(self.guard.user, lambda: self.guard.stop("Ctrl+Alt+F10"))
         self.requests: queue.Queue[dict[str, Any] | None] = queue.Queue()
         self.folder = Path()
@@ -73,7 +77,7 @@ class Service:
             why = "비상 정지했습니다. 비서 화면에서 해제하고 다시 켜야 이어서 할 수 있습니다."
             threading.Timer(LINGER, self.requests.put, [None]).start()  # 알리고 나서 끝낸다. 다시 켜면 새로 뜬다
         elif state == "paused":
-            why += " 비서 화면에서 ‘이어서 하기’를 눌러 주세요."
+            why += " 준비되면 ‘이어서 하기’를 눌러 주세요."
         self.panel.show(state, why)
 
     # ── 요청 ────────────────────────────────────────────────
@@ -85,7 +89,7 @@ class Service:
             if q["op"] == "disarm":
                 self.guard.disarm()
                 if q["text"] and self.guard.state == "idle":
-                    self.panel.show("idle", text=q["text"])
+                    self.panel.show("idle", text=q["text"], resume=q.get("resume", False))
                 self.say(id=q["id"], ok={})
             else:
                 self.requests.put(q)
