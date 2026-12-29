@@ -13,7 +13,10 @@ K-EXAONE이 계산기와 한컴오피스 한글로 기획안을 만드는 과정
 | `render.py` | 유튜브 영상, 쇼츠, 포트폴리오 영상, 재생하기 쉬운 원본을 만듦 | 아니요 |
 | `captions.py` | 영상 시간에 맞춰 자막, 해설 대본, 타임라인을 만듦 | 아니요 |
 | `validate.py`, `ocr.ps1` | 영상의 규격과 자막, 개인정보를 검사함 | 아니요 |
+| `adapter.py` | 이 기록을 [영상 템플릿](../templates/README.md)이 읽는 모양으로 옮김 | 아니요 |
 
 `demo/windows`와 `demo/exaone`의 도구를 다시 씁니다. 그쪽과 파일 이름이 같으면 다른 도구를 부를 수 있으니 새 파일의 이름은 겹치지 않게 짓습니다.
 
-결과물은 `demo/youtube/exaone-hwp`에 촬영한 날짜와 시각별로 쌓입니다. Git에 올리지 않습니다.
+`render.py`와 `captions.py`는 처음 형식(v1)의 영상을 만듭니다. 채널 디자인을 입힌 두 번째 형식(v2)은 [영상 템플릿](../templates/README.md)으로 만듭니다.
+
+결과물은 `demo/youtube/exaone-hwp`에 촬영한 날짜와 시각별로 쌓입니다. v2는 그 안의 `v2` 폴더에 있습니다. Git에 올리지 않습니다.

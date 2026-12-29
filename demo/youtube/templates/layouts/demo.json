@@ -1,0 +1,14 @@
+{
+  "size": [1920, 1080],
+  "seconds": [180, 240],
+  "safe": [60, 36, 1860, 1044],
+  "brand": {"at": [60, 34], "size": 32},
+  "progress": {"style": "steps", "box": [1000, 34, 860, 44]},
+  "title": {"box": [60, 926, 1020, 64], "size": 48, "weight": 800, "lines": 1, "align": "left"},
+  "screen": [60, 104, 1800, 800],
+  "status": {"box": [1100, 932, 760, 52], "size": 28},
+  "note": {"box": [60, 994, 1180, 50], "size": 32, "weight": 500, "lines": 1, "align": "left"},
+  "body": [60, 104, 1800, 800],
+  "clock": true,
+  "scale": 1.0
+}

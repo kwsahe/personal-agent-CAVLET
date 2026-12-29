@@ -1,0 +1,15 @@
+{
+  "size": [1920, 1080],
+  "seconds": [60, 90],
+  "safe": [60, 36, 1860, 1044],
+  "brand": {"at": [60, 34], "size": 36, "badge": false},
+  "progress": {"style": "steps", "box": [1000, 34, 860, 44]},
+  "title": {"box": [60, 926, 1280, 64], "size": 48, "weight": 800, "lines": 1, "align": "left"},
+  "screen": [60, 104, 1280, 800],
+  "side": [1364, 104, 496, 800],
+  "status": {"box": [1364, 932, 496, 52], "size": 28, "chips": "below"},
+  "note": {"box": [60, 994, 1280, 50], "size": 32, "weight": 500, "lines": 1, "align": "left"},
+  "body": [60, 104, 1800, 800],
+  "clock": true,
+  "scale": 1.0
+}
