@@ -210,12 +210,17 @@ def covered(show: Show) -> None:
 
 
 def guide(im: Image.Image, show: Show) -> Image.Image:
-    """휴대전화에서 보이는 크기로 줄이고 유튜브의 단추와 채널 이름이 가리는 자리를 겹친다. 확인용이다."""
+    """휴대전화에서 보이는 크기로 줄이고 유튜브의 자막, 단추, 채널 이름이 가리는 자리를 겹친다. 확인용이다.
+
+    유튜브 자막은 맨 위에 나온다. 2026-12-29에 모바일 웹의 재생 화면에서 재니 두 줄일 때 위 125픽셀까지 왔다.
+    """
     small = im.resize((360, 640), Image.Resampling.LANCZOS).convert("RGBA")
     over = Image.new("RGBA", small.size)
     d, f = ImageDraw.Draw(over), Pen(show.theme, show.layouts["shorts"]).font(12, 500)
     d.rectangle((0, 500, 360, 640), fill=(255, 0, 80, 60))
     d.rectangle((302, 250, 360, 500), fill=(255, 0, 80, 60))
+    d.rectangle((0, 0, 360, 42), fill=(255, 0, 80, 60))
+    d.text((180, 21), "유튜브 자막이 놓이는 자리입니다", font=f, fill="white", anchor="mm")
     for i, name in enumerate(("좋아요", "싫어요", "댓글", "공유")):
         d.ellipse((316, 262 + i * 58, 346, 292 + i * 58), fill=(255, 255, 255, 150))
         d.text((331, 300 + i * 58), name, font=f, fill="white", anchor="mm")

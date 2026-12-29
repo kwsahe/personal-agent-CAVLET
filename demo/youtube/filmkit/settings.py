@@ -217,6 +217,15 @@ class RowTag(Strict):
     tone: Literal["accent", "planning", "good"] = "accent"
 
 
+class Spot(Strict):
+    """화면의 한 곳을 강조한다. box 는 원본 좌표다. app 의 창이 앞에 있을 때만 보인다."""
+
+    at: float  # 장면이 시작하고 몇 초 뒤부터
+    until: float
+    app: str  # 기록에 적힌 창의 이름
+    box: Box4
+
+
 class ScreenDemo(Shown):
     component: Literal["ScreenDemo"]
     take: str
@@ -227,6 +236,7 @@ class ScreenDemo(Shown):
     views: Annotated[list[View], Field(min_length=1)] = [View()]
     tech: list[str] = []
     tags: list[RowTag] = []
+    spots: list[Spot] = []
     aside: str = ""  # 옆에 모델이 보낸 값을 크게 보인다. 여기에는 그 제목을 적는다
 
 
@@ -345,6 +355,14 @@ class Tech(Strict):
     own: bool = False
 
 
+class Voice(Strict):
+    """해설 목소리. 음성은 이 도구가 만들지 않는다. voice.py 가 문장을 적어 주면 밖의 음성 도구가 만든다."""
+
+    notice: str  # 설명란에 적는 말. AI 음성이라는 것을 밝힌다
+    tool: dict[str, Any] = {}  # 음성 도구에 그대로 넘기는 값
+    fastest: Annotated[float, Field(ge=1, le=1.3)] = 1.12  # 자리가 모자랄 때 어디까지 빠르게 할지
+
+
 class Episode(Strict):
     name: str
     output: Annotated[str, Field(pattern=r"^[A-Za-z0-9_]+$")]
@@ -358,6 +376,8 @@ class Episode(Strict):
     theme: str = "cavalier"
     tech: dict[str, Tech] = {}
     notices: list[str] = []  # 설명란에 남기는 안내
+    voices: dict[Annotated[str, Field(pattern=r"^\w+$")], Voice] = {}
+    aloud: dict[str, str] = {}  # 소리 내어 읽을 때만 바꾸는 말. 화면의 자막은 그대로다
     films: dict[Literal["shorts", "demo", "portfolio"], Film]
 
 

@@ -100,7 +100,7 @@ class CursorHighlight:
         still = next((n * 0.1 for n in range(1, 10) if rec.cursor(t - n * 0.1 * speed) != here), cls.REST)
         if still >= cls.REST and not rec.clicked(t, cls.REST * speed):
             return
-        r = max(22, round(26 * k))
+        r = max(22, min(48, round(26 * k)))  # 크게 확대해도 글자를 덮지 않게 한다
         x, y = place(*here)
         pen.put(im, pen.disc(r, pen.c.accent, alpha=0.34), (x - r, y - r), min(1.0, (cls.REST - still) / 0.3 + 0.2))
 
@@ -362,6 +362,7 @@ class Footage(Stage):
             k = w / (rect[2] - rect[0])
             place = lambda x, y: ((x - rect[0]) * k, (y - rect[1]) * k)  # noqa: E731
             self.cells(out, t, place, k)
+            self.spotted(out, rec, t, i / FPS, place, k)
             if run.kind == "hold" and (tags := getattr(self.spec, "tags", [])):
                 self.tagged(out, t, tags, (t - run.a), place, k)
             self.veiled(out, rec, t, rect, k)
@@ -387,6 +388,13 @@ class Footage(Stage):
                 px, py = place(x, y)
                 box = round(px), round(py), round(w * k), round(h * k)
                 self.pen.mark(out, box, *((0.75, "#F0A800", 4) if now else (0.45, self.pen.c.accent, 3)))
+
+    def spotted(self, out: Image.Image, rec: Recording, t: float, sec: float, place: Any, k: float) -> None:
+        front = rec.window(t)
+        for s in getattr(self.spec, "spots", []):
+            if s.at <= sec < s.until and front and front[0] == s.app:
+                (x, y), (_, _, w, h) = place(*s.box[:2]), s.box
+                self.pen.mark(out, (round(x), round(y), round(w * k), round(h * k)), 0.9, self.pen.c.accent, 5)
 
     def tagged(self, out: Image.Image, t: float, tags: list[RowTag], sec: float, place: Any, k: float) -> None:
         """표의 줄 묶음에 이름표. 편집하며 붙인 것임이 보이게 문서에 없는 색과 모양을 쓴다."""

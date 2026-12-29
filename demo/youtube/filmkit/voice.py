@@ -1,0 +1,182 @@
+# ruff: noqa: E501 (명령과 안내 문구는 한 줄로 둔다)
+"""해설 음성을 영상에 얹는다. 음성은 여기서 만들지 않는다.
+
+python voice.py exaone_hwp --target demo --voice 내목소리 --write   읽을 문장을 script.json 에 적는다
+(밖의 음성 도구로 그 폴더의 audio/<번호>.wav 또는 .flac 을 만든다)
+python voice.py exaone_hwp --target demo --voice 내목소리           영상에 얹고 자막을 음성에 맞춘다
+"""
+
+import argparse
+import filecmp
+import json
+import subprocess
+import sys
+import wave
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from filmkit import board as B  # noqa: E402
+from filmkit import make as M  # noqa: E402
+from filmkit.settings import Bad, Show  # noqa: E402
+
+
+def aloud(show: Show, text: str) -> str:
+    """소리 내어 읽을 글. 긴 말부터 바꾼다."""
+    for word in sorted(show.episode.aloud, key=len, reverse=True):
+        text = text.replace(word, show.episode.aloud[word])
+    return text
+
+
+def folder(show: Show, target: str, voice: str) -> Path:
+    if voice not in show.episode.voices:
+        raise Bad(f"voices 에 없는 목소리입니다: {voice} (있는 것: {', '.join(show.episode.voices) or '없음'})")
+    return show.out / "voice" / f"{target}_{voice}"
+
+
+def write(show: Show, sheet: B.Sheet, voice: str) -> Path:
+    lines = [x for s in sheet.shots for x in s.lines]
+    where = folder(show, sheet.target, voice)
+    where.mkdir(parents=True, exist_ok=True)
+    rows = [{"id": f"{n:02d}", "text": aloud(show, t), "caption": t} for n, (_, _, t) in enumerate(lines, 1)]
+    p = where / "script.json"
+    p.write_text(json.dumps(show.episode.voices[voice].tool | {"lines": rows}, ensure_ascii=False, indent=1), "utf-8")
+    return p
+
+
+Placed = tuple[float, float, float, str]  # 시작, 끝, 빠르기, 자막
+PAUSE = 0.22  # 한 장면 안에서 문장 사이의 쉼
+SPILL = 0.1  # 마지막 말끝이 다음 장면으로 넘어가도 되는 만큼
+
+
+def place(sheet: B.Sheet, long: list[float], fastest: float) -> list[Placed]:
+    """실제 음성의 길이로 문장마다 읽을 때를 정한다. 넘치는 장면만 조금 빠르게 읽고, 그래도 넘치면 알린다."""
+    out: list[Placed] = []
+    for s in sheet.shots:
+        begin, end = s.start / B.FPS, s.end / B.FPS + SPILL
+        took = long[len(out) : len(out) + len(s.lines)]
+        rows: list[Placed] = []
+        for step in range(round((fastest - 1) * 50) + 1):
+            tempo, t, rows = 1 + step / 50, begin + 0.15, []
+            for said, d, (_, _, text) in zip(s.spec.say, took, s.lines, strict=True):
+                t = max(t, begin + (0 if isinstance(said, str) else said[0]))
+                rows.append((round(t, 3), round(t + d / tempo, 3), round(tempo, 2), text))
+                t += d / tempo + PAUSE
+            if not rows or rows[-1][1] <= end:
+                break
+        else:
+            need = rows[-1][1] - begin - SPILL
+            raise Bad(
+                f"{sheet.target} {s.id}: 음성이 장면보다 {rows[-1][1] - end:.1f}초 깁니다. seconds 를 {need:.1f} 이상으로 늘리거나 문장을 줄여 주세요."
+            )
+        out += rows
+    return out
+
+
+def ff(*args: object, cwd: Path | None = None) -> str:
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-y", *map(str, args)], cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace")  # fmt: skip
+    if r.returncode:
+        raise Bad("음성을 다루다 멈췄습니다: " + r.stderr.strip()[-300:])
+    return r.stderr
+
+
+def loud(p: Path, extra: str = "") -> dict[str, float]:
+    log = ff("-i", p, "-af", f"loudnorm=I=-14:TP=-1.5:LRA=11{extra}:print_format=json", "-f", "null", "-")
+    return {k: float(v) for k, v in json.loads(log[log.rindex("{") : log.rindex("}") + 1]).items() if k != "normalization_type"}  # fmt: skip
+
+
+def picture(p: Path) -> str:
+    """그림 흐름의 지문. 음성을 얹어도 그림이 그대로인지 본다."""
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(p), "-map", "0:v", "-c", "copy", "-f", "md5", "-"], check=True, capture_output=True, text=True)  # fmt: skip
+    return r.stdout.strip()
+
+
+def build(show: Show, sheet: B.Sheet, voice: str) -> tuple[Path, list[tuple[str, str, str]]]:
+    film, where = M.names(show, sheet), folder(show, sheet.target, voice)
+    lines = [t for s in sheet.shots for _, _, t in s.lines]
+    script = where / "script.json"
+    if not film.exists():
+        raise Bad(f"먼저 영상을 만들어 주세요: {film.name}")
+    if not script.exists():
+        raise Bad("먼저 --write 로 읽을 문장을 적고 음성을 만들어 주세요.")
+    if [x["caption"] for x in json.loads(script.read_text("utf-8"))["lines"]] != lines:
+        raise Bad("음성을 만든 뒤에 해설 문장이 바뀌었습니다. --write 로 다시 적고 음성을 다시 만들어 주세요.")
+    cut = where / "cut"
+    cut.mkdir(exist_ok=True)
+    long = []
+    quiet = "silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.03"
+    for n in range(1, len(lines) + 1):
+        raw = next((p for e in ("wav", "flac") if (p := where / f"audio/{n:02d}.{e}").exists()), None)
+        if not raw:
+            raise Bad(f"{n}번 문장의 음성이 없습니다: {where / 'audio'}")
+        out = cut / f"{n:02d}.wav"
+        ff("-i", raw, "-af", f"{quiet},areverse,{quiet},areverse,aresample=48000", "-ac", "1", out)
+        with wave.open(str(out)) as w:
+            long.append(w.getnframes() / w.getframerate())
+    rows = place(sheet, long, show.episode.voices[voice].fastest)
+    parts = [f"[{i}]atempo={k},adelay={round(a * 1000)}:all=1[a{i}]" for i, (a, _, k, _) in enumerate(rows)]
+    names = "".join(f"[a{i}]" for i in range(len(rows)))
+    graph = ";".join([*parts, f"{names}amix=inputs={len(rows)}:normalize=0,apad,atrim=end={sheet.seconds}"])
+    ff(
+        *(x for n in range(1, len(rows) + 1) for x in ("-i", f"{n:02d}.wav")),
+        "-filter_complex",
+        graph,
+        "../mix.wav",
+        cwd=cut,
+    )
+    m = loud(where / "mix.wav")
+    even = "loudnorm=I=-14:TP=-1.5:LRA=11:linear=true:" + ":".join(f"measured_{k}={m[f'input_{v}']}" for k, v in (("I", "i"), ("TP", "tp"), ("LRA", "lra"), ("thresh", "thresh"))) + f":offset={m['target_offset']}"  # fmt: skip
+    out = film.with_name(f"{film.stem}_{voice}.mp4")
+    tmp = out.with_name(out.stem + ".part.mp4")
+    ff("-i", film, "-i", where / "mix.wav", "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-af", f"{even},aresample=48000", "-ac", "2", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", tmp)  # fmt: skip
+    if not (out.exists() and filecmp.cmp(tmp, out, shallow=False)):  # 똑같으면 보관본을 늘리지 않는다
+        M.keep(out)
+    tmp.replace(out)
+    said = [f"{i}\n{B.clock(a)} --> {B.clock(b)}\n{t}\n" for i, (a, b, _, t) in enumerate(rows, 1)]
+    out.with_suffix(".srt").write_text("\n".join(said), "utf-8")
+    about = B.description(show, sheet).replace(
+        "알려 드립니다\n", f"알려 드립니다\n- {show.episode.voices[voice].notice}\n", 1
+    )
+    out.with_name(out.stem + "_설명란.txt").write_text(about, "utf-8")
+    return out, look(film, out, sheet, rows)
+
+
+def look(film: Path, out: Path, sheet: B.Sheet, rows: list[Placed]) -> list[tuple[str, str, str]]:
+    ok = lambda good: "통과" if good else "확인 필요"  # noqa: E731
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,duration", "-of", "json", str(out)], check=True, capture_output=True, text=True)  # fmt: skip
+    kinds = {s["codec_name"]: float(s["duration"]) for s in json.loads(r.stdout)["streams"]}
+    level = loud(out)
+    over = [a for a, b in zip(rows, rows[1:]) if a[1] > b[0] + 0.001]  # noqa: B905
+    fast = max(k for _, _, k, _ in rows)
+    return [
+        (ok(picture(film) == picture(out)), "그림이 소리 없는 영상과 같음", "그림 흐름의 지문을 견줌"),
+        (ok("aac" in kinds and abs(kinds["aac"] - sheet.seconds) < 0.1), "음성의 길이", f"{kinds.get('aac', 0):.1f}초 / 영상 {sheet.seconds:.1f}초"),
+        (ok(abs(level["input_i"] + 14) <= 1.5 and level["input_tp"] <= -0.9), "소리 크기", f"{level['input_i']:.1f} LUFS, 가장 큰 곳 {level['input_tp']:.1f} dB"),
+        (ok(not over), "문장끼리 겹치지 않음", f"{len(rows)}문장, 겹친 곳 {len(over)}"),
+        ("통과", "빠르게 읽은 정도", f"가장 빠른 곳 {fast:g}배"),
+    ]  # fmt: skip
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description="해설 음성을 영상에 얹습니다.")
+    ap.add_argument("episode")
+    ap.add_argument("--target", required=True, choices=M.TARGETS)
+    ap.add_argument("--voice", required=True)
+    ap.add_argument("--write", action="store_true", help="읽을 문장만 적습니다")
+    a = ap.parse_args(argv)
+    show = Show(a.episode)
+    sheet = B.sheet(show, a.target)
+    if a.write:
+        print("적었습니다:", write(show, sheet, a.voice))
+        return 0
+    out, rows = build(show, sheet, a.voice)
+    print("완성:", out)
+    for r in rows:
+        print("  ", "  ".join(r))
+    return 0 if all(r[0] == "통과" for r in rows) else 1
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Bad as e:
+        sys.exit(str(e))

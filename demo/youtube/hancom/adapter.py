@@ -187,6 +187,7 @@ def fields(takes: dict[str, T.Take], marks: dict[str, list]) -> dict[str, str]:
         for k in a.keys() & b.keys():
             up = b[k][1] - a[k][1]
             out[f"diff.{k}"] = f"+{short(up)}" if up > 0 else f"-{short(-up)}" if up else "그대로"
+            out[f"diff.{k}.short"] = short(abs(up))
         if up := [re.sub(r"\D", "", out.get(f"{n}.people", "")) for n in list(takes)[:2]]:
             if all(up):
                 out["diff.people"] = f"{int(up[1]) - int(up[0])}명"

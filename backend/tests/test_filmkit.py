@@ -11,7 +11,7 @@ import pytest
 from PIL import Image
 
 HOME = Path(__file__).resolve().parents[2] / "demo/youtube"
-NAMES = ["record", "settings", "board", "pen", "parts", "make", "check", "sample"]
+NAMES = ["record", "settings", "board", "pen", "parts", "make", "check", "sample", "voice"]
 MINE = ["filmkit", *(f"filmkit.{n}" for n in NAMES), "validate", "verify", "timeline", "captions", "run", "cut", "edit"]
 
 
@@ -232,6 +232,34 @@ def test_what_is_being_worked_on_stays_clear_of_the_shorts_buttons(kit, episode)
     first, last = (left + (x - x0) * wide / (x1 - x0) for x in (kit.sample.XS[0], kit.sample.XS[-1]))
     assert layout.screen[0] <= first and last <= layout.safe[2]
     one.close()
+
+
+def test_the_words_on_a_short_stay_clear_of_the_youtube_captions(kit, episode):
+    """유튜브 자막은 맨 위에 두 줄이면 125까지 온다(2026-12-29 실제 재생 화면에서 잼). 글은 그 아래, 단추의 왼쪽에 둔다."""
+    layout = kit.settings.Show(episode()).layouts["shorts"]
+    left, top, right, low = layout.safe
+    assert top >= 125 + 50
+    for box in (layout.progress.box, layout.title.box, layout.status.box, layout.note.box, layout.body):
+        assert left <= box[0] and top <= box[1] and box[0] + box[2] <= right and box[1] + box[3] <= low
+    assert layout.brand.at[1] >= top
+
+
+def test_a_place_is_marked_only_while_its_window_is_in_front(kit, episode):
+    """저장 창이 닫힌 뒤에도 파일 이름에 표시가 남으면 없는 화면을 가리키게 된다."""
+
+    def marked(app):
+        spot = {"at": 0, "until": 9, "app": app, "box": [900, 500, 120, 60]}
+        show = kit.settings.Show(episode(lambda d: scene(d, "shorts", "save").update(spots=[spot])))
+        sheet = kit.board.sheet(show, "shorts")
+        shot = next(s for s in sheet.shots if s.id == "save")
+        one = kit.parts.stage(kit.pen.Pen(show.theme, show.layouts["shorts"]), show, sheet, shot)
+        im = one.picture(10).tobytes()
+        front = show.material.takes["first"].window(one.run_at(10)[1])[0]
+        one.close()
+        return im, front
+
+    plain, front = marked("다른 창")
+    assert marked(front)[0] != plain
 
 
 def test_the_table_and_the_cell_being_typed_come_from_the_record(kit, episode):
@@ -474,6 +502,66 @@ def test_what_nobody_looked_at_is_not_called_passed(kit, episode):
     told = kit.check.report(show, sheet, [("통과", "규격", "h264 | mp4")])
     footage = [s for s in sheet.shots if s.runs]
     assert told.count("| 미확인 |") >= len(footage) and "h264 \\| mp4" in told
+
+
+def voiced(d):
+    d["voices"] = {"가상": {"notice": "가상 음성입니다.", "fastest": 1.1}}
+    d["aloud"] = {"합계 30": "합계 삼십"}
+
+
+def test_the_voice_is_placed_inside_its_scene_or_refused(kit, episode):
+    sheet = kit.board.sheet(kit.settings.Show(episode(voiced)), "shorts")
+    talk = [s for s in sheet.shots if s.lines]
+    room = [(s.end - s.start) / 30 for s in talk]
+    rows = kit.voice.place(sheet, [r - 0.2 for r in room], 1.1)
+    assert [r[3] for r in rows] == [t for s in talk for _, _, t in s.lines] and {r[2] for r in rows} <= {1.0, 1.02}
+    fast = kit.voice.place(sheet, [r * 1.05 for r in room], 1.1)  # 조금 넘치면 빠르게 읽어 맞춘다
+    for (a, b, tempo, _), s in zip(fast, talk, strict=True):
+        assert 1 < tempo <= 1.1 and s.start / 30 <= a and b <= s.end / 30 + 0.11
+    with pytest.raises(kit.settings.Bad, match="초 깁니다"):  # 더 넘치면 잘라 내지 않고 알린다
+        kit.voice.place(sheet, [r * 1.5 for r in room], 1.1)
+
+
+def test_only_what_is_read_aloud_is_changed(kit, episode):
+    show = kit.settings.Show(episode(voiced))
+    sheet = kit.board.sheet(show, "shorts")
+    rows = json.loads(kit.voice.write(show, sheet, "가상").read_text("utf-8"))["lines"]
+    assert [r["caption"] for r in rows] == [t for s in sheet.shots for _, _, t in s.lines]
+    assert kit.voice.aloud(show, "합계 30") == "합계 삼십"
+    with pytest.raises(kit.settings.Bad, match="없는 목소리"):
+        kit.voice.write(show, sheet, "모르는 목소리")
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg 가 없습니다")
+def test_the_voice_is_added_without_touching_the_picture(kit, episode):
+    show = kit.settings.Show(episode(voiced))
+    sheet = kit.board.sheet(show, "shorts")
+    film, where = kit.make.names(show, sheet), kit.voice.write(show, sheet, "가상").parent
+    film.parent.mkdir(parents=True, exist_ok=True)
+    run = lambda *a: subprocess.run(["ffmpeg", "-v", "error", "-y", *map(str, a)], check=True)  # noqa: E731
+    run("-f", "lavfi", "-i", f"color=navy:s=108x192:r=30:d={sheet.seconds}", "-pix_fmt", "yuv420p", film)
+    lines = [x for s in sheet.shots for x in s.lines]
+    (where / "audio").mkdir()
+    for n in range(1, len(lines) + 1):  # 앞뒤 0.5초는 조용하다. 잘라 내고 재야 한다
+        run("-f", "lavfi", "-i", "sine=f=300:d=1", "-af", "adelay=500,apad=pad_dur=0.5", where / f"audio/{n:02d}.wav")
+    out, rows = kit.voice.build(show, sheet, "가상")
+    assert all(r[0] == "통과" for r in rows), rows
+    assert out.name.endswith("_가상.mp4") and film.exists()
+    said = out.with_suffix(".srt").read_text("utf-8")
+    assert said.count("-->") == len(lines) and "가상 음성입니다." in out.with_name(out.stem + "_설명란.txt").read_text(
+        "utf-8"
+    )
+    first = said.splitlines()[1]
+    a, b = (
+        sum(float(x) * m for x, m in zip(t.replace(",", ".").split(":"), (3600, 60, 1), strict=True))
+        for t in first.split(" --> ")
+    )
+    assert b - a == pytest.approx(1.05, abs=0.12)
+    scene_script = json.loads((where / "script.json").read_text("utf-8"))
+    scene_script["lines"][0]["caption"] = "예전 문장"
+    (where / "script.json").write_text(json.dumps(scene_script), "utf-8")
+    with pytest.raises(kit.settings.Bad, match="해설 문장이 바뀌었습니다"):
+        kit.voice.build(show, sheet, "가상")
 
 
 def test_what_a_person_wrote_is_not_lost_when_checked_again(kit, episode, tmp_path):

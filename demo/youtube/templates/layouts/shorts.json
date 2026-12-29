@@ -1,14 +1,14 @@
 {
   "size": [1080, 1920],
   "seconds": [45, 55],
-  "safe": [64, 110, 907, 1498],
-  "brand": {"at": [64, 128], "size": 34},
-  "progress": {"style": "bar", "box": [64, 194, 843, 8]},
-  "title": {"box": [64, 226, 843, 206], "size": 78, "weight": 800, "lines": 2, "align": "center"},
-  "screen": [32, 456, 1016, 800],
+  "safe": [64, 190, 907, 1498],
+  "brand": {"at": [64, 192], "size": 34},
+  "progress": {"style": "bar", "box": [64, 252, 843, 8]},
+  "title": {"box": [64, 276, 843, 206], "size": 78, "weight": 800, "lines": 2, "align": "center"},
+  "screen": [32, 496, 1016, 764],
   "status": {"box": [64, 1276, 843, 56], "size": 30},
   "note": {"box": [64, 1350, 843, 144], "size": 50, "weight": 700, "lines": 2, "align": "center"},
-  "body": [64, 456, 843, 1030],
+  "body": [64, 496, 843, 990],
   "clock": false,
   "scale": 1.0
 }

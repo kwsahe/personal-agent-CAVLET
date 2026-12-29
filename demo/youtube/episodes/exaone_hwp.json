@@ -31,6 +31,24 @@
     "촬영한 뒤에 한글 수정 기능의 코드를 더 고쳤습니다. 영상은 고치기 전의 코드로 찍은 것입니다.",
     "개인이 만든 비상업 실험이며 LG AI연구원과 한글과컴퓨터의 공식 영상이 아닙니다."
   ],
+  "voices": {
+    "내목소리": {"notice": "해설은 제 목소리를 본떠 만든 AI 음성입니다."},
+    "제미나이": {
+      "notice": "해설은 구글 제미나이로 만든 AI 음성입니다. 음성을 만든 비용은 아래의 API 비용에 들어 있지 않습니다.",
+      "tool": {
+        "engine": "gemini-api",
+        "model": "gemini-2.5-pro-preview-tts",
+        "voice": "Charon",
+        "tempo": 1.05,
+        "prompt": "한국 유튜브 쇼츠 진행자처럼 또렷하고 생기 있게, 중요한 낱말에 힘을 주어 조금 빠르게 말하세요. 다음 문장만 한 글자도 바꾸지 말고 그대로 읽으세요:"
+      }
+    }
+  },
+  "aloud": {
+    "CAVLET": "캐블릿", "총예산": "총 예산", "Computer Use": "컴퓨터 유스", "LG": "엘지", "API": "에이피아이",
+    "10분 6초": "십 분 육 초", "10만": "십만", "6만": "육만", "69만": "육십구만", "85만": "팔십오만",
+    "20명": "스무 명", "50명": "오십 명", "비용은 0원": "비용은 영 원"
+  },
   "films": {
     "shorts": {
       "title": "국산 AI에게 마우스와 키보드를 줬습니다 | Computer Use 직접 개발 #shorts",
@@ -46,7 +64,7 @@
           "lead": "AI가 내 컴퓨터를 조작하는", "name": "Computer Use", "tail": "직접 만들었습니다",
           "sub": "국산 AI에게 마우스와 키보드를 줬습니다",
           "clips": [
-            {"take": "make", "pick": {"tool": "desktop_enter_keys", "nth": 1, "part": [0.46, 0.58]}, "seconds": 1.5, "views": [{"aim": [590, 674, 740, 444]}]},
+            {"take": "make", "pick": {"tool": "desktop_enter_keys", "nth": 1, "part": [0.46, 0.58]}, "seconds": 1.5, "views": [{"aim": "window"}]},
             {"take": "make", "pick": {"tool": "hancom_table", "part": [0.335, 0.53]}, "seconds": 1.7, "views": [{"aim": "caret", "width": 716}]}
           ],
           "say": ["컴퓨터를 쓰는 AI를 직접 만들었습니다."]
@@ -64,7 +82,7 @@
           "say": ["판단은 엑사원, 조작은 제가 만든 CAVLET이 합니다."]
         },
         {
-          "id": "ask", "component": "RequestCard", "seconds": 3.8, "take": "make",
+          "id": "ask", "component": "RequestCard", "seconds": 3.5, "take": "make",
           "title": "[[말로]] 업무를 맡겼습니다",
           "note": "계산부터 문서 저장까지 한 번에",
           "pick": ["대상으로", "총예산을", "직접 열어서", "기획안을"],
@@ -72,12 +90,13 @@
           "say": ["예산을 계산해 기획안을 써 달라고 했습니다."]
         },
         {
-          "id": "calc", "component": "ScreenDemo", "seconds": 5.6, "take": "make",
+          "id": "calc", "component": "ScreenDemo", "seconds": 6.2, "take": "make",
           "pick": {"tool": "desktop_enter_keys", "nth": 1}, "hold": 1.6,
-          "views": [{"aim": "window"}, {"at": 3.7, "aim": "display"}],
+          "views": [{"aim": "window"}],
+          "spots": [{"at": 3.7, "until": 9, "app": "calculator", "box": [1034, 428, 262, 78]}],
           "title": "[[계산기]] 단추를\n직접 누릅니다",
           "note": "누를 단추는 AI가 고르고 클릭은 CAVLET이 합니다",
-          "say": ["먼저 계산기를 켜고 마우스로 단추를 하나씩 누릅니다."]
+          "say": ["먼저 계산기를 켜고 마우스로 단추를 하나씩 누릅니다.", [3.75, "총예산은 {make.합계.short}입니다."]]
         },
         {
           "id": "open", "component": "ScreenDemo", "seconds": 2.4, "take": "make",
@@ -87,7 +106,7 @@
           "say": ["이번엔 한글을 엽니다."]
         },
         {
-          "id": "write", "component": "ScreenDemo", "seconds": 6.0, "take": "make",
+          "id": "write", "component": "ScreenDemo", "seconds": 5.0, "take": "make",
           "pick": {"tool": "hancom_write", "part": [0, 0.84]}, "hold": 0.2,
           "views": [{"aim": "window"}, {"at": 0.9, "aim": "caret", "width": 716}],
           "title": "제목부터 본문까지\n[[키보드]]로 씁니다",
@@ -111,9 +130,10 @@
           "say": ["정렬도 직접 맞춥니다."]
         },
         {
-          "id": "save", "component": "ScreenDemo", "seconds": 3.0, "take": "make",
-          "pick": {"tool": "hancom_save", "part": [0.3, 1]}, "speed": 1.5, "hold": 0.6,
-          "views": [{"aim": [560, 283, 610, 556]}, {"at": 2.06, "aim": "table", "cut": true}],
+          "id": "save", "component": "ScreenDemo", "seconds": 3.2, "take": "make",
+          "pick": {"tool": "hancom_save", "part": [0.55, 0.8183]}, "speed": 0.4, "hold": 0,
+          "views": [{"aim": [645, 498, 300, 226]}, {"at": 2.35, "aim": [560, 283, 610, 556]}],
+          "spots": [{"at": 1.07, "until": 9, "app": "hwp.exe", "box": [667, 599, 204, 26]}],
           "title": "[[한글 파일]]로 저장합니다",
           "note": "{make.file}",
           "say": ["그리고 한글 파일로 저장합니다."]
@@ -132,17 +152,18 @@
           "views": [{"aim": "table"}, {"at": 0.8, "aim": "changed"}],
           "title": "저장된 문서를 열어\n[[바뀐 칸]]만 고칩니다",
           "note": "새로 쓰지 않고 다섯 칸만 바꿨습니다",
-          "say": ["저장된 문서를 다시 열어 바뀐 칸만 찾아 고칩니다."]
+          "say": ["저장된 문서를 다시 열어 바뀐 칸만 찾아 고칩니다.", "모두 다섯 칸입니다."]
         },
         {
-          "id": "save2", "component": "ScreenDemo", "seconds": 2.4, "take": "edit",
-          "pick": {"tool": "hancom_save", "part": [0.42, 1]}, "speed": 1.5, "hold": 0.4,
-          "views": [{"aim": [560, 283, 610, 556]}, {"at": 1.59, "aim": "window", "cut": true}],
+          "id": "save2", "component": "ScreenDemo", "seconds": 2.9, "take": "edit",
+          "pick": {"tool": "hancom_save", "part": [0.55, 0.7911]}, "speed": 0.4, "hold": 0,
+          "views": [{"aim": [645, 485, 335, 252]}, {"at": 2.1, "aim": [560, 283, 610, 556]}],
+          "spots": [{"at": 0.76, "until": 9, "app": "hwp.exe", "box": [667, 599, 262, 26]}],
           "title": "원본은 그대로 두고\n[[수정본]]을 저장합니다",
-          "say": ["원본은 남겨 둡니다."]
+          "say": ["원본은 그대로 남겨 둡니다."]
         },
         {
-          "id": "compare", "component": "ResultComparison", "seconds": 4.2,
+          "id": "compare", "component": "ResultComparison", "seconds": 4.0,
           "before": "make", "before_at": {"event": "end", "from": -2.0, "to": 0},
           "after": "edit", "after_at": {"tool": "hancom_read", "nth": 0, "part": [0, 1]},
           "labels": ["{make.people}일 때", "{edit.people}으로 바뀐 뒤"],
@@ -152,7 +173,7 @@
           "say": ["총예산이 {make.합계.short}에서 {edit.합계.short}이 됐습니다."]
         },
         {
-          "id": "metrics", "component": "ExecutionMetrics", "seconds": 3.4,
+          "id": "metrics", "component": "ExecutionMetrics", "seconds": 3.2,
           "title": "[[실제로]] 걸린\n시간과 비용입니다",
           "note": "이번 시연 {all.tasks}을 합한 값입니다",
           "items": [
@@ -202,7 +223,7 @@
           "say": ["프로그램을 조작하는 기술."]
         },
         {
-          "id": "title", "component": "ComputerUseIntro", "seconds": 7.4,
+          "id": "title", "component": "ComputerUseIntro", "seconds": 7.6,
           "lead": "AI가 사람처럼 컴퓨터를 직접 조작하는 기술", "name": "Computer Use",
           "tail": "국산 AI로 직접 개발했습니다", "sub": "판단은 {model}, 조작은 직접 만든 CAVLET",
           "say": ["Computer Use라고 합니다.", "LG의 국산 AI 엑사원으로 이 기능을 직접 만들어 봤습니다."]
@@ -255,7 +276,7 @@
           "views": [{"aim": "window"}, {"at": 5.2, "aim": "display"}],
           "title": "잘못 넣은 식을 [[다시]] 눌렀습니다",
           "note": "다과비를 구하는 식의 인원이 틀려 한 번 더 계산했습니다",
-          "say": ["한 번에 맞히지는 못했습니다.", "인원을 잘못 넣은 식이 있어 다시 계산했고, 총예산은 {make.합계.short}입니다."]
+          "say": ["첫 계산은 틀렸습니다.", "인원을 잘못 넣은 식이 있어 다시 계산했고, 총예산은 {make.합계.short}입니다."]
         },
         {
           "id": "open", "component": "ScreenDemo", "seconds": 4.2, "take": "make", "step": "문서 작성", "chapter": "한글 문서 작성",
@@ -277,7 +298,7 @@
           ]
         },
         {
-          "id": "table", "component": "ScreenDemo", "seconds": 12.2, "take": "make", "step": "문서 작성", "marks": "cell",
+          "id": "table", "component": "ScreenDemo", "seconds": 12.9, "take": "make", "step": "문서 작성", "marks": "cell",
           "pick": {"tool": "hancom_table"}, "speed": 2, "hold": 4.8,
           "views": [
             {"aim": "caret", "width": 980},
@@ -303,12 +324,13 @@
           "say": ["기대 효과까지 이어서 씁니다."]
         },
         {
-          "id": "save", "component": "ScreenDemo", "seconds": 6.2, "take": "make", "step": "문서 작성",
-          "pick": {"tool": "hancom_save"}, "speed": 1, "hold": 1.2,
-          "views": [{"aim": "display"}, {"at": 0.53, "aim": [250, 428, 920, 408], "cut": true}, {"at": 4.53, "aim": "display", "cut": true}],
+          "id": "save", "component": "ScreenDemo", "seconds": 6.0, "take": "make", "step": "문서 작성",
+          "pick": {"tool": "hancom_save", "part": [0.315, 0.8182]}, "speed": 0.4, "hold": 0,
+          "views": [{"aim": "window"}, {"at": 3.1, "aim": [520, 520, 440, 195]}, {"at": 5.3, "aim": [250, 428, 920, 408]}],
+          "spots": [{"at": 3.87, "until": 9, "app": "hwp.exe", "box": [667, 599, 204, 26]}],
           "title": "[[HWPX 파일]]로 저장합니다",
           "note": "저장 창의 폴더 목록은 개인정보라 가렸습니다",
-          "say": ["다 쓴 문서를 한글 파일로 저장합니다.", "첫 번째 작업이 끝났습니다."]
+          "say": ["완성한 문서를 한글 파일로 저장합니다.", "첫 번째 작업이 끝났습니다."]
         },
         {
           "id": "ask2", "component": "RequestCard", "seconds": 7.2, "take": "edit", "step": "요청", "chapter": "두 번째 요청",
@@ -326,7 +348,7 @@
           "say": ["파일 탐색기에서 폴더를 열고, 아까 저장한 문서를 찾아 엽니다."]
         },
         {
-          "id": "wrong", "component": "ScreenDemo", "seconds": 7.8, "take": "edit", "step": "계산", "aside": "모델이 보낸 식", "chapter": "틀린 계산과 재계산",
+          "id": "wrong", "component": "ScreenDemo", "seconds": 8.2, "take": "edit", "step": "계산", "aside": "모델이 보낸 식", "chapter": "틀린 계산과 재계산",
           "pick": {"tool": "desktop_enter_keys", "nth": 0}, "hold": 2.6,
           "views": [{"aim": "window"}, {"at": 5.2, "aim": "display"}],
           "title": "첫 계산은 [[틀렸습니다]]",
@@ -339,7 +361,7 @@
           "views": [{"aim": "window"}, {"at": 6.8, "aim": "display"}],
           "title": "결과를 읽고 식을 [[나눠서]] 다시 계산합니다",
           "note": "교재비와 다과비를 따로 구한 뒤 더했습니다",
-          "say": ["결과를 읽은 엑사원은 식을 나눠서 다시 계산합니다.", "새 총예산은 {edit.합계.short}입니다."]
+          "say": ["결과를 읽은 엑사원은 식을 나눠서 다시 계산합니다.", "바뀐 총예산은 {edit.합계.short}입니다."]
         },
         {
           "id": "fixtext", "component": "ScreenDemo", "seconds": 5.8, "take": "edit", "step": "수정", "chapter": "기존 문서 수정",
@@ -363,12 +385,13 @@
           "views": [{"aim": "caret", "width": 980}],
           "title": "[[만족도 조사 계획]]을 더합니다",
           "note": "조사 시점, 대상, 문항, 결과 활용까지 새로 썼습니다",
-          "say": ["부탁한 만족도 조사 계획도 새 항목으로 덧붙입니다."]
+          "say": ["부탁한 만족도 조사 계획은 항목을 따로 만들어 덧붙입니다."]
         },
         {
-          "id": "save2", "component": "ScreenDemo", "seconds": 6.2, "take": "edit", "step": "수정",
-          "pick": {"tool": "hancom_save"}, "speed": 1, "hold": 1.2,
-          "views": [{"aim": "display"}, {"at": 0.5, "aim": [250, 428, 920, 408], "cut": true}, {"at": 4.43, "aim": "display", "cut": true}],
+          "id": "save2", "component": "ScreenDemo", "seconds": 5.8, "take": "edit", "step": "수정",
+          "pick": {"tool": "hancom_save", "part": [0.312, 0.7943]}, "speed": 0.4, "hold": 0,
+          "views": [{"aim": "window"}, {"at": 2.7, "aim": [520, 520, 480, 213]}, {"at": 5.0, "aim": [250, 428, 920, 408]}],
+          "spots": [{"at": 3.62, "until": 9, "app": "hwp.exe", "box": [667, 599, 262, 26]}],
           "title": "이름을 바꿔 [[수정본]]으로 저장합니다",
           "note": "{edit.file}",
           "say": ["새 이름으로 저장해서 원래 파일은 그대로 남겼습니다."]
@@ -392,10 +415,10 @@
           "items": [["교재비", "{diff.교재}"], ["다과비", "{diff.다과}"], ["강사비", "{diff.강사}"], ["대관료", "{diff.대관}"]],
           "title": "인원에 따라 달라지는 비용만 [[바뀌었습니다]]",
           "note": "노란 칸은 두 화면을 견줘 달라진 칸입니다",
-          "say": ["교재비가 {diff.교재}, 다과비가 {diff.다과} 늘었습니다.", "총예산은 {make.합계.short}에서 {edit.합계.short}이 됐습니다."]
+          "say": ["교재비가 {diff.교재.short}, 다과비가 {diff.다과.short} 늘었습니다.", "총예산은 {make.합계.short}에서 {edit.합계.short}이 됐습니다."]
         },
         {
-          "id": "metrics", "component": "ExecutionMetrics", "seconds": 8.6, "step": "결과",
+          "id": "metrics", "component": "ExecutionMetrics", "seconds": 9.0, "step": "결과",
           "title": "[[실제로]] 걸린 시간과 비용",
           "note": "영상 길이가 아니라 실행 기록에서 읽은 값입니다. 이번 시연 {all.tasks}에 한합니다",
           "items": [
@@ -460,7 +483,8 @@
           "id": "calc",
           "say": ["계산식은 모델이 적습니다.", "단추는 접근성 정보로 찾아 실제 마우스로 누릅니다."], "component": "ScreenDemo", "seconds": 7.8, "take": "make", "step": "계산",
           "pick": {"tool": "desktop_enter_keys", "nth": 1}, "plan": 1.2, "hold": 1.6,
-          "views": [{"aim": "window"}, {"at": 6.2, "aim": "display"}],
+          "views": [{"aim": "window"}],
+          "spots": [{"at": 6.2, "until": 9, "app": "calculator", "box": [1034, 428, 262, 78]}],
           "title": "모델이 식을 정하면 [[단추를 찾아]] 누릅니다",
           "note": "UI Automation으로 위치를 찾고 SendInput으로 클릭합니다",
           "tech": ["plan", "uia", "sendinput"]
@@ -485,9 +509,10 @@
         },
         {
           "id": "save",
-          "say": ["저장은 허용한 폴더 안에서만 됩니다."], "component": "ScreenDemo", "seconds": 3.4, "take": "make", "step": "문서 작성",
-          "pick": {"tool": "hancom_save"}, "hold": 0.6,
-          "views": [{"aim": "display"}, {"at": 0.26, "aim": [250, 262, 920, 574], "cut": true}, {"at": 2.26, "aim": "display", "cut": true}],
+          "say": ["저장은 허용한 폴더 안에서만 됩니다."], "component": "ScreenDemo", "seconds": 3.5, "take": "make", "step": "문서 작성",
+          "pick": {"tool": "hancom_save", "part": [0.52, 0.8135]}, "speed": 0.4, "hold": 0,
+          "views": [{"aim": [250, 262, 920, 574]}, {"at": 0.4, "aim": [560, 505, 360, 225]}, {"at": 2.6, "aim": [250, 262, 920, 574]}],
+          "spots": [{"at": 1.42, "until": 9, "app": "hwp.exe", "box": [667, 599, 204, 26]}],
           "title": "허용된 폴더에만 [[HWPX 저장]]",
           "note": "정해 둔 시험 폴더 밖에는 저장하지 못합니다",
           "tech": ["tools", "hand"]
@@ -512,9 +537,10 @@
         },
         {
           "id": "save2",
-          "say": ["원본은 두고 새 이름으로 저장합니다."], "component": "ScreenDemo", "seconds": 3.4, "take": "edit", "step": "수정",
-          "pick": {"tool": "hancom_save"}, "hold": 0.6,
-          "views": [{"aim": "display"}, {"at": 0.26, "aim": [250, 262, 920, 574], "cut": true}, {"at": 2.23, "aim": "display", "cut": true}],
+          "say": ["원본은 두고 새 이름으로 저장합니다."], "component": "ScreenDemo", "seconds": 3.3, "take": "edit", "step": "수정",
+          "pick": {"tool": "hancom_save", "part": [0.52, 0.7944]}, "speed": 0.4, "hold": 0,
+          "views": [{"aim": [250, 262, 920, 574]}, {"at": 0.4, "aim": [560, 490, 410, 256]}, {"at": 2.4, "aim": [250, 262, 920, 574]}],
+          "spots": [{"at": 1.12, "until": 9, "app": "hwp.exe", "box": [667, 599, 262, 26]}],
           "title": "원본을 보존하고 [[별도 저장]]",
           "note": "{edit.file}",
           "tech": ["tools", "hand"]
