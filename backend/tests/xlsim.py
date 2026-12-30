@@ -376,7 +376,11 @@ class Sim:
                 title
             )
             if operator:
-                self.rules.append((self.active, self.sel[0].address, _Rule(operator, [f.lstrip("=") for f in fields])))
+                fill, font = [("FFC7CE", "9C0006"), ("FFEB9C", "9C5700"), ("C6EFCE", "006100")][d["picks"][-1]]
+                look = {"fill": PatternFill(bgColor=fill), "font": Font(color=font)}
+                self.rules.append(
+                    (self.active, self.sel[0].address, _Rule(operator, [f.lstrip("=") for f in fields], **look))
+                )
         else:
             assert title == "Microsoft Excel", title
 

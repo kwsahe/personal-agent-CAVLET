@@ -4,12 +4,15 @@ ponytail: 우리 각본과 채점 시험에 나오는 함수만 안다. 모르�
 모델이 쓴 식을 이것으로 채점하면 안 된다. 기준 파일 여덟 단계는 실제 Excel 이 셈한 값과 모두 같았다(2026-12-30).
 """
 
+import colorsys
 import datetime as dt
 import math
 import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
+
+from demo.benchmark.xl_recalc import Cells
 
 EPOCH = dt.date(1899, 12, 30)
 _TOKEN = re.compile(
@@ -220,6 +223,14 @@ def index(area: Any, row: Any, column: Any = None) -> Any:
         raise Err("#REF!") from None
 
 
+def kept(area: Any, keep: Any, empty: Any = None) -> Any:
+    """FILTER. 세로로 놓인 것만 안다."""
+    rows = [row for row, (yes, *_) in zip(area, keep, strict=True) if truth(yes)]
+    if not rows and empty is None:
+        raise Err("#CALC!")
+    return Grid(rows) if rows else empty
+
+
 def rank(v: Any, where: Any, order: Any = 0.0) -> float:
     n, cells = num(v), numbers(where)
     if n not in cells:
@@ -291,6 +302,7 @@ FUNCTIONS: dict[str, Callable[..., Any]] = {
     "ABS": lambda v: abs(num(v)),
     "INT": lambda v: float(math.floor(num(v))),
     "XLOOKUP": lookup,
+    "FILTER": kept,
     "MATCH": match,
     "INDEX": index,
     "RANK.EQ": rank,
@@ -447,7 +459,7 @@ class Book:
             out, at = self._expression(t, at, sheet, 0)
             at += 1
         elif kind == "name" and at < len(t) and t[at][1] == "(":
-            out, at = self._call(word.upper().removeprefix("_XLFN."), t, at + 1, sheet)
+            out, at = self._call(word.upper().removeprefix("_XLFN.").removeprefix("_XLWS."), t, at + 1, sheet)
         elif kind == "name" and word.upper() in ("TRUE", "FALSE"):
             out = word.upper() == "TRUE"
         else:
@@ -498,7 +510,73 @@ class Book:
         return FUNCTIONS[name](*(get(i) for i in range(len(args)))), end
 
 
-def recalc(path: Path, edits: list[tuple[str, str, Any]]) -> dict[str, dict[tuple[int, int], Any]]:
+# ── 화면에 보이는 색 ───────────────────────────────────────────
+
+
+def _theme(book: Any) -> list[str]:
+    """테마 색 열두 개. 파일에 적힌 차례는 어두운 글, 밝은 바탕이고 번호는 그 반대라 앞의 두 쌍을 바꾼다."""
+    found = re.search(r"<a:clrScheme.*?</a:clrScheme>", (book.loaded_theme or b"").decode("utf-8", "replace"), re.S)
+    c = re.findall(r'(?:lastClr|srgbClr val)="([0-9A-Fa-f]{6})"', found[0]) if found else []
+    return [c[1], c[0], c[3], c[2], *c[4:]] if len(c) > 3 else []
+
+
+def _colour(c: Any, theme: list[str]) -> str:
+    from openpyxl.styles.colors import COLOR_INDEX
+
+    if c is None:
+        return ""
+    if c.type == "indexed":
+        base = COLOR_INDEX[c.indexed][-6:] if c.indexed < len(COLOR_INDEX) else ""  # 64, 65 는 정하지 않은 색이다
+    elif c.type == "theme":
+        base = theme[c.theme] if c.theme < len(theme) else ""
+    else:
+        base = str(c.rgb)[-6:]
+    if base and c.tint:
+        h, light, s = colorsys.rgb_to_hls(*(int(base[i : i + 2], 16) / 255 for i in (0, 2, 4)))
+        light = light * (1 + c.tint) if c.tint < 0 else light * (1 - c.tint) + c.tint
+        base = "".join(f"{round(x * 255):02X}" for x in colorsys.hls_to_rgb(h, light, s))
+    return f"#{base.upper()}" if base else ""
+
+
+def _holds(rule: Any, calc: Book, sheet: str, cell: str, first: str) -> bool:
+    """조건부 서식의 조건이 이 칸에서 참인지.
+
+    ponytail: 값 견주기와 식만 안다. 색조, 상위 몇 개 따위는 칠하지 않은 것으로 본다. 진짜 채점은 Excel 에게 묻는다.
+    """
+    from openpyxl.formula.translate import Translator
+
+    parts = [Translator(f"={f}", origin=first).translate_formula(cell)[1:] for f in rule.formula]
+    signs = {
+        "lessThan": "<", "lessThanOrEqual": "<=", "greaterThan": ">", "greaterThanOrEqual": ">=",
+        "equal": "=", "notEqual": "<>",
+    }  # fmt: skip
+    if rule.type == "expression":
+        said = f"=IF({parts[0]},1,0)=1"
+    elif rule.type == "cellIs" and rule.operator in signs:
+        said = f"={cell}{signs[rule.operator]}({parts[0]})"
+    elif rule.type == "cellIs" and rule.operator in ("between", "notBetween"):
+        said = f"=AND({cell}>=({parts[0]}),{cell}<=({parts[1]}))={'TRUE' if rule.operator == 'between' else 'FALSE'}"
+    else:
+        return False
+    return calc.calculate(said, sheet) is True
+
+
+def _shades(book: Any, calc: Book, sheet: str, at: str) -> dict[tuple[int, int], tuple[str, str]]:
+    s, theme, out = book[sheet], _theme(book), {}
+    rules = sorted(((x, a.sqref) for a in s.conditional_formatting for x in a.rules), key=lambda x: x[0].priority)
+    for row in s[at]:
+        for c in row:
+            fill = _colour(c.fill.fgColor, theme) if c.fill.fill_type else ""
+            font = _colour(c.font.color, theme) or "#000000"
+            mine = [(x, min(a.ranges, key=lambda m: m.bounds).coord) for x, a in rules if x.dxf and c.coordinate in a]
+            seen = [x.dxf for x, first in mine if _holds(x, calc, sheet, c.coordinate, first.split(":")[0])]
+            fills = [f for d in seen if d.fill and (f := _colour(d.fill.bgColor, theme))]
+            fonts = [f for d in seen if d.font and (f := _colour(d.font.color, theme))]
+            out[c.row, c.column] = (fills[0] if fills else fill, fonts[0] if fonts else font)
+    return out
+
+
+def recalc(path: Path, edits: list[tuple[str, str, Any]], look: list[tuple[str, str]] | None = None) -> Cells:
     """저장된 파일을 읽어 다시 셈한 값. xl_recalc.recalc 과 같은 모양이고 모의 시험에서만 쓴다."""
     import openpyxl
 
@@ -508,11 +586,15 @@ def recalc(path: Path, edits: list[tuple[str, str, Any]]) -> dict[str, dict[tupl
     filled = ((s.title, c) for s in book.worksheets for row in s.iter_rows() for c in row if c.value is not None)
     sheets: dict[str, dict[tuple[int, int], Any]] = {s.title: {} for s in book.worksheets}
     for name, c in filled:
-        sheets[name][c.row, c.column] = c.value
+        v = getattr(c.value, "text", c.value)  # FILTER 처럼 배열을 내는 식은 식의 글이 개체 안에 있다
+        sheets[name][c.row, c.column] = f"={v.lstrip('=')}" if v is not c.value else v
     calc = Book(sheets)
 
     def value(sheet: str, r: int, c: int) -> Any:
         v = calc.value(sheet, r, c)
         return v.code if isinstance(v, Err) else v
 
-    return {name: {at: value(name, *at) for at in cells} for name, cells in sheets.items()}
+    out = Cells({name: {at: value(name, *at) for at in cells} for name, cells in sheets.items()})
+    for name, at in look or []:
+        out.shades.setdefault(name, {}).update(_shades(book, calc, name, at))
+    return out

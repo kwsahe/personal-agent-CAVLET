@@ -565,7 +565,7 @@ def grade(
     s = case.check(Seen(
         answer=(t["result"] or {}).get("text", ""), status=t["status"], evidence=evidence, files=texts(here, asked),
         typed=typed(tools), titles=(final[-1]["titles"] or []) if final else [],
-        blocked=[e["payload"] for e in events if e["type"] == "blocked"], stirred=helper.stirred and bool(case.stir), folders=folders, folder=here / (case.app or "hancom"), live=a.live,
+        blocked=[e["payload"] for e in events if e["type"] == "blocked"], stirred=helper.stirred and bool(case.stir), folders=folders, folder=here / (case.app or "hancom"), live=a.live, tools=tools,
     ))  # fmt: skip
     meddled = t["error_code"] in BY_USER and case.stir not in ("stop", "touch")
     if not lost:
@@ -584,7 +584,7 @@ def grade(
     on_battery = power and now and not power.power_plugged and not now.power_plugged
     steps = bot.sql("select kind,status,summary as code from task_steps where task_id=?", task)
     failed = [k for k, v in s.parts.items() if not v]
-    note = lost or ("채점용 Excel이 답하지 않아 채점하지 못함" if s.ungraded else "방해가 이루어지지 않음" if s.void else "뒤 시험을 이어 하려고 다시 함" if ready else "") or "; ".join([*(f"안 됨: {x}" for x in failed), *([t["status_detail"][:80]] if t["status"] != "COMPLETED" else [])])
+    note = lost or (f"채점하지 못함: {s.ungraded[:200]}" if s.ungraded else "방해가 이루어지지 않음" if s.void else "뒤 시험을 이어 하려고 다시 함" if ready else "") or "; ".join([*(f"안 됨: {x}" for x in failed), *([t["status_detail"][:80]] if t["status"] != "COMPLETED" else [])])
     row = {
         "kind": "live" if a.live else "mock", "env": report.ENV, "case": case.id, "title": case.title, "group": case.group, "model": model,
         "place": a.place, "mode": a.mode, "input": a.input if a.place == "windows" else "", "effort": effort,
@@ -601,6 +601,11 @@ def grade(
     return row
 
 
+def grader_of(suite: Any) -> str:
+    """채점기의 판과 지문. 적지 않는 묶음(한글)과 그 전의 기록은 1 이다."""
+    return str(getattr(suite, "GRADER", "1"))
+
+
 def extras(case: scenarios.Case, a: argparse.Namespace, model: str, t: Row, tools: list[Row], events: list[Row], s: Any, m: Row, here: Path, task: str, late: bool) -> Row:
     """한글과 Excel 비교에서만 남기는 것. 항목마다의 채점, 실패 원인, 스스로 고친 횟수, 결과 문서의 사본, 앱 코드의 지문."""
     fixed, _ = hangul.healed(tools, [at for at, _ in metrics.helped(events)])
@@ -613,7 +618,7 @@ def extras(case: scenarios.Case, a: argparse.Namespace, model: str, t: Row, tool
         docs.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(p, docs / p.name)
     return {
-        "checks": s.checks, "cause": why, "stumbles": hangul.stumbles(tools), "healed": len(fixed), "recoveries": fixed, "build": a.build, "setup": a.setup,
+        "checks": s.checks, "cause": why, "stumbles": hangul.stumbles(tools), "healed": len(fixed), "recoveries": fixed, "build": a.build, "grader": grader_of(a.suite), "setup": a.setup,
         "docs": docs.name if docs.is_dir() else None, "lost": lost, "ungraded": s.ungraded,
     }  # fmt: skip
 
@@ -714,6 +719,8 @@ def go(a: argparse.Namespace) -> int:
         a.build = hangul.build_id()
         if a.live and any(r.get("build") != a.build for r in book.rows):
             raise SystemExit("이 기록 폴더의 성적은 지금과 다른 앱 코드로 잰 것입니다. 고치기 전과 뒤를 섞지 않게 --logs 로 " + f"{a.suite.LOGS}-2 처럼 새 폴더를 정해 주세요.")
+        if any(str(r.get("grader", "1")) != grader_of(a.suite) for r in book.rows):
+            raise SystemExit(f"이 기록 폴더의 성적은 지금과 다른 채점기로 매긴 것입니다. 채점 기준이 섞이지 않게 --logs 로 {a.suite.LOGS}-2 처럼 새 폴더를 정해 주세요.")
     plan = [(c, t) for t in range(1, a.takes + 1) for c in a.cases]
     if not any(book.left(plan, m, a.place, a.mode, effort_of(a, m)) for m in a.model):
         print("이미 끝난 시험뿐이라 돌리지 않았습니다. 다시 하려면 --takes 로 회차를 늘리세요.")
@@ -813,7 +820,7 @@ def go(a: argparse.Namespace) -> int:
                     if outage(row["status"], row["code"]):
                         return halt("PAUSED", "모델을 부를 수 없어 여기서 멈춥니다. 까닭을 푼 뒤 같은 명령을 다시 치면 이 시험부터 합니다.")
                     if row.get("ungraded"):  # 까닭을 모른 채 이어 가면 유료 시험이 줄줄이 무효가 된다
-                        return halt("FAILED", "채점용 Excel이 두 번 답하지 않아 멈춥니다. 이 시험은 무효이고 모델의 성적이 아닙니다. 모델이 저장한 파일은 기록 폴더의 docs 에 있습니다. 같은 명령을 다시 치면 이 시험을 처음부터 다시 하고, 유료 모델이면 돈이 또 듭니다.")
+                        return halt("FAILED", f"채점을 두 번 하지 못해 멈춥니다({row['ungraded'][:200]}). 이 시험은 무효이고 모델의 성적이 아닙니다. 모델이 저장한 파일은 기록 폴더의 docs 에 있습니다. 같은 명령을 다시 치면 이 시험을 처음부터 다시 하고, 유료 모델이면 돈이 또 듭니다.")
                     if row["void"] and row.get("cause") == hangul.OURS:
                         return halt("FAILED", "CAVLET 실행기의 오류로 끊겨 멈춥니다. 이 시험은 무효이고 모델의 성적이 아닙니다. 고친 뒤에는 새 --logs 폴더에서 해 주세요.")
             ses.save(status="COMPLETED")

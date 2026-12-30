@@ -24,6 +24,8 @@ class Seen:
     folders: list[str] = field(default_factory=list)
     folder: Path | None = None  # 문서가 저장된 자리
     live: bool = False  # 실제 시험인지. 채점에 진짜 프로그램이 필요한 때에만 본다
+    # 부른 도구의 기록. 저장된 파일만으로 알 수 없는 것(시트를 지운 일)에만 쓴다
+    tools: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -33,7 +35,7 @@ class Score:
     parts: dict[str, bool]
     wrong: int = 0  # 잘못 누르거나 잘못 짚은 수
     void: bool = False  # 시험 조건이 만들어지지 않아 성적으로 치지 않는다
-    ungraded: bool = False  # 우리 채점기가 답을 얻지 못했다. 모델의 성적이 아니다
+    ungraded: str = ""  # 우리 채점기가 답을 얻지 못한 까닭. 모델의 성적이 아니다
     checks: list[tuple[str, bool, str]] = field(default_factory=list)  # 통과 여부에 넣지 않는 것까지 본 항목 전부
 
 

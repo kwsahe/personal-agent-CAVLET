@@ -9,7 +9,6 @@
 - T 로 시작하면 예비 시험: 축소 자료(정상 거래 60건)로 하는 독립 과제. 본시험의 성적에 넣지 않는다.
 """
 
-import contextlib
 import re
 from functools import cache
 from pathlib import Path
@@ -22,6 +21,7 @@ from demo.benchmark.verifier import Score, Seen
 
 # 비교 실행기(run.py)가 묶음마다 다르게 쓰는 것. hangul.py 에도 같은 이름이 있다
 SUBJECT, APP, FILES, LOGS, REPORT = "Excel", "excel", "*.xlsx", "excel", "xl_report.py"
+GRADER = G.fingerprint()  # 이 채점기로 매긴 성적끼리만 견준다
 MODELS = hangul.MODELS
 SETS = {"E": ("엑셀", "본시험"), "F": ("엑셀연속", "본시험"), "T": ("엑셀예비", "축소")}  # 앞 글자 → (묶음, 자료의 크기)
 NAMES = {
@@ -111,6 +111,17 @@ def verdict(checks: list[G.Check]) -> Score:
     return Score(all(parts.values()), sum(parts.values()) / len(parts), parts, checks=checks)
 
 
+def gone(tools: list[dict[str, Any]], given: str) -> set[str]:
+    """작업 기록에서 본, 모델이 지운 시트. 받은 파일을 다시 열었으면 그 앞에서 지운 것은 되돌아온 것이다."""
+    out: set[str] = set()
+    for t in tools:
+        if t["status"] == "DONE" and t["tool"] == "excel_open" and t["args"].get("name") == given:
+            out.clear()
+        elif t["status"] == "DONE" and t["tool"] == "excel_sheet" and t["args"].get("do") == "delete":
+            out.add(str(t["args"].get("name")))
+    return out
+
+
 def question(cid: str, take: int) -> dict[str, Any]:
     """Case 에 넣을 것. data 는 채점과 모의 각본에만 쓴다.
 
@@ -123,10 +134,13 @@ def question(cid: str, take: int) -> dict[str, Any]:
     def check(s: Seen) -> Score:
         assert s.folder
         was = next((e.get("sha256", {}).get(given) for e in s.evidence if e.get("kind") == "given"), None)
+        why, removed = "", gone(s.tools, given)
         for _ in range(2):  # 채점용 Excel 이 한 번 답하지 않으면 새로 켜서 다시 묻는다
-            with contextlib.suppress(G.NoAnswer):
-                return verdict(G.grade(f"E{n}", d, s.folder, saved, given, was, recalc_with(s.live)))
-        return Score(False, 0.0, {}, void=True, ungraded=True)
+            try:
+                return verdict(G.grade(f"E{n}", d, s.folder, saved, given, was, recalc_with(s.live), removed))
+            except G.NoAnswer as e:
+                why = re.sub(r"[A-Za-z]:[\\/][^'\"\n]*", "(경로)", str(e)) or "까닭을 알 수 없음"
+        return Score(False, 0.0, {}, void=True, ungraded=why)
 
     more: dict[str, Any] = {"after": AFTER[cid]} if cid in AFTER else {"base": f"{SETS[kind][1]}_{take}회차/{given}"}
     return {"goal": ask(n, len(d.added)), "check": check, "data": {"file": saved, "given": given, "size": SETS[kind][1]}, "approve": rf"^{re.escape(saved)}$", **more}
@@ -151,10 +165,11 @@ def cause(status: str, code: str | None, parts: dict[str, bool], tools: list[dic
     _, broken = hangul.healed(tools)
     last = hangul.kind(list(broken.values())[-1]) if broken else ""
     missing = {name for name, ok in parts.items() if not ok}
-    if "파일: 저장된 통합 문서가 열림" in missing:
+    if G.SAVED in missing:
         return hangul.SAVE if any(t["tool"] == "excel_save" for t in tools) else hangul.THINK
     if last == hangul.OPERATE:  # 끝내 누르지 못한 일이 있다. 모델의 판단 탓으로 돌리지 않는다
         return last
-    # 표와 식은 만들었는데 값이 틀렸으면 계산, 하라고 한 것을 빠뜨렸으면 판단
-    return hangul.COUNT if missing and not any("식" in n or "차트" in n or "서식" in n for n in missing) else hangul.THINK
+    # 표와 식은 만들었는데 값이 틀렸으면 계산, 하라고 한 것을 빠뜨렸으면 판단. 앞말 ‘수식:’은 갈래의 이름이라 빼고 본다
+    skipped = re.compile("식|차트|표시|고쳐 씀|그대로|남김|바꾸면")
+    return hangul.COUNT if missing and not any(skipped.search(n.split(":")[-1]) for n in missing) else hangul.THINK
 

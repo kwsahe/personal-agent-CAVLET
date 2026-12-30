@@ -72,9 +72,12 @@ def build(rows: list[Row], kind: str) -> Row:
         for r in d["runs"]:
             r["group"] = xl_cases.TITLES[r["case"]][0]
     runs = [r for d in sets.values() for r in d["runs"]]
+    graders = sorted({str(r.get("grader", "1")) for r in runs if r["state"] != "미실행"})
+    if len(graders) > 1:
+        raise SystemExit(f"채점 기준이 다른 기록이 섞여 있어 보고서를 만들지 않습니다: {', '.join(graders)}. 기록 폴더를 나눠 주세요.")
     models = [m for m in xl_cases.MODELS if any(r["model"] == m for r in runs)]
     return {
-        "schema": 2, "kind": kind, "made": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "schema": 3, "kind": kind, "grader": graders[0] if graders else xl_cases.GRADER, "made": datetime.now().astimezone().isoformat(timespec="seconds"),
         "builds": sorted({b for d in sets.values() for b in d["builds"]}), "setup": next((d["setup"] for d in sets.values() if d["setup"]), {}),
         "models": [{"id": m, "label": label(m), "color": R.COLORS[m]} for m in models], "untested": [label(m) for m in xl_cases.MODELS if m not in models],
         "sets": sets, "points": points(sets["E"]), "chain": reached(sets["F"]), "runs": runs,
@@ -83,7 +86,7 @@ def build(rows: list[Row], kind: str) -> Row:
 
 def routing(d: Row) -> list[Row]:
     """모델 자동 선택(Phase 6)을 만들 때 쓸 실험 기록. 무효와 미실행은 넣지 않는다. 지금 앱은 이 파일을 읽지 않는다."""
-    keep = ("case", "group", "title", "take", "model", "state", "cause", "core_ok", "core_all", "looks_ok", "looks_all", "felt_s", "model_s", "ui_s", "calls", "actions", "wrong_actions", "healed", "tokens_in", "tokens_out", "tokens_cache", "cost_micro", "cost_unknown_calls", "build")  # fmt: skip
+    keep = ("case", "group", "title", "take", "model", "state", "cause", "core_ok", "core_all", "looks_ok", "looks_all", "felt_s", "model_s", "ui_s", "calls", "actions", "wrong_actions", "healed", "tokens_in", "tokens_out", "tokens_cache", "cost_micro", "cost_unknown_calls", "build", "grader")  # fmt: skip
     return [{"kind": d["kind"], "app": "excel", "task": r["case"][1:]} | {k: r.get(k) for k in keep} for r in d["runs"] if r["state"] in ("통과", "실패")]
 
 
@@ -116,7 +119,10 @@ def few(d: Row) -> str:
 def banner(d: Row) -> str:
     if d["kind"] == "mock":
         return "모의 시험입니다. 정해진 각본대로 답하는 가짜 모델과 가짜 Excel로 시험 도구만 확인했습니다. 아래 숫자는 모델의 성능이 아니고 비용도 가짜 장부의 값입니다."
-    return "" if d["runs"] else "실제 시험을 아직 하지 않았습니다. 이 보고서에는 모델의 성적이 없습니다."
+    if not d["runs"]:
+        return "실제 시험을 아직 하지 않았습니다. 이 보고서에는 모델의 성적이 없습니다."
+    now = xl_grade.VERSION
+    return "" if d["grader"].split("-")[0] == str(now) else f"옛 채점 기준({d['grader']}판)으로 매긴 기록입니다. 지금 기준({now}판)의 결과와 견주면 안 됩니다."
 
 
 def limits(d: Row) -> list[str]:
@@ -128,7 +134,7 @@ def limits(d: Row) -> list[str]:
         "세 모델 모두 화면 그림이 아니라 표의 내용을 글로 받았습니다. 화면을 직접 보는 방식의 성능이 아닙니다.",
         "셀에 쓰기, 서식, 차트, 저장은 CAVLET이 실제 마우스와 키보드로 했습니다. 무엇을 쓰고 어떤 식을 넣을지는 모델이 정했습니다. 표를 읽는 데에는 Excel이 제공하는 자동화 기능을 썼습니다.",
         "피벗 테이블과 슬라이서는 CAVLET이 아직 다루지 못해 과제에 넣지 않았습니다.",
-        "채점은 결과 파일의 사본을 다른 Excel로 다시 셈하고, 입력을 바꿔 표가 따라 바뀌는지까지 봤습니다." if d["kind"] == "live" else "모의 시험의 채점은 Excel이 아니라 작은 계산기로 다시 셈했습니다.",
+        "채점은 결과 파일의 사본을 다른 Excel로 다시 셈하고, 입력을 바꿔 표와 차트가 따라 바뀌는지까지 봤습니다." if d["kind"] == "live" else "모의 시험의 채점은 Excel이 아니라 작은 계산기로 다시 셈했습니다.",
         DESIGN,
         "사고 수준은 앱이 모델마다 정해 둔 값을 썼습니다. 모델마다 단계의 뜻이 달라 같은 조건으로 맞출 수 없습니다.",
         "걸린 시간에는 서버가 붐벼 기다린 시간이 들어 있고, 사용자가 마우스를 건드려 멈춘 시간은 뺐습니다.",
@@ -138,7 +144,7 @@ def limits(d: Row) -> list[str]:
 
 
 def setup(d: Row) -> R.Table:
-    return ["항목", "값"], [*([k, str(v)] for k, v in d["setup"].items()), ["앱 코드의 지문", ", ".join(d["builds"])]]
+    return ["항목", "값"], [*([k, str(v)] for k, v in d["setup"].items()), ["앱 코드의 지문", ", ".join(d["builds"])], ["채점기의 판과 지문", d["grader"]]]
 
 
 # ── Markdown ─────────────────────────────────────────────────

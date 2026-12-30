@@ -95,6 +95,9 @@ def tool(name, code=None):
         ([SAVED], [tool("excel_write")], hangul.THINK),
         (["집계: 지역별 매출"], [tool("excel_write"), tool("excel_save")], hangul.COUNT),
         (["화면: 월별 추이 차트"], [tool("excel_save")], hangul.THINK),
+        (["수식: 영업이익"], [tool("excel_save")], hangul.COUNT),
+        (["수식: 여섯 열이 모두 식"], [tool("excel_save")], hangul.THINK),
+        (["수정: 그 상품을 눈에 띄게 표시"], [tool("excel_save")], hangul.THINK),
     ],
 )
 def test_a_failure_gets_one_cause(missing, tools, want):
@@ -106,6 +109,16 @@ def test_a_chart_the_program_could_not_make_is_not_the_models_fault():
     assert hangul.kind("CHART_FAILED") == hangul.OPERATE and hangul.kind("NO_CHART") == hangul.SCREEN
     code = (ROOT / "backend/app/host/excel.py").read_text("utf-8")
     assert code.count('"NO_CHART"') == 1  # 없는 차트를 고르려 한 때에만 쓴다
+
+
+def test_only_a_sheet_that_stayed_deleted_counts():
+    """잘못 지우고 받은 파일을 다시 연 것은 지운 것이 아니다."""
+    did = lambda what, status="DONE", **args: {"tool": what, "status": status, "args": args}  # noqa: E731
+    cut = did("excel_sheet", do="delete", name="분석")
+    assert xl_cases.gone([cut], "가.xlsx") == {"분석"}
+    assert xl_cases.gone([cut, did("excel_open", name="나.xlsx")], "가.xlsx") == {"분석"}
+    assert xl_cases.gone([cut, did("excel_open", name="가.xlsx")], "가.xlsx") == set()
+    assert xl_cases.gone([did("excel_sheet", "FAILED", do="delete", name="분석")], "가.xlsx") == set()
 
 
 def test_a_grader_that_got_no_answer_does_not_fail_the_model(tmp_path, monkeypatch):
@@ -122,7 +135,41 @@ def test_a_grader_that_got_no_answer_does_not_fail_the_model(tmp_path, monkeypat
     c = case("T2A")
     xl_data.build(xl_cases.data("축소", 1), "calc", tmp_path / c.data["file"])
     s = c.check(Seen("", "COMPLETED", [], {}, "", [], folder=tmp_path, live=True))
-    assert s.void and s.ungraded and not s.ok and len(asked) == 2
+    assert s.void and s.ungraded == "답이 없음" and not s.ok and len(asked) == 2
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        PermissionError(13, "파일이 잠김", r"C:\Users\사용자 이름\a.xlsx"),
+        OSError("디스크가 참"),
+        RuntimeError("알 수 없음"),
+    ],
+)
+def test_a_broken_environment_is_not_the_models_mistake(tmp_path, monkeypatch, error):
+    """다시 셈하는 쪽에서 무엇이 나든 틀린 답으로 적지 않는다."""
+    from demo.benchmark import xl_recalc
+
+    def broken(*_a):
+        raise error
+
+    monkeypatch.setattr(xl_recalc, "recalc", broken)
+    c = case("T4B")
+    xl_data.build(xl_cases.data("축소", 1), "revised", tmp_path / c.data["file"])
+    s = c.check(Seen("", "COMPLETED", [], {}, "", [], folder=tmp_path, live=True))
+    assert s.void and type(error).__name__ in s.ungraded and not s.parts
+    assert "사용자 이름" not in s.ungraded  # 까닭은 기록과 화면에 남는다. PC 의 폴더 이름은 넣지 않는다
+
+
+def test_a_mistake_in_the_grader_is_not_the_models_mistake(tmp_path, monkeypatch):
+    from demo.benchmark import xl_grade
+
+    monkeypatch.setattr(xl_grade, "columns", lambda *_a: {}["없는 것"])
+    monkeypatch.setitem(xl_grade.GRADERS, "E2A", lambda t, *_a: t.see("수식: 가", lambda: {}["없는 것"]))
+    c = case("T2A")
+    xl_data.build(xl_cases.data("축소", 1), "calc", tmp_path / c.data["file"])
+    s = c.check(Seen("", "COMPLETED", [], {}, "", [], folder=tmp_path))
+    assert s.void and "채점기의 오류" in s.ungraded and "KeyError" in s.ungraded
 
 
 # ── 실행기 ───────────────────────────────────────────────────

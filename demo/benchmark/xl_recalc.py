@@ -21,18 +21,26 @@ import psutil
 
 ROOT = Path(__file__).resolve().parents[2]
 SECONDS = 120
-Cells = dict[str, dict[tuple[int, int], Any]]
+
+
+class Cells(dict[str, dict[tuple[int, int], Any]]):
+    """시트 → 칸 → 값. shades 는 물어본 자리의 칸마다 화면에 보이는 (바탕색, 글자색)이고, 칠하지 않았으면 빈 글이다."""
+
+    def __init__(self, *a: Any) -> None:
+        super().__init__(*a)
+        self.shades: dict[str, dict[tuple[int, int], tuple[str, str]]] = {}
 
 
 class NoAnswer(RuntimeError):
-    """Excel 로 다시 셈하지 못했다."""
+    """채점하는 쪽의 문제로 답을 얻지 못했다. 모델이 틀린 것이 아니다."""
 
 
-def recalc(path: Path, edits: list[tuple[str, str, Any]]) -> Cells:
+def recalc(path: Path, edits: list[tuple[str, str, Any]], look: list[tuple[str, str]] | None = None) -> Cells:
+    """look 은 색을 볼 (시트, 자리). 조건부 서식까지 적용된 색을 Excel 에게 묻는다."""
     with tempfile.TemporaryDirectory(prefix="xl-check-", ignore_cleanup_errors=True) as tmp:
         copy, out = Path(tmp) / "사본.xlsx", Path(tmp) / "값.json"
         shutil.copyfile(path, copy)
-        p = subprocess.Popen([sys.executable, "-X", "utf8", __file__, str(copy), str(out), json.dumps(edits)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+        p = subprocess.Popen([sys.executable, "-X", "utf8", __file__, str(copy), str(out), json.dumps(edits), json.dumps(look or [])], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
         try:
             said, wrong = p.communicate(timeout=SECONDS)
         except subprocess.TimeoutExpired:
@@ -50,17 +58,20 @@ def recalc(path: Path, edits: list[tuple[str, str, Any]]) -> Cells:
         if not out.is_file():
             raise NoAnswer(f"Excel 로 다시 셈하지 못했습니다: {(wrong or '').strip()[-300:]}")
         found = json.loads(out.read_text("utf-8"))
-    return {s: {(r, c): dt.date.fromisoformat(v["day"]) if isinstance(v, dict) else v for r, c, v in cells} for s, cells in found.items()}
+    cells = Cells({s: {(r, c): dt.date.fromisoformat(v["day"]) if isinstance(v, dict) else v for r, c, v in x} for s, x in found["values"].items()})
+    for s, r, c, fill, font in found["shades"]:
+        cells.shades.setdefault(s, {})[r, c] = (fill, font)
+    return cells
 
 
-def _work(copy: str, out: str, edits: list[list[Any]]) -> None:
+def _work(copy: str, out: str, edits: list[list[Any]], look: list[list[str]]) -> None:
     import ctypes
 
     import comtypes
     import comtypes.client
 
     sys.path.insert(0, str(ROOT / "backend"))
-    from app.host.xl import Book
+    from app.host.xl import Book, _rgb
 
     app = comtypes.client.CreateObject("Excel.Application", clsctx=comtypes.CLSCTX_LOCAL_SERVER, dynamic=True)
     pid = ctypes.c_ulong()
@@ -83,12 +94,19 @@ def _work(copy: str, out: str, edits: list[list[Any]]) -> None:
                 [area.top + i, area.left + j, {"day": v.isoformat()[:10]} if isinstance(v, dt.date) else v]
                 for i, row in enumerate(book.values(name, area)) for j, v in enumerate(row) if v is not None
             ]  # fmt: skip
+        shades = []
+        for name, at in look:
+            r = opened.Worksheets.Item(name).Range(at)
+            for i in range(1, r.Count + 1):
+                x = r.Item(i)
+                now = x.DisplayFormat  # 조건부 서식까지 적용된 모습. 읽기만 된다
+                shades.append([name, x.Row, x.Column, "" if now.Interior.ColorIndex == -4142 else _rgb(now.Interior.Color), _rgb(now.Font.Color)])
         opened.Close(False)
-        Path(out).write_text(json.dumps(found, ensure_ascii=False), "utf-8")
+        Path(out).write_text(json.dumps({"values": found, "shades": shades}, ensure_ascii=False), "utf-8")
     finally:
         book = opened = None
         app.Quit()
 
 
 if __name__ == "__main__":
-    _work(sys.argv[1], sys.argv[2], json.loads(sys.argv[3]))
+    _work(sys.argv[1], sys.argv[2], json.loads(sys.argv[3]), json.loads(sys.argv[4]))

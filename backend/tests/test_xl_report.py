@@ -28,6 +28,7 @@ def rec(case, model, ok=True, take=1, **more):
             "group": xl_cases.TITLES[case][0],
             "parts": parts,
             "checks": [[n, v, ""] for n, v in parts.items()],
+            "grader": xl_cases.GRADER,
         }
         | more
     )
@@ -120,6 +121,26 @@ def test_the_files_are_made_and_marked(tmp_path):
     assert R.DESIGN in R.page(d) and "아직 하지 않았습니다" in R.page(d)
     with pytest.raises(SystemExit):
         R.main(["--logs", str(tmp_path), "--mock", "--publish"])
+
+
+def test_scores_from_another_grader_are_marked_and_never_mixed():
+    """채점 기준이 다른 성적은 한 표에 놓지 않는다. 옛 기준으로만 매긴 기록은 볼 수 있되 그렇다고 적는다."""
+    old = R.build([rec("E1", EXA, grader="1")], "live")
+    assert old["grader"] == "1" and "옛 채점 기준(1판)" in R.page(old)
+    now = R.build([rec("E1", EXA)], "live")
+    assert now["grader"] == xl_cases.GRADER and "옛 채점 기준" not in R.page(now) and xl_cases.GRADER in R.page(now)
+    with pytest.raises(SystemExit, match="채점 기준이 다른 기록"):
+        R.build([rec("E1", EXA, grader="1"), rec("E1", HAIKU)], "live")
+
+
+def test_a_task_with_many_items_does_not_fill_the_area():
+    """차트 과제에 항목이 스무 개 있고 지표 과제에 두 개 있어도 갈래 안에서 두 과제의 무게는 같다."""
+    many = [[f"화면: {i}", True, ""] for i in range(20)]
+    done = {"3A": [["화면: 가", False, ""], ["화면: 나", False, ""]], "3B": many}
+    assert xl_grade.points_of(done)["화면"] == (7.5, 2, 2)
+    lost = {"3A": [[xl_grade.SAVED, False, ""], ["파일: 받은 파일을 그대로 둠", True, ""]], "3B": many}
+    points = xl_grade.points_of(lost)
+    assert points["파일"][0] == 0.0  # 결과를 남기지 않았으면 원본이 그대로인 것만으로 점수를 주지 않는다
 
 
 def test_an_empty_record_makes_no_numbers(tmp_path):

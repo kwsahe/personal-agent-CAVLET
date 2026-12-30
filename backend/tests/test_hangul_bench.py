@@ -394,6 +394,20 @@ def test_scores_from_different_app_code_are_not_mixed(tmp_path, monkeypatch):
     assert hangul.build_id() == hangul.build_id() and len(hangul.build_id()) == 12
 
 
+def test_scores_from_different_graders_are_not_mixed(tmp_path, monkeypatch):
+    """채점 기준을 고치면 같은 파일도 성적이 달라진다. 옛 기록은 그대로 두고 새 폴더에서 하게 한다."""
+    monkeypatch.setattr(run, "desk_bot", lambda _log: pytest.fail("비서를 켜기 전에 멈춰야 한다"))
+    book = run.Book(tmp_path / "hangul" / "live.jsonl")
+    book.add(row("K1", "k-exaone", True, place="windows", env=run.report.ENV, build=hangul.build_id(), grader="0-옛것"))
+    before = book.path.read_bytes()
+    with pytest.raises(SystemExit, match="다른 채점기"):
+        run.main(live(str(tmp_path / "hangul"), "K2"))
+    assert book.path.read_bytes() == before
+    from demo.benchmark import xl_cases
+
+    assert run.grader_of(hangul) == "1" and run.grader_of(xl_cases).startswith("2-")
+
+
 # ── 실제 시험의 진행 (비서와 무대는 가짜) ─────────────────────
 
 
@@ -460,11 +474,12 @@ def test_our_own_error_ends_the_run(live_run):
     assert code == 3 and did == ["K1 1", "치움", "끝"]
 
 
-def test_a_grader_without_an_answer_ends_the_run(live_run):
+def test_a_grader_without_an_answer_ends_the_run(live_run, capsys):
     """채점용 Excel 이 답하지 않는 채로 이어 가면 유료 시험이 줄줄이 무효가 된다."""
-    lost = lambda _b, c, m, *_a: row(c.id, m, False, void=True, place="windows", ungraded=True)  # noqa: E731
+    lost = lambda _b, c, m, *_a: row(c.id, m, False, void=True, place="windows", ungraded="다시 셈하지 못함")  # noqa: E731
     code, did = live_run(lost, "K1", "K3")
     assert code == 3 and did == ["K1 1", "치움", "끝"]
+    assert "다시 셈하지 못함" in capsys.readouterr().out  # 까닭을 알려야 고친다
 
 
 def test_the_base_document_must_exist_first(live_run, capsys):

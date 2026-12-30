@@ -207,7 +207,7 @@ class Truth:
         return max(of, key=lambda k: of[k])
 
 
-def truth(sales: list[Sale], goals: list[list[Any]]) -> Truth:
+def truth(sales: list[Sale], goals: list[list[Any]], cost: dict[str, int] = COST) -> Truth:
     by: dict[str, dict[Any, float]] = {k: defaultdict(float) for k in ("month", "region", "staff", "product", "category")}
     quarter: dict[tuple[str, int], float] = defaultdict(float)
     for s in sales:
@@ -221,7 +221,8 @@ def truth(sales: list[Sale], goals: list[list[Any]]) -> Truth:
     return Truth(
         {m: by["month"][m] for m in range(1, 13)}, {k: by["region"][k] for k in REGIONS}, {s[1]: by["staff"][s[1]] for s in STAFF},
         {k: by["product"][k] for k in names}, {k: by["category"][k] for k in CATEGORIES}, dict(goal),
-        sum(s.net for s in sales), sum(s.cost for s in sales), min(names, key=lambda k: quarter[k, 4] - quarter[k, 3]),
+        sum(s.net for s in sales), sum(s.count * cost[str(s.code)] for s in sales),
+        min(names, key=lambda k: quarter[k, 4] - quarter[k, 3]),
     )  # fmt: skip
 
 
