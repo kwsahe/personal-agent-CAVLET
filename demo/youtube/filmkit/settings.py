@@ -324,9 +324,41 @@ class ComputerUseOutro(SceneBase):
     small: str = ""
 
 
+class About(Strict):
+    by: str  # 만든 곳
+    text: str
+
+
+class ModelCards(SceneBase):
+    component: Literal["ModelCards"]
+    about: dict[str, About]  # 모델 ID → 소개. 시험하지 않은 모델의 소개는 나오지 않는다
+    small: str = ""
+
+
+class SplitScreen(SceneBase):
+    component: Literal["SplitScreen"]
+    case: str  # 촬영 이름은 '모델 ID.시험'이다
+    pick: Pick | None = None  # 비우면 맡긴 때부터 마칠 때까지. 이때는 모든 칸이 같은 배속이다
+    speed: Annotated[float, Field(ge=0.25, le=32)] | None = None
+    hold: Annotated[float, Field(ge=0, le=10)] = 1.5  # 가장 늦은 칸까지 끝난 뒤 보일 시간
+    views: Annotated[list[View], Field(min_length=1)] = [View()]
+
+
+class ModelChart(SceneBase):
+    component: Literal["ModelChart"]
+    metrics: Annotated[list[str], Field(min_length=1, max_length=2)]
+    small: str = ""
+
+
+class ModelTable(SceneBase):
+    component: Literal["ModelTable"]
+    rows: Annotated[list[str], Field(min_length=1, max_length=8)]
+    small: str = ""
+
+
 Scene = Annotated[
     ScreenDemo | ComputerUseIntro | AgentArchitecture | RequestCard | ResultComparison | VerificationReport
-    | FeatureList | ExecutionMetrics | ComputerUseOutro,
+    | FeatureList | ExecutionMetrics | ComputerUseOutro | ModelCards | SplitScreen | ModelChart | ModelTable,
     Field(discriminator="component"),
 ]  # fmt: skip
 
@@ -334,6 +366,7 @@ Scene = Annotated[
 class Film(Strict):
     title: str  # 유튜브 제목
     suffix: str  # 파일 이름 뒤에 붙는 말
+    length: tuple[float, float] | None = None  # 목표 길이. 비우면 레이아웃의 것을 쓴다
     steps: list[str] = []
     scenes: Annotated[list[Scene], Field(min_length=1)]
     intro: list[str] = []  # 설명란의 앞부분
@@ -452,16 +485,21 @@ def fill(x: Any, fields: dict[str, str]) -> Any:
 class Show:
     """한 에피소드를 만드는 데 필요한 모든 것."""
 
-    def __init__(self, episode: str, style: str | None = None) -> None:
+    def __init__(self, episode: str, style: str | None = None, rehearse: bool = False) -> None:
+        """rehearse 면 녹화 대신 도형으로 그린 가상 자료를 쓰고, 다른 폴더에 만든다. 촬영 전에 자리와 문구를 본다."""
         path = Path(episode)
         path = path if path.suffix == ".json" else HOME / "episodes" / f"{episode}.json"
         self.path, self.style = path.resolve(), style
         self.episode: Episode = _read(self.path, Episode)
+        self.rehearse = rehearse
+        if rehearse:
+            changed = {"source": self.episode.source | {"rehearse": True}, "out": f"../layout-test/{self.path.stem}"}
+            self.episode = self.episode.model_copy(update=changed)
         self.theme: Theme = _read(HOME / "templates/themes" / f"{style or self.episode.theme}.json", Theme)
         self.layouts: dict[str, Layout] = {
             k: _read(HOME / "templates/layouts" / f"{k}.json", Layout) for k in self.episode.films
         }
-        for what in (self.episode.out, self.episode.adapter, *map(str, self.episode.source.values())):
+        for what in map(str, (self.episode.out, self.episode.adapter, *self.episode.source.values())):
             if re.match(r"^([A-Za-z]:|[\\/~])", what):
                 raise Bad(
                     f"{self.path.name}: 이 PC 에만 있는 절대 경로는 적지 않습니다. 설정 파일에서 잰 경로로 적어 주세요. ({what})"
@@ -490,9 +528,15 @@ class Show:
             m: Material = module.load(self.episode.source, self.path.parent)
         except LookupError as e:
             raise Bad(f"촬영 자료를 읽지 못했습니다. {e}") from None
+        if self.rehearse and not m.mark:
+            raise Bad(f"{self.path.name}: 이 에피소드의 어댑터는 가상 자료를 만들지 못합니다.")
         e = self.episode
         m.fields = {"model": e.model, "project": e.project, "brand": e.brand} | m.fields
         return m
+
+    def length(self, target: str) -> tuple[float, float]:
+        """목표 길이. 영상에 적은 것이 없으면 레이아웃의 것이다."""
+        return self.episode.films[target].length or self.layouts[target].seconds
 
     def film(self, target: str) -> Film:
         """문구에 값을 끼운 영상 하나."""

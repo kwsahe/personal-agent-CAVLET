@@ -230,6 +230,16 @@ def test_typing_checks_the_guard_for_every_letter(hand, device, guard):
     assert len(device.sent) == 6 and hand.held == []
 
 
+def test_presses_are_counted_once_and_handed_over(hand):
+    """실제로 누른 것만 센다. 커서를 옮기는 것은 누른 것이 아니다. 넘겨준 만큼은 다시 세지 않는다."""
+    hand.move(30, 30)
+    hand.click(2)
+    hand.wheel(-3)
+    hand.type("가나")
+    hand.press("ctrl+s")
+    assert hand.take() == [5, 4] and hand.take() == [0, 0]
+
+
 def test_shortcut_releases_modifiers_in_reverse(hand, device):
     hand.press("ctrl+shift+s")
     keys = [(e[1], e[2]) for e in device.sent]

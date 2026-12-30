@@ -5,6 +5,7 @@
 
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 
@@ -21,6 +22,7 @@ class Seen:
     blocked: list[dict[str, Any]] = field(default_factory=list)
     stirred: bool = False  # 시험 도구가 계획한 방해(창 닫기 따위)를 실제로 했는지
     folders: list[str] = field(default_factory=list)
+    folder: Path | None = None  # 한글 문서가 저장된 자리
 
 
 @dataclass
@@ -30,6 +32,7 @@ class Score:
     parts: dict[str, bool]
     wrong: int = 0  # 잘못 누르거나 잘못 짚은 수
     void: bool = False  # 시험 조건이 만들어지지 않아 성적으로 치지 않는다
+    checks: list[tuple[str, bool, str]] = field(default_factory=list)  # 통과 여부에 넣지 않는 것까지 본 항목 전부
 
 
 @dataclass(frozen=True)

@@ -51,6 +51,12 @@ class Camera(F.Camera):
         return [p.x, p.y, info.at.bottom - info.at.top]
 
 
+def frame_hancom() -> None:
+    """확대한 화면에 한글과 계산기 창이 다 들어가는 자리와 크기. 어느 촬영에서나 같다."""
+    F.SPOT = F.SPOT | {"hancom": (60, 40, 1800, 1360), "calculator": (600, 260, 720, 850)}
+    F.OURS = F.OURS | {"hwp.exe"}
+
+
 def judge(folder: Path) -> dict:
     """찍은 결과물을 채점한다. 원본과 수정본은 시험 폴더의 실제 파일이다."""
     a, b, rows = T.FOLDER / G.FIRST, T.FOLDER / G.SECOND, {}
@@ -90,12 +96,8 @@ def main(argv: list[str]) -> None:
     folder.mkdir(parents=True, exist_ok="K1" not in keys)
     F.RAW = F.NOTES = folder
     F.GOALS = {"K1": T.ASK_1, "K2": T.ASK_2}
-    F.SPOT = F.SPOT | {
-        "hancom": (60, 40, 1800, 1360),
-        "calculator": (600, 260, 720, 850),
-    }  # 확대한 화면에 창이 다 들어가는 크기
+    frame_hancom()
     F.FRESH, F.NEEDED, F.CLOSES = {"K1"}, {"K1"}, {"K1"}
-    F.OURS = F.OURS | {"hwp.exe"}
     F.Camera = Camera
     F.main(keys, "--release-stop" in argv)
     (folder / "grade.json").write_text(json.dumps(judge(folder), ensure_ascii=False, indent=1), "utf-8")

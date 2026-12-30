@@ -60,7 +60,7 @@ def spec(p: Path, show: Show, sheet: B.Sheet) -> list[Row]:
     got = (s["codec_name"], s["width"], s["height"], s["avg_frame_rate"], s["pix_fmt"])
     O.V.HERE = show.out
     told = O.V.film(p)
-    low, high = look.seconds
+    low, high = show.length(sheet.target)
     return [
         (ok(got == want and "mp4" in info["format"]["format_name"]), "규격", " ".join(map(str, got)) + " mp4"),
         (
@@ -95,7 +95,8 @@ def quiet(p: Path, show: Show, shot: B.Shot, target: str) -> tuple[list[str], li
     crop = f"crop={w - 40}:{h - 40}:{x + 20}:{y + 20},fps={LOOK},scale={wide}:{high}:flags=area,format=gray"
     run = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{shot.frames / B.FPS:.3f}", "-i", str(p), "-vf", crop, "-f", "rawvideo", "-"], capture_output=True)  # fmt: skip
     size, blank, still, read, was, same = wide * high, [], [], [], None, 0
-    moving = sum(r.frames for r in shot.runs if r.kind not in ("still", "hold")) / B.FPS
+    long = max if shot.component == "SplitScreen" else sum  # 나눈 화면의 조각들은 함께 돈다
+    moving = long([r.frames for r in shot.runs if r.kind not in ("still", "hold")] or [0]) / B.FPS
     count = len(run.stdout) // size
     for i in range(count + 1):
         im = Image.frombytes("L", (wide, high), run.stdout[i * size : (i + 1) * size]) if i < count else None
@@ -225,9 +226,10 @@ def main(argv: list[str]) -> int:
     ap.add_argument("episode")
     ap.add_argument("--style")
     ap.add_argument("--target", default="all", choices=("all", *TARGETS))
+    ap.add_argument("--rehearse", action="store_true", help="가상 자료로 만든 것을 본다")
     ap.add_argument("--no-ocr", action="store_true", help="화면 글자를 읽지 않는다. 검수표에 미확인으로 남는다")
     a = ap.parse_args(argv)
-    show, look = Show(a.episode, a.style), O.words()
+    show, look = Show(a.episode, a.style, a.rehearse), O.words()
     wanted = [t for t in TARGETS if t in show.episode.films] if a.target == "all" else [a.target]
     total: Counter[str] = Counter()
     for t in wanted:

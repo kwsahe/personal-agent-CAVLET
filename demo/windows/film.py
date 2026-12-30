@@ -208,8 +208,14 @@ class Film:
         self.p = subprocess.Popen([*cmd, str(out)], stdin=subprocess.PIPE, stdout=self.log, stderr=self.log)
 
     def finish(self) -> float:
-        self.p.communicate(b"q", timeout=30)
-        self.log.close()
+        try:
+            self.p.communicate(b"q", timeout=30)
+        except subprocess.TimeoutExpired:  # 두면 디스크를 계속 쓰고 다음 화면까지 찍는다
+            self.p.kill()
+            self.p.wait(10)
+            raise
+        finally:
+            self.log.close()
         return float(re.search(r"start: ([\d.]+)", self.out.with_suffix(".log").read_text("utf-8", "replace"))[1])
 
 

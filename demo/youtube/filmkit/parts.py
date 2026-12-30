@@ -1033,8 +1033,12 @@ COMPONENTS: dict[str, type[Stage]] = {
 
 
 def stage(pen: Pen, show: Show, sheet: Sheet, shot: Shot, blank: bool = False) -> Stage:
+    from . import versus  # noqa: F401, PLC0415  모델을 견주는 장면. 이 파일의 것을 쓰므로 여기서 부른다
+
     try:
         return COMPONENTS[shot.component](pen, show, sheet, shot, blank)
+    except LookupError as e:
+        raise Bad(f"{show.path.name} {sheet.target}.{shot.id}: {e}") from None
     except Bad as e:
         raise Bad(f"{show.path.name} {sheet.target}.{shot.id}: {e}") from None
 

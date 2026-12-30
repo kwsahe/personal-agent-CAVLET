@@ -18,7 +18,7 @@ Phase 5.3-HWP의 단계와 지금 상태입니다. 이어서 할 때는 [인수�
 | 10 포트폴리오 영상 | 완료. 1920×1080, 1분 15초 | `portfolio/2026-12-28_192456/CAVLET_EXAONE_HWP_Portfolio.mp4` |
 | 11 자막, 대본, 썸네일 | 완료. 자막 27줄과 10줄, 해설 대본, 썸네일 시안 2장, 프레임 5장. 제목과 설명은 [업로드 안내](YOUTUBE_UPLOAD_GUIDE.md) | `subtitles`, `scripts`, `screenshots` 아래 `2026-12-28_192456` |
 | 12 개인정보와 품질 검사 | 자동 검사 통과. 세 영상에서 화면이 달라진 6,005장을 글자로 읽어 걸린 것이 없음. **사람이 끝까지 보는 것은 아직** | 07과 같은 파일 |
-| 13 최종 보고 | 완료. PR #9를 main에 합침 | [시험 보고서](HANCOM_TEST_REPORT.md), [인수인계](HWP_HANDOFF.md) |
+| 13 최종 보고 | 완료. PR #9를 main에 합침. 두 번째 형식은 PR #10과 #11로 합침 | [시험 보고서](HANCOM_TEST_REPORT.md), [인수인계](HWP_HANDOFF.md) |
 
 ### 두 번째 형식(v2)
 

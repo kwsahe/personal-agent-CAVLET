@@ -2,7 +2,7 @@
 
 import json
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from typing import Any
 
@@ -19,17 +19,26 @@ def _total(calls: Iterable[Row], key: str) -> int | None:
     return sum(known) if known else None
 
 
-def _paused(events: Iterable[Row]) -> float:
-    """돈 한도에 닿아 멈춰 있던 시간. 다음 날 이어서 하면 하룻밤이 된다."""
-    total, since = 0.0, None
+def _stopped(events: Iterable[Row], why: Callable[[Row], bool]) -> list[tuple[str, float]]:
+    """그 까닭으로 멈췄다가 이어진 때마다 (이어진 시각, 멈춰 있던 초)."""
+    out, since = [], None
     for e in events:
         if e["type"] != "status":
             continue
         if since is not None:
-            total, since = total + when(e["created_at"]) - since, None
-        if e["payload"].get("status") == "PAUSED_BUDGET":
-            since = when(e["created_at"])
-    return total
+            out.append((e["created_at"], when(e["created_at"]) - since))
+        since = when(e["created_at"]) if why(e["payload"]) else None
+    return out
+
+
+def _paused(events: Iterable[Row]) -> float:
+    """돈 한도에 닿아 멈춰 있던 시간. 다음 날 이어서 하면 하룻밤이 된다."""
+    return sum(s for _, s in _stopped(events, lambda p: p.get("status") == "PAUSED_BUDGET"))
+
+
+def helped(events: Iterable[Row]) -> list[tuple[str, float]]:
+    """사용자가 PC 를 써서 멈췄다가 사용자가 ‘이어서 하기’를 누른 때."""
+    return _stopped(events, lambda p: p.get("code") in ("USER_INPUT", "USER_BUSY", "USER_PAUSED"))
 
 
 # 오류 이름 → 갈래. 모델이 못한 것과 우리 코드, 서버, 요금의 문제를 나눠 본다
@@ -67,7 +76,7 @@ def faults(task: Row, calls: list[Row], steps: Iterable[Row], tools: Iterable[Ro
 
 
 def collect(task: Row, calls: list[Row], tools: list[Row], approvals: list[Row], events: Iterable[Row] = ()) -> Row:
-    """시간은 초. 체감 = 맡긴 때부터 끝난 때까지, 순수 작업 = 체감에서 거절·쉼·승인 대기를 뺀 것.
+    """시간은 초. 체감 = 맡긴 때부터 끝난 때까지, 순수 작업 = 체감에서 거절·쉼·승인 대기·사용자가 멈춘 시간을 뺀 것.
 
     돈 한도에 닿아 멈춰 있던 동안은 체감에서도 뺀다.
     """
@@ -84,6 +93,10 @@ def collect(task: Row, calls: list[Row], tools: list[Row], approvals: list[Row],
     end = task["finished_at"] or task["updated_at"]
     wall = when(end) - when(task["created_at"]) - _paused(events)
     cp = task["checkpoint"] or {}
+    events = list(events)
+    waits = helped(events)
+    idle = sum(s for _, s in waits)
+    mouse, keys = cp.get("hand") or (None, None)  # 세기 전의 비서가 한 일이면 모른다
     return {
         "response_models": sorted({c["response_model"] for c in calls if c["response_model"]}),
         "cap": next((e["payload"]["limit"] for e in events if e["type"] == "model_call"), None),
@@ -96,7 +109,11 @@ def collect(task: Row, calls: list[Row], tools: list[Row], approvals: list[Row],
         "refused_s": round(lost, 1),
         "retry_wait_s": round(rest, 1),
         "approval_s": round(waited, 1),
-        "net_s": round(max(0.0, wall - rest - lost - waited), 1),
+        "user_wait_s": round(idle, 1),
+        "net_s": round(max(0.0, wall - rest - lost - waited - idle), 1),
+        "mouse": mouse,
+        "keys": keys,
+        "user_resumed": len(waits),
         "actions": sum(t["status"] == "DONE" for t in tools),
         "wrong_actions": sum(t["status"] == "FAILED" for t in tools),
         "blocked_actions": sum(t["status"] == "DENIED" for t in tools),

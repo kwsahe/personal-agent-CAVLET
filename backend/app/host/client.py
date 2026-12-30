@@ -41,6 +41,7 @@ class HostClient:
         self.resumed = False  # 상태 표시창의 ‘이어서 하기’를 눌렀다. 일꾼이 보고 지운다
         self._stop_heard = False  # 지금 제어 프로세스가 비상 정지를 알렸다
         self._stop_unsaved = False  # 비상 정지를 아직 DB 에 적지 못했다. 적기 전에는 움직이지 않는다
+        self.hand = [0, 0]  # 지금까지 마우스와 키보드를 누른 횟수. 하네스가 작업마다 나눠 적는다
         self.proxy: EgressProxy | None = None  # 시험용 Chrome 이 지나는 관문
         self._p: asyncio.subprocess.Process | None = None
         self._listener: asyncio.Task[None] | None = None
@@ -124,6 +125,7 @@ class HostClient:
         assert p.stdout
         while line := await p.stdout.readline():
             out = json.loads(line)
+            self.hand = [a + b for a, b in zip(self.hand, out.pop("hand", [0, 0]), strict=True)]
             if "event" in out:
                 self._event(out["event"], out["why"])
             elif (f := self._waiting.get(out["id"])) and not f.done():
@@ -189,10 +191,15 @@ class HostClient:
 
     # ── 화면 (ui_driver.UiDriver 와 같은 모양) ─────────────────
 
+    def _own(self, windows: dict[str, str]) -> None:
+        """비서가 연 창. 기록에도 남긴다. 비교 시험의 뒷정리는 여기에 적힌 창만 닫는다."""
+        if windows != self._windows:
+            log.info("비서가 연 창: %s", " ".join(f"{h}={app}" for h, app in windows.items()))
+        self._windows = windows
+
     async def launch(self, app: str, extra: list[str] | None = None) -> dict[str, Any]:
         out = await self._ask("launch", app=app, extra=extra or [])
-        self._windows = out.pop("windows")
-        log.info("비서가 연 창: %s", " ".join(f"{h}={app}" for h, app in self._windows.items()))
+        self._own(out.pop("windows"))
         return out
 
     async def state(self, turn: int, *, menus: bool = False, detail: bool = False) -> dict[str, Any]:
@@ -215,7 +222,7 @@ class HostClient:
 
     async def hancom(self, turn: int, do: str, **args: Any) -> dict[str, Any]:
         out = await self._ask("hancom", turn=turn, do=do, args=args)
-        self._windows = out.pop("windows")  # 문서를 열면 창이 새로 생긴다
+        self._own(out.pop("windows"))  # 문서를 열면 창이 새로 생긴다
         return out
 
     async def tell(self, text: str) -> None:

@@ -696,11 +696,16 @@ class Runner:
         if self.host:
             program = ctx.memo.get("look", {}).get("application")
             await self.host.tell(f"{program}에서 {text}" if program else text)
+        before = list(self.host.hand) if self.host else []
         try:
             return await tool.execute(parsed, ctx)
         except Exception as e:  # 도구 하나의 오류가 작업 전체를 죽이지 않게 한다
             unknown = "unknown" if tool.side_effect else "none"
             return fail("TOOL_ERROR", f"도구 오류: {type(e).__name__}: {str(e)[:200]}", side_effect_status=unknown)
+        finally:
+            if self.host:  # 모델에는 알리지 않고 기록에만 남긴다
+                was = self.cp.get("hand", [0, 0])
+                self.cp["hand"] = [n + b - a for n, a, b in zip(was, before, self.host.hand, strict=True)]
 
     def _refused(self, tool: Tool, parsed: Any, code: str, reason: str) -> ToolResult:
         r = fail(code, reason)

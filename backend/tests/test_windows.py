@@ -1,5 +1,6 @@
 """이 PC 를 다루는 작업. 모델도 PC 도 가짜다. 실제 창과 제어 프로세스는 test_uia.py 가 본다."""
 
+import asyncio
 import json
 import re
 
@@ -39,7 +40,7 @@ class FakePC:
         self.resumed = False
         self.apps, self.expr, self.shown, self.done = [], "", "0", False
         self.text, self.path, self.dirty, self.saving, self.name = "", None, False, False, ""
-        self.n, self.shots, self.log = 0, [], []
+        self.n, self.shots, self.log, self.hand = 0, [], [], [0, 0]
         self.on_act = lambda: None
 
     def begin(self, *, visible, folder):
@@ -124,6 +125,7 @@ class FakePC:
         await self.ready()
         name = self._find(turn, element_id)[1] if element_id else q.get("key")
         self.log.append((verb, name))
+        self.hand[verb != "invoke"] += 1
         if verb == "set_text":
             if self.saving:
                 self.name = q["text"]
@@ -428,6 +430,7 @@ async def test_calculator_task(pc):
     assert [x for x in pc.log if x[0] == "invoke"][-1] == ("invoke", "같음")
     assert ("tell", "계산기에서 누르기: 곱하기") in pc.log  # 상태 표시창에 지금 하는 일을 적는다
     assert pc.log[-1] == ("rest", "", False)  # 끝나면 손을 뗀다
+    assert t.checkpoint["hand"] == [7, 0]  # 이 작업에서 마우스와 키보드를 누른 횟수
 
 
 async def test_pressing_without_equals_is_not_a_result(pc):
@@ -665,6 +668,43 @@ async def test_a_stop_heard_only_in_an_answer_stops_the_whole_app(env, monkeypat
         assert e.value.code == "EMERGENCY_STOP" and stopped() is want
         with session.write() as s:
             session.put_setting(s, "emergency_stop", False)
+
+
+async def test_presses_are_added_up_even_when_nobody_waits_for_the_answer(env):
+    """답을 기다리다 그만둔 요청에서 누른 것도 센다. 도구의 결과에는 들어가지 않아 모델은 알지 못한다."""
+
+    class Pipe:
+        lines = [
+            b'{"id": 1, "ok": {"pressed": 3}, "hand": [1, 3]}\n',
+            b'{"id": 2, "error": "X", "message": "", "hand": [0, 2]}\n',
+            b"",
+        ]
+
+        async def readline(self):
+            return self.lines.pop(0)
+
+    async def wait():
+        return 0
+
+    host = HostClient()
+    host._waiting[1] = f = asyncio.get_running_loop().create_future()
+    await host._listen(type("P", (), {"stdout": Pipe(), "wait": staticmethod(wait)}))
+    assert host.hand == [1, 5] and "hand" not in f.result()["ok"]
+
+
+async def test_a_window_a_document_opened_is_written_down(env, monkeypatch, caplog):
+    """문서를 열어 켜진 한글도 비서가 연 창이다. 적어 두지 않으면 뒷정리가 닫지 못해 다음 시험이 시작되지 않는다."""
+    host = HostClient()
+
+    async def ask(_op, **_q):
+        return {"document": [], "windows": {"5": "calculator", "7": "hancom"}}
+
+    monkeypatch.setattr(host, "_ask", ask)
+    caplog.set_level("INFO")
+    await host.hancom(1, "open", path="x.hwpx")
+    await host.hancom(2, "read")
+    said = [r.getMessage() for r in caplog.records if "비서가 연 창" in r.getMessage()]
+    assert said == ["비서가 연 창: 5=calculator 7=hancom"]  # 달라졌을 때만 적는다
 
 
 async def test_nothing_starts_while_windows_control_is_off(env):

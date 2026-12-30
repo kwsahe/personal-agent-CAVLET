@@ -97,6 +97,16 @@ def test_grading_finds_values_left_behind(kit, tmp_path):
     assert left == [True, False, False]
 
 
+def test_other_numbers_beside_the_total_are_not_a_wrong_total(kit, tmp_path):
+    """총예산을 말한 줄에 인원이나 1인당 금액만 있어도 틀린 총액이라고 떨어뜨리고 있었다."""
+    fine = "총예산은 4명 기준이며 1인당 2,000원의 교재비를 더해 표에 적었다.", "총예산은 13,000원이다."
+    for i, text in enumerate((*fine, "총예산은 14,000원이다.")):
+        write_hwpx(tmp_path / f"{i}.hwpx", paper(GOOD, "안내", "대상 4명", text))
+    args = 4, {"교재": 2_000}, {"장소": 5_000}
+    got = [marks(kit, tmp_path / f"{i}.hwpx", *args)["내용: 본문의 총예산"] for i in range(3)]
+    assert got == [True, True, False]
+
+
 def test_a_survey_already_in_the_original_is_not_an_addition(kit, tmp_path):
     """원본에 만족도라는 말이 이미 있으면, 계획을 더하지 않은 수정본도 통과하고 있었다."""
     said, plan = "끝난 뒤 만족도와 의견을 듣는다.", "만족도 조사 계획: 마친 직후 설문으로 다섯 가지를 묻는다."
