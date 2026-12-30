@@ -236,7 +236,7 @@ def rehearsal(take: int) -> Material:
                 rows.append({
                     "kind": "mock", "case": cid, "title": "", "model": model, "take": n, "ok": not bad, "void": False, "checks": checks, "parts": {name: ok for name, ok, _ in checks if G.core(name)},
                     "cause": hangul.LIMIT if bad else "", "note": "", "at": "", "task": f"{model}{cid}{n}", "build": "가상", "setup": {}, "docs": None, "response_models": [model], "cap": 12,
-                    "wall_s": round(sec, 1), "user_wait_s": 0, "calls": rng.randint(6, 12), "mouse": None if k == 2 else 20, "keys": 4, "cost_micro": round(usd), "cost_unknown_calls": 0, "healed": k % 2,
+                    "wall_s": round(sec, 1), "user_wait_s": 0, "calls": rng.randint(6, 12), "calls_refused": 0, "mouse": None if k == 2 else 20, "keys": 4, "cost_micro": round(usd), "cost_unknown_calls": 0, "healed": k % 2,
                 })  # fmt: skip
                 if n == take:
                     takes[f"{model}.{cid}"] = pretend(goal, sec / 28, cid == "K2", not bad)

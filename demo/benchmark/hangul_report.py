@@ -36,7 +36,7 @@ FREE = "0원은 K-EXAONE 무료 API 이용 조건에서 이 시험에 나온 API
 DRAFT = "금액은 CAVLET 장부에 적힌 잠정 값입니다. Claude Console의 청구 금액과 맞춰 보기 전에는 확정된 돈이 아닙니다."
 COLUMNS = [
     "case", "title", "take", "model", "label", "response_models", "state", "why", "at", "task", "status", "code", "core_ok", "core_all", "looks_ok", "looks_all",
-    "felt_s", "net_s", "model_s", "ui_s", "retry_wait_s", "user_wait_s", "calls", "calls_ok", "calls_refused", "actions", "mouse", "keys", "tokens_in", "tokens_out",
+    "felt_s", "net_s", "model_s", "ui_s", "retry_wait_s", "user_wait_s", "calls", "calls_refused", "actions", "mouse", "keys", "tokens_in", "tokens_out",
     "tokens_cache", "tokens_cache_write", "cost_micro", "cost_held_micro", "cost_unknown_calls", "wrong_actions", "healed", "asked_user", "user_resumed", "original_kept", "file_saved",
     "cause", "build", "docs", "note",
 ]  # fmt: skip
@@ -53,6 +53,7 @@ def _run(r: Row) -> Row:
         "label": label(r["model"]), "state": state, "why": r["note"] if r["void"] else r["cause"],
         "core_ok": sum(parts.values()), "core_all": len(parts), "looks_ok": sum(looks), "looks_all": len(looks),
         "felt_s": None if r["wall_s"] is None else round(r["wall_s"] - (r["user_wait_s"] or 0), 1),
+        "calls": r["calls"] - r["calls_refused"],  # 답을 받은 것만. 붐비는 서버가 돌려보낸 요청은 모델이 한 일이 아니다
         "pressed": None if r["mouse"] is None else r["mouse"] + r["keys"], "original_kept": parts.get("원본 보존"), "file_saved": parts.get("파일"),
     }  # fmt: skip
 
@@ -413,7 +414,7 @@ def page(d: Row, docs: Path) -> str:
         s = d["together"]["models"]
         untested = f"<p>아직 시험하지 않은 모델: {E(', '.join(d['untested']))}</p>" if d["untested"] else ""
         parts.append(("무엇을 끝냈나", untested + board(d)))
-        charts = [bars(d, "통과한 시험", "ok", "n"), bars(d, "문서의 핵심 항목", "core_ok", "core_all"), dots(d, "걸린 시간", "felt_s", lambda v: f"{v:,.0f}초"), dots(d, "API 비용(잠정)", "cost_micro", lambda v: f"${v / 1e6:.3g}"), dots(d, "API 호출", "calls", lambda v: f"{v:g}번"), dots(d, "마우스와 키보드로 누른 횟수", "pressed", lambda v: f"{v:g}번")]  # fmt: skip
+        charts = [bars(d, "통과한 시험", "ok", "n"), bars(d, "문서의 핵심 항목", "core_ok", "core_all"), dots(d, "걸린 시간", "felt_s", lambda v: f"{v:,.0f}초"), dots(d, "API 비용(잠정)", "cost_micro", lambda v: f"${v / 1e6:.3g}"), dots(d, "API 호출", "calls", lambda v: f"{v:g}번"), dots(d, "마우스와 키보드로 누른 횟수", "pressed", lambda v: f"{v:g}번")] if s else []  # fmt: skip
         parts.append(("종합 비교", f"<p>{E(few(d))}</p>" + (f'<div class="charts">{"".join(charts)}</div><h3>표로 보기</h3>' + grid(overall(d)) if s else "")))
         parts += [("시험마다", grid(by_case(d))), ("비용", f"<p>{E(DRAFT)}</p><p>{E(FREE)}</p>" + grid(spent(d)))]
         parts += [("통과하지 못한 까닭", grid(causes(d), "통과하지 못한 시험이 없습니다.")), ("막혔다가 스스로 고친 일", grid(heals(d), "막혔다가 스스로 고친 일이 없습니다."))]

@@ -88,6 +88,13 @@ def test_what_was_not_measured_is_said_so():
     assert d["runs"][0]["pressed"] is None and d["runs"][1]["pressed"] == 15
 
 
+def test_calls_a_busy_server_refused_are_not_the_models():
+    """붐비는 서버가 돌려보낸 요청까지 세면, 서버가 붐빈 모델이 더 많이 부른 것처럼 보인다."""
+    d = R.build([rec("K1", EXA, calls=21, calls_refused=11), rec("K1", HAIKU, calls=10, calls_refused=0)], "live")
+    assert [r["calls"] for r in d["runs"]] == [10, 10] and d["together"]["models"][EXA]["calls_mid"] == 10
+    assert "10(11)" in R.markdown(d)
+
+
 def test_time_waiting_for_the_user_is_taken_out():
     d = R.build([rec("K1", EXA, wall_s=100.0, user_wait_s=40)], "live")
     assert d["runs"][0]["felt_s"] == 60
@@ -109,6 +116,21 @@ def test_an_empty_record_makes_no_numbers(tmp_path):
     d, out = R.make(tmp_path, "live")
     assert d["runs"] == [] and "아직 하지 않았습니다" in (out / "report.html").read_text("utf-8")
     assert "|" not in R.markdown(d)  # 표가 하나도 없다
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [rec("K1", EXA, void=True, ok=False, note="사용자가 멈췄거나 PC를 씀")],  # 첫 시험을 사용자가 멈췄다
+        [rec("K1", EXA), rec("K2", HAIKU)],  # 함께 마친 시험이 없다
+    ],
+)
+def test_a_report_can_be_made_before_anything_is_comparable(rows):
+    d = R.build(rows, "live")
+    for text in (R.markdown(d), R.page(d, Path())):
+        assert "견주지 않습니다" in text and "K-EXAONE 2.5" in text
+    assert "사용자가 멈췄거나" in R.markdown(d) or not rows[0]["void"]
+    assert "통과한 시험" not in R.page(d, Path())  # 견줄 것이 없으면 그래프도 없다
 
 
 def test_mock_results_are_marked_and_never_published(tmp_path):
