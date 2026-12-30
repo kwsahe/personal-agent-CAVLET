@@ -1,10 +1,12 @@
 """영상 템플릿(demo/youtube/filmkit). 모델도, 마우스도, 실제 녹화도 쓰지 않는다. 화면은 도형으로 그린 가상 기록이다."""
 
 import json
+import math
 import os
 import shutil
 import subprocess
 import sys
+from array import array
 from pathlib import Path
 
 import pytest
@@ -530,6 +532,21 @@ def test_only_what_is_read_aloud_is_changed(kit, episode):
     assert kit.voice.aloud(show, "합계 30") == "합계 삼십"
     with pytest.raises(kit.settings.Bad, match="없는 목소리"):
         kit.voice.write(show, sheet, "모르는 목소리")
+
+
+def test_a_breath_or_a_click_in_a_pause_is_silenced_and_words_are_kept(kit):
+    def tone(ms, size):
+        return [round(size * math.sin(n * 0.2)) for n in range(48 * ms)]
+
+    word, breath, click, rest = tone(300, 9000), tone(120, 80), tone(10, 400), [0] * 48 * 100
+    long = array("h", word + rest + breath + rest + click + rest + word)
+    assert kit.voice.hush(long, 48000) == [pytest.approx((0.35, 0.67), abs=0.02)]
+    end = len(word) + 48 * 430
+    assert not any(long[len(word) + 48 * 60 : end - 48 * 70])  # 쉼에는 아무 소리도 없다
+    assert list(long[: len(word)]) == word and list(long[end:]) == word
+    short = array("h", word + [0] * 48 * 60 + click + [0] * 48 * 60 + word)  # ㅌ 앞의 짧은 막힘일 수 있다
+    before = list(short)
+    assert kit.voice.hush(short, 48000) == [] and list(short) == before
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg 가 없습니다")
