@@ -1,5 +1,7 @@
 # 한글 비교 시험: 방법
 
+> 지금은 멈춰 두었습니다. 2026-12-30부터 비교는 [Excel](EXCEL_BENCHMARK.md)로 합니다.
+
 직접 만든 CAVLET Computer Use에 서로 다른 모델을 연결하고, 이 PC의 한컴오피스 한글로 같은 일을 맡겨 견줍니다. 이 문서는 시험하는 방법을 적은 것입니다. 결과는 [보고서](COMPUTER_USE_BENCHMARK_REPORT.md), 계획은 [Phase 5.4 계획](PHASE_5_4_PLAN.md), 지금 상태는 [인수인계](PHASE_5_4_HANDOFF.md)에 있습니다.
 
 가상 데스크톱에서 한 앞의 비교는 [모델 비교 시험](MODEL_BENCHMARK.md)에 따로 있습니다. 환경과 문제가 달라 숫자를 섞지 않습니다.

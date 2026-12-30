@@ -7,7 +7,6 @@ ponytail: 단추를 한국어 한글 2024 의 이름으로 찾는다. 다른 판
 """
 
 import re
-import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -16,6 +15,7 @@ import comtypes
 
 from app.host import hwp, win32
 from app.host.hand import dubeolsik
+from app.host.paper import Paper
 from app.host.uia import Fail, Node, Uia
 
 COMError = comtypes.COMError  # type: ignore[attr-defined]
@@ -33,25 +33,20 @@ def label(node: Node) -> str:
     return node.name.split(" : ")[0]
 
 
-class Hancom:
+class Hancom(Paper):
+    app, name, read_tool, save_title = "hancom", "한글", "hancom_read", "다른 이름으로 저장하기"
+
     def __init__(self, ui: Uia) -> None:
-        self.ui, self.hand = ui, ui.hand
+        super().__init__(ui)
         self.shown: list[tuple[int, str]] = []  # 모델이 본 문서 (차례, 지문)
 
     # ── 창과 문서 ────────────────────────────────────────────
-
-    def _mine(self) -> list[int]:
-        return [h for h, a in self.ui.windows() if a == "hancom" and h in self.ui.mine]
 
     def strangers(self) -> bool:
         """비서가 켜지 않은 한글이 떠 있는지. 있으면 사용자의 문서와 섞일 수 있어 시작하지 않는다."""
         return any(
             win32.class_name(h).startswith("HwndWrapper[Hwp.exe") and not self.ui.belongs(h) for h in win32.windows()
         )
-
-    def _inside(self, path: str) -> bool:
-        """새 문서이거나 시험 폴더 안의 문서인지."""
-        return not path or (self.ui.folder is not None and self.ui.folder in Path(path).resolve().parents)
 
     @staticmethod
     def _path(app: Any) -> str:
@@ -99,16 +94,6 @@ class Hancom:
         if not self._inside(self._path(app)):
             raise Fail("OUTSIDE_WORK_FOLDER", "시험 폴더 밖의 문서가 열려 있어 읽거나 고치지 않습니다.")
         return hwnd, app
-
-    def _wait(self, ready: Callable[[], Any], seconds: float) -> Any:
-        end = time.monotonic() + seconds
-        while True:
-            self.hand.guard.gate()
-            if found := ready():
-                return found
-            if time.monotonic() > end:
-                return None
-            time.sleep(0.1)
 
     def new(self, open_app: Callable[[str, list[str]], int]) -> None:
         """새 빈 문서를 앞에 둔다. 한글이 꺼져 있으면 켜고, 시작 화면에서 ‘새 문서’를 누른다."""
@@ -212,15 +197,6 @@ class Hancom:
 
     # ── 손놀림 ───────────────────────────────────────────────
 
-    def _still(self, hwnd: int) -> None:
-        """글자가 다른 창으로 들어가지 않게, 한글 문서가 아직 앞에 있는지 본다."""
-        front = win32.foreground()
-        if front == hwnd:
-            return
-        if self.ui.belongs(front):
-            raise Fail("BLOCKED_BY_DIALOG", f"한글이 다른 창을 띄웠습니다: {win32.title(front)}")
-        self.ui.on_top(hwnd)  # 남의 창이 앞에 있으면 여기서 멈춘다
-
     def _type(self, hwnd: int, app: Any, text: str) -> None:
         first = re.match(r"[^\s가-힣]{1,4} ", text)  # ‘1. ’, ‘- ’, ‘* ’를 치면 한글이 자동 번호로 바꿔 글에서 뺀다
         if first and not hwp.heading(app):
@@ -254,12 +230,6 @@ class Hancom:
                 break
             self._keys(hwnd, *["backspace"] * moved, "hangul")
         raise Fail("TEXT_MISMATCH", f"‘{syllables}’을(를) 쓰지 못했습니다. hancom_read 로 문서를 확인하세요.")
-
-    def _keys(self, hwnd: int, *keys: str) -> None:
-        for k in keys:
-            self._still(hwnd)
-            self.hand.press(k)
-            time.sleep(0.05)
 
     def _find(self, hwnd: int, name: str, role: str = "") -> Node:
         root = self.ui.tree(hwnd)
@@ -361,18 +331,6 @@ class Hancom:
         return {"written": len(paragraphs), **self._tell(turn, app)}
 
     # ── 표 ───────────────────────────────────────────────────
-
-    def _dialog(self, hwnd: int, title: str) -> int:
-        """한글이 띄운 대화상자가 그려질 때까지 기다린다."""
-
-        def there() -> int:
-            return next((h for h, _ in self.ui.windows() if win32.owner(h) == hwnd and win32.title(h) == title), 0)
-
-        found = self._wait(there, 5)
-        if not found:
-            raise Fail("NO_DIALOG", f"한글의 ‘{title}’ 창이 뜨지 않았습니다.")
-        time.sleep(0.3)
-        return int(found)
 
     def _number(self, dialog: int, name: str, value: int) -> None:
         """숫자 칸을 누르고 값을 쓴다. 지금 값은 칸의 이름에 함께 적혀 있다."""
@@ -579,26 +537,3 @@ class Hancom:
             top = self.ui.blocking(self.ui.windows())
             raise Fail("NOT_SAVED", f"저장을 확인하지 못했습니다.{f' 떠 있는 창: {win32.title(top)}' if top else ''}")
         return {"saved": file.name, **self._tell(turn, app)}
-
-    def _save_as(self, hwnd: int, path: str) -> None:
-        d = self._dialog(hwnd, "다른 이름으로 저장하기")
-        root = self.ui.tree(d)
-        nodes = list(root.walk()) if root else []
-        box = self.ui.file_box(root) if root else None
-        kinds = [str(n.p["content"] or "") for n in nodes if n.role == "combo box" and "형식" in n.name]
-        if box is None or not any(".hwpx" in k for k in kinds):
-            self._keys_to(d, "escape")
-            raise Fail("NOT_HWPX", f"저장 창의 파일 형식이 HWPX가 아닙니다: {', '.join(kinds)[:80]}")
-        self.ui.press(box)
-        self.hand.press("ctrl+a")
-        self.hand.type(path)
-        if not self._wait(lambda: self.ui.text_of(self.ui.again(box)) == path, 3):
-            self._keys_to(d, "escape")
-            raise Fail("TEXT_MISMATCH", "저장 창에 파일 이름이 그대로 들어가지 않았습니다.")
-        self.ui.press(next(n for n in nodes if n.p["aid"] == "1" and n.role == "button"))
-        self._wait(lambda: not win32.alive(d), 10)
-
-    def _keys_to(self, dialog: int, key: str) -> None:
-        if win32.foreground() == dialog:
-            self.hand.press(key)
-            time.sleep(0.3)

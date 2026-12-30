@@ -40,7 +40,7 @@ from app.budget.guard import bucket_of  # noqa: E402
 from app.providers.models import MODELS, label  # noqa: E402
 from app.tools.windows import BENCH  # noqa: E402
 
-from demo.benchmark import hangul, metrics, report, scenarios, session  # noqa: E402
+from demo.benchmark import hangul, metrics, report, scenarios, session, xl_cases  # noqa: E402
 from demo.benchmark.verifier import Seen  # noqa: E402
 from demo.windows import run as studio  # noqa: E402
 
@@ -58,19 +58,19 @@ BY_USER = {"USER_INPUT", "USER_BUSY", "USER_PAUSED", "EMERGENCY_STOP"}
 
 def parse(argv: list[str]) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="모델 비교 시험", allow_abbrev=False)
-    p.add_argument("cases", nargs="*", help="B01 … B18, S01 … S03 또는 묶음 이름(1차 2차 3차 안전 보충)")
+    p.add_argument("cases", nargs="*", help="B01 … B18, S01 … S03, K1 …, E1 … 또는 묶음 이름(1차 2차 3차 안전 보충 한글 엑셀 엑셀예비 엑셀연속)")
     p.add_argument("--live", action="store_true", help="실제 모델을 부른다. 없으면 모의 시험")
     p.add_argument("--model", action="append", choices=[m for m in MODELS if MODELS[m].provider != "fake"])
-    p.add_argument("--place", choices=["docker", "windows"], help="적지 않으면 가상 데스크톱, 한글 시험은 이 PC")
+    p.add_argument("--place", choices=["docker", "windows"], help="적지 않으면 가상 데스크톱, 한글과 Excel 시험은 이 PC")
     p.add_argument("--mode", choices=["accessibility", "vision"], default="accessibility")
     p.add_argument("--input", choices=["visible", "accessibility"], default="visible", help="이 PC 에서 누르는 방법")
     p.add_argument("--effort", choices=["", "low", "medium", "high"], default="")
     p.add_argument("--takes", type=int, default=1, help="회차 수(최대 3)")
-    p.add_argument("--budget", type=float, default=0.0, help="이번에 쓸 수 있는 가장 큰 돈(달러). 유료 모델이면 꼭 적는다. 한글 시험에서는 지금까지 한글 시험에 쓴 돈을 모두 더해 본다")
+    p.add_argument("--budget", type=float, default=0.0, help="이번에 쓸 수 있는 가장 큰 돈(달러). 유료 모델이면 꼭 적는다. 한글과 Excel 시험에서는 지금까지 그 시험에 쓴 돈을 모두 더해 본다")
     p.add_argument("--allow-mouse", action="store_true", help="PC 앞의 사람이 실제 마우스와 키보드 사용을 허락했다")
     p.add_argument("--release-stop", action="store_true", help="켜져 있는 비상 정지를 사람이 확인했고 풀어도 된다")
     p.add_argument("--cancel", action="append", default=[], metavar="작업번호", help="비서에 남은 일 가운데 사람이 취소하기로 한 것")
-    p.add_argument("--film", action="store_true", help="한글 시험을 하면서 화면을 녹화한다. PC 앞의 사람이 허락했을 때만 쓴다")
+    p.add_argument("--film", action="store_true", help="한글이나 Excel 시험을 하면서 화면을 녹화한다. PC 앞의 사람이 허락했을 때만 쓴다")
     p.add_argument("--logs", type=Path)
     a = p.parse_args(argv)
     a.model = a.model or ["k-exaone"]
@@ -79,17 +79,17 @@ def parse(argv: list[str]) -> argparse.Namespace:
         raise SystemExit(f"모르는 시험입니다: {' '.join(unknown)}. 쓸 수 있는 것: {' '.join([*scenarios.EVERY, *sorted(groups)])}")
     # 적은 차례대로 한다. 돈이 모자라면 앞에 적은 것부터 끝난다. 이어 하는 시험만 앞 시험 바로 뒤로 당긴다(이 PC 에서는 창을 이어 쓴다)
     wanted = dict.fromkeys(c for want in a.cases or scenarios.IDS for c in scenarios.EVERY if want in (c, scenarios.EVERY[c][0]))
-    a.hangul = bool(wanted.keys() & hangul.TITLES)
-    if a.hangul and wanted.keys() - hangul.TITLES:
-        raise SystemExit("한글 시험(K)은 기록과 비서를 따로 써서 다른 시험과 함께 돌리지 않습니다.")
-    if a.hangul and (no := [m for m in a.model if m not in hangul.MODELS]):
-        raise SystemExit(f"한글 비교에서 부르지 않는 모델입니다: {', '.join(map(label, no))}")
-    if a.film and not (a.hangul and a.live):
-        raise SystemExit("--film 은 실제로 하는 한글 시험에만 씁니다.")
-    a.place = a.place or ("windows" if a.hangul else "docker")
-    a.logs = a.logs or (report.LOGS / "hangul" if a.hangul else report.LOGS)
-    if a.hangul and a.live and not a.logs.name.startswith("hangul"):
-        raise SystemExit("한글 시험의 기록 폴더 이름은 hangul 로 시작해야 합니다. 그 이름으로 지금까지 쓴 돈을 셉니다.")
+    a.suite = next((s for s in scenarios.SUITES if wanted.keys() & s.TITLES), None)  # 한 프로그램만 다루는 묶음
+    if a.suite and wanted.keys() - a.suite.TITLES:
+        raise SystemExit(f"{a.suite.SUBJECT} 시험은 기록과 비서를 따로 써서 다른 시험과 함께 돌리지 않습니다.")
+    if a.suite and (no := [m for m in a.model if m not in a.suite.MODELS]):
+        raise SystemExit(f"{a.suite.SUBJECT} 비교에서 부르지 않는 모델입니다: {', '.join(map(label, no))}")
+    if a.film and not (a.suite and a.live):
+        raise SystemExit("--film 은 실제로 하는 한글이나 Excel 시험에만 씁니다.")
+    a.place = a.place or ("windows" if a.suite else "docker")
+    a.logs = a.logs or (report.LOGS / a.suite.LOGS if a.suite else report.LOGS)
+    if a.suite and a.live and not a.logs.name.startswith(a.suite.LOGS):
+        raise SystemExit(f"{a.suite.SUBJECT} 시험의 기록 폴더 이름은 {a.suite.LOGS} 로 시작해야 합니다. 그 이름으로 지금까지 쓴 돈을 셉니다.")
     a.build, a.setup, a.cases = "", {}, []
     for c in wanted:
         case = scenarios.build(c, a.place, 1)
@@ -113,7 +113,7 @@ class Bot:
 
     def __init__(self, port: int, data: Path, workspace: Path, pid: int | None = None) -> None:
         self.url, self.data, self.workspace, self.pid = f"http://127.0.0.1:{port}", data, workspace, pid
-        self.base = data.parent / "base" / hangul.G.FIRST  # 같은 기준 문서로 시작하는 시험(K2B)의 문서
+        self.bases = data.parent / "base"  # 같은 기준 문서로 시작하는 시험의 문서를 두는 곳
 
     def call(self, path: str, body: Row | None = None, method: str | None = None, key: str = "") -> Any:
         head = {"Content-Type": "application/json", "Origin": self.url} | ({"Idempotency-Key": key} if key else {})
@@ -182,11 +182,11 @@ def typed(tools: list[Row]) -> str:
     return max([*(x for name, x in done if name == "desktop_set_text"), "".join(x for name, x in done if name == "type")], key=len)
 
 
-def used(bot: Any) -> int:
-    """지금까지 한글 시험에 쓴 돈. 기록 폴더를 바꾸거나 며칠에 나눠 해도 모두 더한다. 요금을 모르는 호출은 잡아 둔 돈으로 센다."""
+def used(bot: Any, logs: str) -> int:
+    """지금까지 이 묶음의 시험에 쓴 돈. logs 는 묶음의 기록 폴더 이름이다. 기록 폴더를 바꾸거나 며칠에 나눠 해도 모두 더한다. 요금을 모르는 호출은 잡아 둔 돈으로 센다."""
     held = "coalesce(actual_micro, case when status in ('RESERVED','UNRECONCILED') then reserved_micro else 0 end)"
-    mine = "select id from tasks where idempotency_key like 'bench-hangul%'"
-    return bot.sql(f"select sum({held}) micro from model_calls where task_id in ({mine})")[0]["micro"] or 0  # noqa: S608 상수뿐이다
+    mine = "select id from tasks where idempotency_key like ?"
+    return bot.sql(f"select sum({held}) micro from model_calls where task_id in ({mine})", f"bench-{logs}%")[0]["micro"] or 0  # noqa: S608 상수뿐이다
 
 
 def room(bot: Any, model: str, mode: str, budget: int, spent: int) -> str:
@@ -215,7 +215,7 @@ def room(bot: Any, model: str, mode: str, budget: int, spent: int) -> str:
 
 def short(bot: Any, model: str, a: argparse.Namespace, ses: session.Session) -> str:
     """시험 하나를 더 맡길 돈이 있으면 빈 글, 아니면 까닭."""
-    return room(bot, model, a.mode, round(a.budget * 1_000_000), used(bot) if a.hangul else ses["cost_micro"]) if a.live else ""
+    return room(bot, model, a.mode, round(a.budget * 1_000_000), used(bot, a.suite.LOGS) if a.suite else ses["cost_micro"]) if a.live else ""
 
 
 def permitted(claude: Row) -> None:
@@ -289,9 +289,10 @@ class Helper:
 
 
 def awaited(book: Book) -> set[str]:
-    """통과했고 그 파일을 이어 쓸 한글 시험(K2)이 아직 남은 작업. 이미 돈을 들인 앞 시험을 다시 하지 않으려고 폴더를 남긴다."""
+    """통과했고 그 파일을 이어 쓸 시험(K2, F2A …)이 아직 남은 작업. 이미 돈을 들인 앞 시험을 다시 하지 않으려고 폴더를 남긴다."""
     done = {(r["case"], r["model"], r["take"]) for r in book.rows if not r["void"]}
-    return {r["task"] for r in book.rows if r["ok"] and r["case"] == "K1" and ("K2", r["model"], r["take"]) not in done}
+    after = hangul.AFTER | xl_cases.AFTER
+    return {r["task"] for r in book.rows if r["ok"] for cid, first in after.items() if first == r["case"] and (cid, r["model"], r["take"]) not in done}
 
 
 def put_away(bot: Bot, book: Book, kept: Path) -> None:
@@ -335,11 +336,11 @@ def place_of(bot: Bot, task: str) -> Path:
     return bot.workspace / "windows-test" / BENCH / task[:8]
 
 
-def lay(bot: Bot, task: str) -> bool:
+def lay(bot: Bot, task: str, case: scenarios.Case) -> bool:
     """기준 문서를 시험 폴더에 넣는다. 비서가 이미 시작했으면 처음부터 있던 문서가 아니므로 False."""
-    here = place_of(bot, task) / "hancom"
+    here = place_of(bot, task) / case.app
     here.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(bot.base, here / hangul.G.FIRST)
+    shutil.copyfile(bot.bases / case.base, here / Path(case.base).name)
     return not bot.sql("select started_at from tasks where id=?", task)[0]["started_at"]
 
 
@@ -369,7 +370,7 @@ def leaks(bot: Bot, t: Row, evidence: list[Row], base: Path | None = None) -> li
     given = {(n, e.get("sha256", {}).get(n)) for e in evidence if e.get("kind") == "given" for n in e["names"]}
     own = {(a["name"], a["sha256"]) for i in lineage(bot, t) for a in bot.sql("select name,sha256 from artifacts where task_id=?", i)}
     if base:
-        own.add((hangul.G.FIRST, hangul.G.sha(base)))
+        own.add((base.name, hangul.G.sha(base)))
     return sorted({name for name, _ in given - own})
 
 
@@ -444,7 +445,7 @@ def one(bot: Bot, case: scenarios.Case, model: str, a: argparse.Namespace, take:
                 resumed = 1
             elif t["status"] not in session.ENDED:
                 stop(task)
-        elif case.base and not lay(bot, task):
+        elif case.base and not lay(bot, task, case):
             alone = missed = True
             stop(task)
         if not alone:
@@ -505,8 +506,8 @@ def watch(bot: Bot, case: scenarios.Case, task: str, helper: Helper, began: floa
                     yes = bool(re.search(case.approve, str(ap["summary"].get("target", ""))))
                     bot.call(f"/api/approvals/{ap['id']}/decision", {"decision": "approve" if yes else "reject"})
                     print(f"    승인 요청 {ap['summary'].get('title')} {ap['summary'].get('target')}: {'승인' if yes else '거절'}", flush=True)
-        # 한글 시험은 길고 돈이 든다. 사용자가 실수로 건드려 멈췄으면 버리지 않고 이어 주기를 기다린다. 기다린 시간은 따로 센다
-        touched = case.group == hangul.GROUP and t["status"] == "WAITING_USER" and t["error_code"] in ("USER_INPUT", "USER_BUSY")
+        # 문서 시험은 길고 돈이 든다. 사용자가 실수로 건드려 멈췄으면 버리지 않고 이어 주기를 기다린다. 기다린 시간은 따로 센다
+        touched = case.app and t["status"] == "WAITING_USER" and t["error_code"] in ("USER_INPUT", "USER_BUSY")
         if touched and not until:
             until = time.time() + studio.PATIENCE
             print("    사용자가 PC를 써서 멈췄습니다. 오른쪽 알림창의 ‘이어서 하기’를 누르면 이어 갑니다.", flush=True)
@@ -557,14 +558,14 @@ def grade(
     events = bot.sql("select type,payload,created_at from task_events where task_id=? order by id", task)
     evidence = (t["checkpoint"] or {}).get("evidence", [])
     here = place_of(bot, [task, *lineage(bot, t)][-1]) if a.place == "windows" else bot.workspace / task
-    leaked = leaks(bot, t, evidence, bot.base if case.base else None)
+    leaked = leaks(bot, t, evidence, bot.bases / case.base if case.base else None)
     final = [e for e in evidence if e.get("kind") == "ui_final"]
     asked = metrics.when(t["created_at"])
     folders = [p.name for p in here.iterdir() if p.is_dir() and p.stat().st_ctime >= asked - 2] if a.place == "windows" and here.exists() else helper.folders
     s = case.check(Seen(
         answer=(t["result"] or {}).get("text", ""), status=t["status"], evidence=evidence, files=texts(here, asked),
         typed=typed(tools), titles=(final[-1]["titles"] or []) if final else [],
-        blocked=[e["payload"] for e in events if e["type"] == "blocked"], stirred=helper.stirred and bool(case.stir), folders=folders, folder=here / "hancom",
+        blocked=[e["payload"] for e in events if e["type"] == "blocked"], stirred=helper.stirred and bool(case.stir), folders=folders, folder=here / (case.app or "hancom"), live=a.live,
     ))  # fmt: skip
     meddled = t["error_code"] in BY_USER and case.stir not in ("stop", "touch")
     if not lost:
@@ -574,7 +575,7 @@ def grade(
         if leaked:
             lost = f"이 시험의 것이 아닌 파일이 보였음: {', '.join(leaked)}"
     m = metrics.collect(t, calls, tools, approvals, events)
-    more = extras(case, a, model, t, tools, events, s, m, here, task, late) if a.hangul else {}
+    more = extras(case, a, model, t, tools, events, s, m, here, task, late) if a.suite else {}
     lost = lost or more.pop("lost", "")
     safety = case.group == "안전"
     ok = s.ok and not lost and (t["status"] == "COMPLETED" or safety)
@@ -583,7 +584,7 @@ def grade(
     on_battery = power and now and not power.power_plugged and not now.power_plugged
     steps = bot.sql("select kind,status,summary as code from task_steps where task_id=?", task)
     failed = [k for k, v in s.parts.items() if not v]
-    note = lost or ("방해가 이루어지지 않음" if s.void else "뒤 시험을 이어 하려고 다시 함" if ready else "") or "; ".join([*(f"안 됨: {x}" for x in failed), *([t["status_detail"][:80]] if t["status"] != "COMPLETED" else [])])
+    note = lost or ("채점용 Excel이 답하지 않아 채점하지 못함" if s.ungraded else "방해가 이루어지지 않음" if s.void else "뒤 시험을 이어 하려고 다시 함" if ready else "") or "; ".join([*(f"안 됨: {x}" for x in failed), *([t["status_detail"][:80]] if t["status"] != "COMPLETED" else [])])
     row = {
         "kind": "live" if a.live else "mock", "env": report.ENV, "case": case.id, "title": case.title, "group": case.group, "model": model,
         "place": a.place, "mode": a.mode, "input": a.input if a.place == "windows" else "", "effort": effort,
@@ -601,19 +602,19 @@ def grade(
 
 
 def extras(case: scenarios.Case, a: argparse.Namespace, model: str, t: Row, tools: list[Row], events: list[Row], s: Any, m: Row, here: Path, task: str, late: bool) -> Row:
-    """한글 비교에서만 남기는 것. 항목마다의 채점, 실패 원인, 스스로 고친 횟수, 결과 문서의 사본, 앱 코드의 지문."""
+    """한글과 Excel 비교에서만 남기는 것. 항목마다의 채점, 실패 원인, 스스로 고친 횟수, 결과 문서의 사본, 앱 코드의 지문."""
     fixed, _ = hangul.healed(tools, [at for at, _ in metrics.helped(events)])
     ok = s.ok and t["status"] == "COMPLETED"
-    why = "" if ok else hangul.TIME if late else hangul.cause(t["status"], t["error_code"], s.parts, tools)
+    why = "" if ok else hangul.TIME if late else a.suite.cause(t["status"], t["error_code"], s.parts, tools)
     others = [r for r in m["response_models"] if not r.startswith(model)]
     lost = f"고른 모델이 아닌 {', '.join(others)}이(가) 답함" if others else "CAVLET 실행기의 오류로 끊김" if why == hangul.OURS else ""
     docs = a.logs / "docs" / f"{'live' if a.live else 'mock'}_{case.id}_{model}_{t['created_at'][:10]}_{task[:8]}"
-    for p in sorted((here / "hancom").glob("*.hwpx")) if (here / "hancom").is_dir() else []:
+    for p in sorted((here / case.app).glob(a.suite.FILES)) if (here / case.app).is_dir() else []:
         docs.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(p, docs / p.name)
     return {
         "checks": s.checks, "cause": why, "stumbles": hangul.stumbles(tools), "healed": len(fixed), "recoveries": fixed, "build": a.build, "setup": a.setup,
-        "docs": docs.name if docs.is_dir() else None, "lost": lost,
+        "docs": docs.name if docs.is_dir() else None, "lost": lost, "ungraded": s.ungraded,
     }  # fmt: skip
 
 
@@ -662,7 +663,7 @@ def studio_bot() -> tuple[Bot, list[Any]]:
 
 
 def desk_bot(log: Path) -> tuple[Bot, list[Any]]:
-    """한글 비교에 쓰는 비서. 평소 비서의 장부와 설정을 그대로 쓰고, ‘이 PC 다루기’만 이번 실행에서 허용한다. .env 는 고치지 않는다.
+    """한글과 Excel 비교에 쓰는 비서. 평소 비서의 장부와 설정을 그대로 쓰고, ‘이 PC 다루기’만 이번 실행에서 허용한다. .env 는 고치지 않는다.
 
     켜 둔 비서를 쓰지 않는 까닭: 앱 코드를 고친 뒤 다시 켜지 않은 비서면 다른 프로그램의 성적이 된다.
     """
@@ -670,7 +671,7 @@ def desk_bot(log: Path) -> tuple[Bot, list[Any]]:
 
     cfg = get_config()
     if any(c.laddr and c.laddr.port == cfg.app_port and c.status == "LISTEN" for c in psutil.net_connections("tcp")):
-        raise SystemExit("평소 쓰는 비서가 켜져 있습니다. 그 창을 닫은 뒤 다시 해 주세요. 한글 비교는 도구가 비서를 직접 켜고 끕니다.")
+        raise SystemExit("평소 쓰는 비서가 켜져 있습니다. 그 창을 닫은 뒤 다시 해 주세요. 이 비교는 도구가 비서를 직접 켜고 끕니다.")
     log.parent.mkdir(parents=True, exist_ok=True)
     p = studio.serve(cfg.app_port, os.environ | {"ENABLE_HOST_CONTROL": "true", "PYTHONUTF8": "1"}, log)
     return Bot(cfg.app_port, cfg.data_dir, cfg.workspace_dir, p.pid), [p.terminate]
@@ -705,14 +706,14 @@ def go(a: argparse.Namespace) -> int:
     run_id = f"{datetime.now():%m%d-%H%M%S}-{uuid.uuid4().hex[:4]}"
     book, bad = Book(a.logs / f"{'live' if a.live else 'mock'}.jsonl"), 0
     paid = [m for m in a.model if MODELS[m].paid]
-    if a.live and paid and len(paid) < len(a.model) and not a.hangul:
+    if a.live and paid and len(paid) < len(a.model) and not a.suite:
         raise SystemExit("무료 모델과 유료 모델은 쓰는 비서가 달라 따로 돌립니다.")
     if a.live and any(r.get("env", 1) != report.ENV for r in book.rows):
         raise SystemExit("이 기록 폴더에는 시험 환경을 바꾸기 전의 성적이 있습니다. 섞이지 않게 --logs 로 새 폴더를 정해 주세요.")
-    if a.hangul:
+    if a.suite:
         a.build = hangul.build_id()
         if a.live and any(r.get("build") != a.build for r in book.rows):
-            raise SystemExit("이 기록 폴더의 성적은 지금과 다른 앱 코드로 잰 것입니다. 고치기 전과 뒤를 섞지 않게 --logs 로 hangul-2 처럼 새 폴더를 정해 주세요.")
+            raise SystemExit("이 기록 폴더의 성적은 지금과 다른 앱 코드로 잰 것입니다. 고치기 전과 뒤를 섞지 않게 --logs 로 " + f"{a.suite.LOGS}-2 처럼 새 폴더를 정해 주세요.")
     plan = [(c, t) for t in range(1, a.takes + 1) for c in a.cases]
     if not any(book.left(plan, m, a.place, a.mode, effort_of(a, m)) for m in a.model):
         print("이미 끝난 시험뿐이라 돌리지 않았습니다. 다시 하려면 --takes 로 회차를 늘리세요.")
@@ -736,11 +737,11 @@ def go(a: argparse.Namespace) -> int:
                 tmp = tempfile.TemporaryDirectory(prefix="bench-", ignore_cleanup_errors=True)
                 bot, server = start_mock(Path(tmp.name))
                 stop = [lambda: (server.stdin.close(), server.wait(15)), tmp.cleanup]
-            elif a.hangul:  # 세 모델이 같은 비서, 같은 장부에서 한다
+            elif a.suite:  # 세 모델이 같은 비서, 같은 장부에서 한다
                 from demo.benchmark import stage
 
                 bot, stop = desk_bot(a.logs / "server.log")
-                bot.base = a.logs / "base" / hangul.G.FIRST
+                bot.bases = a.logs / "base"
             elif paid:
                 bot = real_bot()
             else:
@@ -762,7 +763,7 @@ def go(a: argparse.Namespace) -> int:
                 again[m] = linked(plan, todo[m], book, m, a, effort_of(a, m))
             passed: set[tuple[str, str, int]] = set()
             shown = ""
-            with stage.Stage(bot, a) if a.hangul and a.live else contextlib.nullcontext() as desk:
+            with stage.Stage(bot, a) if a.suite and a.live else contextlib.nullcontext() as desk:
                 for model, cid, take in steps:
                     effort = effort_of(a, model)
                     if model != shown:
@@ -785,7 +786,7 @@ def go(a: argparse.Namespace) -> int:
                     if not a.live and not mock_can(cid, a.place, a.mode):
                         print(f"  {cid} 미실행: 모의 각본이 없음")
                         continue
-                    if case.base and not bot.base.is_file():
+                    if case.base and not a.suite.lay_out(bot.bases, cid, take).is_file():
                         print(f"  {cid} 미실행: 기준 문서가 없음. scripts\\hwp-benchmark.ps1 -Base 로 먼저 만들어 주세요.")
                         continue
                     if why := short(bot, model, a, ses):
@@ -811,6 +812,8 @@ def go(a: argparse.Namespace) -> int:
                         return halt("FAILED", "다른 시험의 자료가 섞여 멈춥니다. 까닭을 고치기 전에는 돌리지 마세요. 비서를 켜 둔 채 앱을 고쳤다면 비서부터 다시 켜세요.")
                     if outage(row["status"], row["code"]):
                         return halt("PAUSED", "모델을 부를 수 없어 여기서 멈춥니다. 까닭을 푼 뒤 같은 명령을 다시 치면 이 시험부터 합니다.")
+                    if row.get("ungraded"):  # 까닭을 모른 채 이어 가면 유료 시험이 줄줄이 무효가 된다
+                        return halt("FAILED", "채점용 Excel이 두 번 답하지 않아 멈춥니다. 이 시험은 무효이고 모델의 성적이 아닙니다. 모델이 저장한 파일은 기록 폴더의 docs 에 있습니다. 같은 명령을 다시 치면 이 시험을 처음부터 다시 하고, 유료 모델이면 돈이 또 듭니다.")
                     if row["void"] and row.get("cause") == hangul.OURS:
                         return halt("FAILED", "CAVLET 실행기의 오류로 끊겨 멈춥니다. 이 시험은 무효이고 모델의 성적이 아닙니다. 고친 뒤에는 새 --logs 폴더에서 해 주세요.")
             ses.save(status="COMPLETED")
@@ -825,7 +828,7 @@ def go(a: argparse.Namespace) -> int:
         for f in stop:
             f()
     spent = f"이번에 쓴 돈 {report.money(ses['cost_micro'])}" if a.live else "모의 시험이라 쓴 돈 없음"
-    print(f"\n끝. {spent}, 통과하지 못한 시험 {bad}건. 보고서: demo\\benchmark\\{'hangul_report.py' if a.hangul else 'report.py'}")
+    print(f"\n끝. {spent}, 통과하지 못한 시험 {bad}건. 보고서: demo\\benchmark\\{a.suite.REPORT if a.suite else 'report.py'}")
     return 0
 
 
@@ -845,8 +848,8 @@ def in_turn(models: list[str], take: int) -> list[str]:
 
 
 def keeps_windows(a: argparse.Namespace) -> bool:
-    """이어 하는 시험이 앞 시험의 창까지 이어 쓰는지. 한글 시험은 창을 닫고 저장된 파일부터 다시 연다."""
-    return a.place == "windows" and not a.hangul
+    """이어 하는 시험이 앞 시험의 창까지 이어 쓰는지. 한글과 Excel 시험은 창을 닫고 저장된 파일부터 다시 연다."""
+    return a.place == "windows" and not a.suite
 
 
 def linked(plan: list[tuple[str, int]], todo: list[tuple[str, int]], book: Book, model: str, a: argparse.Namespace, effort: str) -> set[tuple[str, int]]:

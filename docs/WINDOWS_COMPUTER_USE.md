@@ -1,6 +1,6 @@
 # 이 PC의 프로그램을 AI가 다루기
 
-AI 모델이 Windows 11에서 실제 마우스와 키보드로 계산기, 메모장, 파일 탐색기, 시험용 Chrome을 다룬다. 화면은 그림이 아니라 단추와 입력 칸의 목록(글)으로 읽는다. 가상 데스크톱에서 쓰던 방식([EXAONE_COMPUTER_USE.md](EXAONE_COMPUTER_USE.md))을 넓힌 것이고, 가상 데스크톱은 그대로 기본값이다.
+AI 모델이 Windows 11에서 실제 마우스와 키보드로 계산기, 메모장, 파일 탐색기, 시험용 Chrome을 다룬다. 한컴오피스 한글([안내](HANCOM_COMPUTER_USE.md))과 Microsoft Excel([안내](EXCEL_COMPUTER_USE.md))은 따로 적었다. 화면은 그림이 아니라 단추와 입력 칸의 목록(글)으로 읽는다. 가상 데스크톱에서 쓰던 방식([EXAONE_COMPUTER_USE.md](EXAONE_COMPUTER_USE.md))을 넓힌 것이고, 가상 데스크톱은 그대로 기본값이다.
 
 켜는 방법은 [README](../README.md#이-pc의-프로그램-맡기기), 멈췄을 때 할 일은 [RUNBOOK](RUNBOOK.md#이-pc를-다룰-때), 이렇게 정한 까닭은 [ADR 0007](adr/0007-windows-native.md)에 있다.
 

@@ -32,6 +32,10 @@ _TABLE = re.compile(
     r"((?<![가-힣])|(?<=예산)|(?<=일정)|(?<=비교)|(?<=시간)|(?<=계획)|(?<=정리)|(?<=요약)|(?<=가격)|(?<=비용))"
     r"표(?=$|[^가-힣]|[를로가는도에와의])"
 )
+_NO_CHART = re.compile(
+    r"((차트|그래프)(나|와|랑|,)?\s*)+(는|은|를|을|도)?\s*(없이|빼|말고|넣지|만들지|그리지|추가하지|필요\s?없|필요하지)"
+)
+_CHART = re.compile(r"차트|그래프")
 _CALCULATES = re.compile(r"계산(?!기)|더하|더한|빼|뺀|곱|나누|나눈|합계|합산")
 
 
@@ -54,6 +58,10 @@ def wanted_files(goal: str, known: Iterable[str] = ()) -> list[str]:
 def wants_table(goal: str) -> bool:
     """표를 만들거나 고쳐 달라는 말이 있는지. 발표, 목표, 표현 같은 낱말은 표가 아니다."""
     return bool(_TABLE.search(_NO_TABLE.sub(" ", goal)))
+
+
+def wants_chart(goal: str) -> bool:
+    return bool(_CHART.search(_NO_CHART.sub(" ", goal)))
 
 
 def _decimal(text: str) -> Decimal:
@@ -133,6 +141,14 @@ def _verify_desktop(
             shape = ", ".join(f"{t['rows']}줄 {t['columns']}칸" for t in tables)
             detail = f"{last_paper['name']}에 표 {len(tables)}개({shape})" if tables else "저장된 문서에 표가 없습니다."
             out.append(("문서의 표", bool(tables), detail))
+    if books := [e for e in evidence if e.get("kind") == "file" and "workbook" in e]:
+        book = books[-1]
+        if book["workbook"] is None:
+            out.append(("통합 문서", False, f"{book['name']}을(를) 통합 문서로 읽지 못했습니다."))
+        elif wants_chart(asked):
+            n = sum(s["charts"] for s in book["workbook"]["sheets"])
+            detail = f"{book['name']}에 차트 {n}개" if n else "저장된 통합 문서에 차트가 없습니다."
+            out.append(("문서의 차트", n > 0, detail))
     if here and _FOLDER.search(goal):
         folders = final["folders"]
         out.append(("만든 폴더", bool(folders), f"새 폴더: {', '.join(folders)}" if folders else "새 폴더가 없습니다."))

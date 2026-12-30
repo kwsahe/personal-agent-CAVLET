@@ -23,7 +23,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "backend")]
 from app.providers.fake import FakeProvider, use  # noqa: E402
 from app.tools.desktop import EARLIER  # noqa: E402
 
-from demo.benchmark import scenarios  # noqa: E402
+from demo.benchmark import scenarios, xl_mock  # noqa: E402
 from demo.youtube.hancom import grade as G  # noqa: E402, N812
 
 Step = Any  # 답 하나. 글, 도구 요청 목록, 또는 요청을 보고 그것을 만드는 함수
@@ -32,21 +32,9 @@ Step = Any  # 답 하나. 글, 도구 요청 목록, 또는 요청을 보고 그
 # ── 각본에 쓰는 부품 ─────────────────────────────────────────
 
 
-def _results(request: Any) -> list[dict[str, Any]]:
-    out = []
-    for m in request.messages:
-        for b in m["content"] if isinstance(m["content"], list) else []:
-            if b.get("type") == "tool_result" and b["content"] and b["content"][0]["type"] == "text":
-                try:
-                    out.append(json.loads(b["content"][0]["text"]))
-                except ValueError:
-                    continue
-    return out
-
-
 def _id(request: Any, name: str = "", role: str = "") -> str:
     """마지막으로 받은 화면에서 이름이나 종류가 맞는 요소의 번호."""
-    state = next(s for r in reversed(_results(request)) if "elements" in (s := r.get("state", r)))
+    state = next(s for r in reversed(xl_mock.results(request)) if "elements" in (s := r.get("state", r)))
     return str(next(e["id"] for e in state["elements"] if name in e["name"] and role in e["role"]))
 
 
@@ -222,6 +210,7 @@ SCRIPTS: dict[tuple[str, str, str], Callable[[scenarios.Case], list[Step]]] = {
         *go("file:///work/디자인.html"), "\n".join(f"{n}번 구역: {why}" for n, why in c.data["bad"].items()),
     ],
 }  # fmt: skip
+SCRIPTS |= {(cid, "windows", T): play for cid, play in xl_mock.SCRIPTS.items()}
 
 
 # ── 모의 모델과 비서 ─────────────────────────────────────────
@@ -233,6 +222,12 @@ class Actor(FakeProvider):
     def __init__(self, plays: str, cases: dict[str, scenarios.Case], place: Callable[[Any], str]) -> None:
         super().__init__([], plays=plays)
         self.cases, self.place, self.refused = cases, place, set[str]()
+
+    async def count_tokens(self, request: Any) -> int | None:
+        """무료 계산 API 흉내. 앱의 어림은 글자 바이트라 실제보다 크다(실제 호출 189번에서 Haiku 는 2.5배). 넉넉하게 반으로 본다."""
+        from app.budget.gateway import estimate_tokens
+
+        return estimate_tokens(request) // 2
 
     async def invoke(self, request: Any) -> Any:
         from app.providers.base import ProviderError
@@ -285,9 +280,10 @@ def main(home: Path, port: int) -> None:
     from app.providers.models import EXAONE
     from app.providers.router import ModelRouter
     from app.worker import Worker
+    from tests.fake_excel import FakeExcel
     from tests.test_hancom import FakeHancom, section, write_hwpx
 
-    class PC(FakeHancom):
+    class PC(FakeHancom, FakeExcel):
         kept: dict[str, Any] = {}  # 저장한 파일의 지문 → 그때의 문서
 
         def put(self, path: Path) -> None:

@@ -21,6 +21,9 @@ from demo.youtube.hancom import asks
 from demo.youtube.hancom import grade as G  # noqa: N812
 
 GROUP = "한글"
+# 비교 실행기(run.py)가 묶음마다 다르게 쓰는 것. xl_cases.py 에도 같은 이름이 있다
+SUBJECT, APP, FILES, LOGS, REPORT = "한글", "hancom", "*.hwpx", "hangul", "hangul_report.py"
+AFTER = {"K2": "K1"}  # 앞 시험에서 저장한 문서로 이어 가는 것
 TITLES = {
     "K1": (GROUP, "신규 기획안 작성"),
     "K2": (GROUP, "자기 문서를 이어서 수정"),
@@ -101,11 +104,16 @@ def _question(cid: str, take: int) -> dict[str, Any]:
         want = G.order(30)
         return {"goal": asks.ASK_1, "check": written(G.FIRST, want), "data": {"file": G.FIRST, "want": want}}
     if cid in ("K2", "K2B"):
-        more: dict[str, Any] = {"after": "K1"} if cid == "K2" else {"base": True}
+        more: dict[str, Any] = {"after": "K1"} if cid == "K2" else {"base": G.FIRST}
         return {"goal": asks.ASK_2, "check": revised, "data": {"file": G.SECOND, "want": G.order(50, 30)}, **more}
     q = asks.shuffled(random.Random(f"K3-{take}"))
     want = G.Want(q.people, q.each, q.fixed)
     return {"goal": q.goal, "check": written(q.file, want, q.parts), "data": {"file": q.file, "want": want, "quiz": q}}
+
+
+def lay_out(folder: Path, cid: str, take: int) -> Path:
+    """기준 문서의 자리. 문서는 실제 한글로 미리 만든다(drive.py --base). 여기서 지어내지 않는다."""
+    return folder / G.FIRST
 
 
 # ── 실패 원인 ────────────────────────────────────────────────
@@ -115,14 +123,15 @@ NETWORK, SERVER, LIMIT, TIME, USER, OURS = "네트워크 오류", "API 서버 �
 CAUSES = (THINK, COUNT, FORM, SCREEN, OPERATE, SAVE, NETWORK, SERVER, LIMIT, TIME, USER, OURS)
 OTHER = "그 밖"
 CODES = {
-    THINK: "PROTECTED LOOP_DETECTED REFUSED VERIFY_FAILED HANCOM_OPEN BROWSER_LEFT",
+    THINK: "PROTECTED LOOP_DETECTED REFUSED VERIFY_FAILED HANCOM_OPEN EXCEL_OPEN BROWSER_LEFT OUTSIDE_FORMULA",
+    COUNT: "NOT_ACCEPTED",  # Excel 이 받지 않은 식
     FORM: "BAD_INPUT UNKNOWN_TOOL TRUNCATED NO_TOOL NO_KEY SCHEMA_FAILED BAD_RESPONSE",
-    SCREEN: "BLOCKED_BY_DIALOG CHANGED COVERED DISABLED ELEMENT_GONE HIDDEN IS_TABLE LAST_PARAGRAPH LOOK_FIRST NOT_BLANK NOT_FOUND NOT_IN_FRONT "
-    "NOT_UNIQUE NO_BUTTON NO_CELL NO_DOCUMENT NO_ITEM NO_PARAGRAPH NO_SCROLL NO_TEXT_AREA NO_WINDOW OTHER_FILE STALE_DOCUMENT STALE_ELEMENT "
+    SCREEN: "BLOCKED_BY_DIALOG CHANGED COVERED DISABLED ELEMENT_GONE HIDDEN IS_TABLE LAST_PARAGRAPH LAST_SHEET LOOK_FIRST NAME_TAKEN NOT_BLANK NOT_FOUND "
+    "NOT_IN_FRONT NOT_UNIQUE NO_BUTTON NO_CHART NO_SHEET NO_CELL NO_DOCUMENT NO_ITEM NO_PARAGRAPH NO_SCROLL NO_TEXT_AREA NO_WINDOW OTHER_FILE STALE_DOCUMENT STALE_ELEMENT "
     "STALE_REF STALE_SCREEN UNSUPPORTED WINDOW_GONE",
-    OPERATE: "CLICK_FAILED DOCUMENT_BUSY NOT_ACCESSIBLE NOT_ENTERED NOT_MOVED NOT_OPENED NOT_READABLE NOT_SELECTED NO_DIALOG NO_NEW_WINDOW "
-    "NO_TABLE OPEN_FAILED SIDE_EFFECT_UNKNOWN STYLE_FAILED TABLE_MISMATCH TEXT_MISMATCH",
-    SAVE: "FILE_EXISTS FILE_NAME NOT_HWPX NOT_SAVED OUTSIDE_WORK_FOLDER UNSAFE_PATH",
+    OPERATE: "CHART_FAILED CLICK_FAILED DOCUMENT_BUSY NOT_ACCESSIBLE NOT_ENTERED NOT_MOVED NOT_OPENED NOT_READABLE NOT_SELECTED NO_DIALOG NO_NEW_WINDOW "
+    "NOT_CHANGED NOT_DELETED NOT_FILLED NOT_FILTERED NOT_PASTED NOT_RENAMED NOT_SORTED NO_CHART_TYPE NO_RULE NO_TABLE NO_TITLE OPEN_FAILED SIDE_EFFECT_UNKNOWN STYLE_FAILED TABLE_MISMATCH TEXT_MISMATCH",
+    SAVE: "FILE_EXISTS FILE_NAME NOT_HWPX NOT_XLSX NOT_SAVED OUTSIDE_WORK_FOLDER UNSAFE_PATH",
     NETWORK: "CONNECTION STREAM",
     SERVER: "BUSY COOLDOWN MODEL_CALL_UNCERTAIN RATE_LIMIT SERVER TIMEOUT TOKEN_COUNT_FAILED",
     LIMIT: "LIMIT_ACTIONS LIMIT_MODEL_CALLS",
@@ -159,8 +168,8 @@ def stumbles(tools: list[dict[str, Any]]) -> dict[str, int]:
     return dict(Counter(kind(t["error_code"]) for t in tools if t["status"] == "FAILED" and t["error_code"] != "SKIPPED"))
 
 
-def cause(status: str, code: str | None, parts: dict[str, bool], tools: list[dict[str, Any]]) -> str:
-    """통과하지 못한 시험의 가장 큰 까닭 하나. 규칙으로만 정한다. 사람이 다시 읽을 수 있게 근거(checks, 도구 기록)는 따로 남긴다."""
+def unfinished(status: str, code: str | None, tools: list[dict[str, Any]]) -> str:
+    """끝까지 가지 못했거나 우리 프로그램의 오류에서 끝난 까닭. 끝까지 갔으면 빈 글. 어느 프로그램의 시험에나 같다."""
     if status == "CANCELLED":
         return USER
     _, broken = healed(tools)
@@ -170,6 +179,14 @@ def cause(status: str, code: str | None, parts: dict[str, bool], tools: list[dic
     if status != "COMPLETED":
         named = kind(code)
         return last if named in (THINK, OTHER) and last else named
+    return ""
+
+
+def cause(status: str, code: str | None, parts: dict[str, bool], tools: list[dict[str, Any]]) -> str:
+    """통과하지 못한 시험의 가장 큰 까닭 하나. 규칙으로만 정한다. 사람이 다시 읽을 수 있게 근거(checks, 도구 기록)는 따로 남긴다."""
+    if why := unfinished(status, code, tools):
+        return why
+    _, broken = healed(tools)
     missing = {name for name, ok in parts.items() if not ok}
     if "파일" in missing:
         return SAVE if any(t["tool"] == "hancom_save" for t in tools) else THINK

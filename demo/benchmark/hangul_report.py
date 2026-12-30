@@ -35,7 +35,7 @@ NONE = "미측정"
 FREE = "0원은 K-EXAONE 무료 API 이용 조건에서 이 시험에 나온 API 비용이 0원이라는 뜻입니다. 컴퓨터를 쓰고 개발하는 데 든 돈까지 없다는 말이 아닙니다."
 DRAFT = "금액은 CAVLET 장부에 적힌 잠정 값입니다. Claude Console의 청구 금액과 맞춰 보기 전에는 확정된 돈이 아닙니다."
 COLUMNS = [
-    "case", "title", "take", "model", "label", "response_models", "state", "why", "at", "task", "status", "code", "core_ok", "core_all", "looks_ok", "looks_all",
+    "group", "case", "title", "take", "model", "label", "response_models", "state", "why", "at", "task", "status", "code", "core_ok", "core_all", "looks_ok", "looks_all",
     "felt_s", "net_s", "model_s", "ui_s", "retry_wait_s", "user_wait_s", "calls", "calls_refused", "actions", "mouse", "keys", "tokens_in", "tokens_out",
     "tokens_cache", "tokens_cache_write", "cost_micro", "cost_held_micro", "cost_unknown_calls", "wrong_actions", "healed", "asked_user", "user_resumed", "original_kept", "file_saved",
     "cause", "build", "docs", "note",
@@ -46,8 +46,8 @@ COLUMNS = [
 
 def _run(r: Row) -> Row:
     """기록 한 줄을 보고서와 영상이 쓰는 모양으로."""
-    looks = [ok for name, ok, _ in r["checks"] if not hangul.G.core(name)]
     parts = r["parts"]
+    looks = [ok for name, ok, _ in r["checks"] if name not in parts]
     state = "무효" if r["void"] else "통과" if r["ok"] else "실패"
     return r | {
         "label": label(r["model"]), "state": state, "why": r["note"] if r["void"] else r["cause"],
@@ -58,20 +58,29 @@ def _run(r: Row) -> Row:
     }  # fmt: skip
 
 
-def _missing(runs: list[Row], models: list[str]) -> list[Row]:
+def _missing(runs: list[Row], models: list[str], suite: Any) -> list[Row]:
     """한 회차에서 다른 시험은 했는데 이 시험만 없는 자리. 실패로 세지 않는다."""
     done = {(r["case"], r["take"], r["model"]): r for r in runs if r["state"] != "무효"}
     lost = {(r["case"], r["take"], r["model"]) for r in runs if r["state"] == "무효"}
-    out = []
     asked = {(r["take"], r["case"]) for r in runs}
-    for take, cid in sorted(asked | {(t, "K2") for t, c in asked if c == "K1"}):
-        for m in models:
-            first = done.get(("K1", take, m))
-            stuck = cid == "K2" and first and not first["ok"]
-            if (cid, take, m) in done or not stuck and (take, cid) not in asked:  # 아무도 맡지 않은 K2 는 앞에서 막힌 모델만 적는다
-                continue
-            why = "K1을 통과하지 못해 이어 할 문서가 없음" if stuck else "무효가 된 뒤 다시 하지 않음" if (cid, take, m) in lost else "아직 하지 않음"
-            out.append({"case": cid, "title": hangul.TITLES[cid][1], "take": take, "model": m, "label": label(m), "state": "미실행", "why": why})
+    out = []
+
+    def stuck(cid: str, take: int, m: str) -> str:
+        """앞 시험을 통과하지 못해 시작할 수 없었으면 그 앞 시험의 번호."""
+        if not (before := suite.AFTER.get(cid)):
+            return ""
+        if first := done.get((before, take, m)):
+            return "" if first["ok"] else before
+        return stuck(before, take, m)
+
+    for take in sorted({t for t, _ in asked}):
+        for cid in suite.TITLES:
+            for m in models:
+                why = stuck(cid, take, m)
+                if (cid, take, m) in done or not why and (take, cid) not in asked:  # 아무도 맡지 않은 시험은 앞에서 막힌 모델만 적는다
+                    continue
+                said = f"{why}을(를) 통과하지 못해 이어 할 문서가 없음" if why else "무효가 된 뒤 다시 하지 않음" if (cid, take, m) in lost else "아직 하지 않음"
+                out.append({"case": cid, "title": suite.TITLES[cid][1], "take": take, "model": m, "label": label(m), "state": "미실행", "why": said})
     return out
 
 
@@ -96,12 +105,12 @@ def summary(runs: list[Row]) -> Row:
     return out
 
 
-def build(rows: list[Row], kind: str) -> Row:
+def build(rows: list[Row], kind: str, suite: Any = hangul) -> Row:
     """보고서와 영상이 함께 읽는 자료. 모델끼리는 모두가 한 같은 시험(번호와 회차)으로만 견준다."""
-    runs = [_run(r) for r in rows if r["kind"] == kind and r["case"] in hangul.TITLES]
-    models = [m for m in hangul.MODELS if any(r["model"] == m for r in runs)]
-    gaps = _missing(runs, models)
-    cases = [c for c in hangul.TITLES if any(r["case"] == c for r in [*runs, *gaps])]
+    runs = [_run(r) for r in rows if r["kind"] == kind and r["case"] in suite.TITLES]
+    models = [m for m in suite.MODELS if any(r["model"] == m for r in runs)]
+    gaps = _missing(runs, models, suite)
+    cases = [c for c in suite.TITLES if any(r["case"] == c for r in [*runs, *gaps])]
     good = [r for r in runs if r["state"] != "무효"]
     done = [{(r["case"], r["take"]) for r in good if r["model"] == m} for m in models]
     both = set.intersection(*done) if done else set()
@@ -110,11 +119,11 @@ def build(rows: list[Row], kind: str) -> Row:
         "schema": 1, "kind": kind, "made": datetime.now().astimezone().isoformat(timespec="seconds"),
         "builds": sorted({r["build"] for r in runs}), "setup": next((r["setup"] for r in reversed(runs) if r["setup"]), {}),
         "models": [{"id": m, "label": label(m), "color": COLORS[m]} for m in models],
-        "untested": [label(m) for m in hangul.MODELS if m not in models],
-        "cases": [{"id": c, "title": hangul.TITLES[c][1]} for c in cases],
+        "untested": [label(m) for m in suite.MODELS if m not in models],
+        "cases": [{"id": c, "title": suite.TITLES[c][1]} for c in cases],
         "together": {"tests": sorted(f"{c} {t}회차" for c, t in both), "models": {m: summary([r for r in same if r["model"] == m]) for m in models} if both else {}},
         "each": {c: {m: summary(mine) for m in models if (mine := [r for r in good if (r["case"], r["model"]) == (c, m)])} for c in cases},
-        "runs": sorted([*runs, *gaps], key=lambda r: (r["take"], r["case"], hangul.MODELS.index(r["model"]))),
+        "runs": sorted([*runs, *gaps], key=lambda r: (r["take"], r["case"], suite.MODELS.index(r["model"]))),
     }  # fmt: skip
 
 
@@ -139,6 +148,8 @@ def few(d: Row) -> str:
     if not n:
         return "모든 모델이 함께 마친 시험이 아직 없어 모델끼리 견주지 않습니다."
     took = max(r["take"] for r in d["runs"])
+    if len(d["models"]) == 1:
+        return f"아직 한 모델만 했습니다(시험 {n}개, 최대 {took}회 반복). 견줄 모델이 없습니다."
     return f"모든 모델이 똑같이 한 시험 {n}개(최대 {took}회 반복)로만 견줬습니다. 이만한 횟수로는 어느 모델이 늘 낫다고 말할 수 없습니다."
 
 
@@ -203,10 +214,10 @@ def every(d: Row) -> Table:
         if r["state"] == "미실행":
             body.append([*head, r["why"], *["—"] * 7])
             continue
-        short = ", ".join(n.removeprefix("모양: ") for n, ok, _ in r["checks"] if not ok and not hangul.G.core(n))
+        short = ", ".join(n.removeprefix("모양: ") for n, ok, _ in r["checks"] if not ok and n not in r["parts"])
         why = [r["cause"], r["note"]] if r["state"] != "통과" else [f"서식에서 모자람: {short}" if short else "—"]
         body.append([
-            *head, ". ".join(x for x in why if x), rate(r["core_ok"], r["core_all"]), rate(r["looks_ok"], r["looks_all"]),
+            *head, ". ".join(x for x in why if x), rate(r["core_ok"], r["core_all"]), rate(r["looks_ok"], r["looks_all"]) if r["looks_all"] else "—",
             num(r["felt_s"], "초"), f"{num(r['calls'])}({num(r['calls_refused'])})", f"{num(r['mouse'])}/{num(r['keys'])}", won(r["cost_micro"]) + ("+미확정" if r["cost_unknown_calls"] else ""), r["at"].replace("T", " ")[:16],
         ])  # fmt: skip
     return ["회차", "시험", "모델", "결과", "까닭", "핵심", "서식", "걸린 시간", "호출(거절)", "마우스/키보드", "비용", "시작"], body
@@ -313,14 +324,14 @@ def grid(t: Table, none: str = "없습니다.") -> str:
 def board(d: Row) -> str:
     """시험(줄)과 모델(칸)마다의 결과. 적은 횟수에서는 비율보다 이쪽이 정직하다."""
     at = {(r["take"], r["case"], r["model"]): r for r in d["runs"] if r["state"] != "무효"}
-    rows = []
+    titles, rows = {c["id"]: c["title"] for c in d["cases"]}, []
     for take, cid in sorted({k[:2] for k in at}):
         cells = ""
         for m in d["models"]:
-            r = at[take, cid, m["id"]]
-            under = r["why"] if r["state"] == "미실행" else f"핵심 {rate(r['core_ok'], r['core_all'])}, 서식 {rate(r['looks_ok'], r['looks_all'])}" + (f", {r['cause']}" if r["cause"] else "")
+            r = at.get((take, cid, m["id"])) or {"state": "미실행", "why": "아직 하지 않음"}  # 다른 모델만 앞에서 막힌 시험
+            under = r["why"] if r["state"] == "미실행" else f"핵심 {rate(r['core_ok'], r['core_all'])}" + (f", 서식 {rate(r['looks_ok'], r['looks_all'])}" if r["looks_all"] else "") + (f", {r['cause']}" if r["cause"] else "")
             cells += f"<td class=long>{MARK[r['state']]}<small>{E(under)}</small></td>"
-        rows.append(f'<tr><th scope="row">{cid} {take}회차<small>{E(hangul.TITLES[cid][1])}</small></th>{cells}</tr>')
+        rows.append(f'<tr><th scope="row">{cid} {take}회차<small>{E(titles[cid])}</small></th>{cells}</tr>')
     head = "".join(f'<th scope="col">{E(m["label"])}</th>' for m in d["models"])
     return f'<div class="scroll" tabindex="0"><table><thead><tr><th scope="col">시험</th>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
 
@@ -348,7 +359,7 @@ def dots(d: Row, title: str, k: str, say: Any) -> str:
     left, right, line = 150, 380, 44
     x = lambda v: left + (right - left) * v / ticks[-1]  # noqa: E731
     high = line * len(d["models"]) + 26
-    out = [f'<line x1="{x(t):.1f}" x2="{x(t):.1f}" y1="4" y2="{high - 22}" stroke="#c9d7d2"/><text x="{x(t):.1f}" y="{high - 6}" text-anchor="middle">{E(say(t))}</text>' for t in ticks]
+    out = [f'<line x1="{x(t):.1f}" x2="{x(t):.1f}" y1="4" y2="{high - 22}" stroke="#c9d7d2"/><text x="{x(t):.1f}" y="{high - 6}" text-anchor="middle">{E(say(t)) if i % (1 + (len(ticks) > 5)) == 0 else ""}</text>' for i, t in enumerate(ticks)]
     for i, m in enumerate(d["models"]):
         y, mine = line * i + line / 2 + 2, [r for r in runs if r["model"] == m["id"]]
         known = _known(mine, k)
@@ -422,6 +433,11 @@ def page(d: Row, docs: Path) -> str:
         parts += [("모델이 저장한 문서", papers(d, docs)), ("시험 기록 전부", grid(every(d)))]
         parts.append(("시험 환경", grid((["항목", "값"], [*([k, str(v)] for k, v in d["setup"].items()), ["앱 코드의 지문", ", ".join(d["builds"])]]))))
     parts.append(("이 결과로 말할 수 없는 것", "<ul>" + "".join(f"<li>{E(x)}</li>" for x in limits(d)) + "</ul>"))
+    return shell(title, lead, note, d, parts)
+
+
+def shell(title: str, lead: str, note: str, d: Row, parts: list[tuple[str, str]]) -> str:
+    """머리글과 갈래를 한 파일로 묶는다. Excel 비교의 보고서도 함께 쓴다."""
     legend = "".join(f'<li><i style="background:{m["color"]}"></i>{E(m["label"])}</li>' for m in d["models"])
     body = "".join(f'<section><div class="in"><h2>{E(t)}</h2>{x}</div></section>' for t, x in parts).replace('<div class="in"><h2>이 결과', '<div class="in" id="limits"><h2>이 결과')
     return f'<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title><style>{STYLE}</style></head><body><header><div class="in"><h1>{title}</h1><p>{E(lead)}</p>{note}<ul class="legend">{legend}</ul></div></header><main>{body}</main><footer><div class="in">{E(d["made"][:16].replace("T", " "))}에 기록에서 자동으로 만들었습니다.</div></footer><div id="tip" role="status" hidden></div><script>{SCRIPT}</script></body></html>'

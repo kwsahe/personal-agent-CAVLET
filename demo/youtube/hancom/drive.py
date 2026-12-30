@@ -319,7 +319,7 @@ async def _discard(windows: dict[str, str]) -> None:
     s.host._windows = dict(windows)  # 비서가 멈췄다 이어 갈 때처럼 그 창들만 넘겨받는다
     try:
         await s.host.ready()
-        for _ in range(2 * len(windows) + 1):
+        for _ in range(2 * len(windows) + 4):  # 창마다 닫기와 저장 안 함, 그리고 도중에 남은 대화상자 몇 개
             now = await s.state()
             if not now["windows"]:
                 return

@@ -31,6 +31,12 @@ def hancom() -> str:
     return str(found[-1]) if found else ""
 
 
+def excel() -> str:
+    """설치된 Microsoft Excel. .xlsx 가 다른 프로그램에 묶여 있을 수 있어 늘 이 경로로 연다. 없으면 빈 글."""
+    path = Path(os.environ["PROGRAMFILES"]) / r"Microsoft Office\root\Office16\EXCEL.EXE"
+    return str(path) if path.is_file() else ""
+
+
 APPS = {
     "calculator": App(
         "계산기",
@@ -73,6 +79,15 @@ if hancom():  # 설치된 PC 에서만 보인다. 한컴오피스의 다른 프�
         ("HwndWrapper[Hwp.exe",),
         lambda _: [hancom()],
     )
+if excel():  # Office 의 다른 프로그램은 넣지 않는다
+    APPS["excel"] = App(
+        "Microsoft Excel",
+        "통합 문서(.xlsx)를 만들고 고친다. 새 빈 통합 문서로 열린다. 내용은 excel_ 로 시작하는 도구로 다룬다.",
+        r"%PF%\\microsoft office\\root\\office\d+\\excel\.exe",
+        ("XLMAIN",),
+        lambda _: [excel(), "/x"],  # 이미 떠 있는 Excel 에 얹히지 않고 따로 켠다
+    )
+PAPERS = ("hancom", "excel")  # 화면의 단추 대신 문서를 읽어 주는 프로그램. 저마다의 도구로만 쓴다
 BY_NAME = {a.name: alias for alias, a in APPS.items()}
 
 

@@ -89,6 +89,18 @@ ACTION_LABEL = {
     "hancom_edit": "한글 문서 고치기",
     "hancom_save": "한글 문서 저장",
     "hancom_open": "한글 문서 열기",
+    "excel_read": "통합 문서 읽기",
+    "excel_write": "칸에 값과 식 쓰기",
+    "excel_format": "칸 꾸미기",
+    "excel_sheet": "시트 다루기",
+    "excel_rows": "줄과 열 넣고 지우기",
+    "excel_copy": "복사해 붙여넣기",
+    "excel_sort": "정렬하기",
+    "excel_filter": "줄 거르기",
+    "excel_condition": "조건부 서식 넣기",
+    "excel_chart": "차트 만들기",
+    "excel_save": "통합 문서 저장",
+    "excel_open": "통합 문서 열기",
     "files_write": "파일 저장",
     "files_read": "파일 읽기",
     "memory_remember": "기억하기",
@@ -111,7 +123,9 @@ def unseen(r: ToolResult) -> bool:
     """글(요소 목록)로는 화면을 알 수 없다는 신호. 찾는 요소가 없거나, 창은 있는데 읽히는 요소가 없다."""
     state = r.data.get("state") or r.data
     window = state.get("active_window") or {}
-    empty = bool(window) and state.get("elements") == [] and "paragraphs" not in window  # 한글은 문서를 따로 읽는다
+    empty = (
+        bool(window) and state.get("elements") == [] and not {"paragraphs", "sheets"} & set(window)
+    )  # 문서는 따로 읽는다
     return r.data.get("matches") == [] or empty
 
 
@@ -131,12 +145,23 @@ class Stop(Exception):
     not_before: str | None = None
 
 
+def _cells(args: dict[str, Any]) -> str:
+    """Excel 도구가 다루는 자리. 여러 곳이면 첫 자리와 나머지의 수. 모양이 틀려 돌려보낸 입력도 온다."""
+    lists = (args.get(k) for k in ("blocks", "changes", "parts"))
+    many = next((x for x in lists if isinstance(x, list) and x), [args.get("to") or args])
+    first = many[0] if isinstance(many[0], dict) else {}
+    spot = " ".join(str(first[k]) for k in ("sheet", "range", "at") if first.get(k))
+    return f"{spot} 외 {len(many) - 1}곳" if len(many) > 1 else spot
+
+
 def describe(name: str, args: dict[str, Any], target: str = "") -> str:
     label = ACTION_LABEL.get(name, "누르기" if "click" in name else name)
     keys = ("application", "url", "name", "title", "app", "text", "keys")
     if name == "desktop_press_key":  # 승인을 받은 키의 target 은 저장할 파일 이름이다
         target = args.get("key", "")
-    what = target or next((args[k] for k in keys if args.get(k)), "")
+    what = target or next((args[k] for k in keys if args.get(k) and isinstance(args[k], str)), "")
+    if name.startswith("excel_") and not what:
+        what = _cells(args)
     if not what and args.get("coordinate"):
         what = f"({args['coordinate'][0]}, {args['coordinate'][1]})"
     what = " ".join(str(what).split())
@@ -215,7 +240,9 @@ class Runner:
         self.host = runtime.host  # 이 PC 를 다루는 작업에만 있다
         self.cp: dict[str, Any] = task.checkpoint or {}
         runtime.before = self.cp.get("before", {})
-        self.tools = registry.for_task(task.kind, task.capabilities, self.cp.get("desktop_mode"), task.environment)
+        self.tools = registry.for_task(
+            task.kind, task.capabilities, self.cp.get("desktop_mode"), task.environment, task.goal
+        )
         self.max_actions = cfg.max_gui_actions if self.gui else cfg.max_tool_actions
         self.max_seconds = cfg.max_gui_task_seconds if self.gui else cfg.max_task_seconds
         if self.host:

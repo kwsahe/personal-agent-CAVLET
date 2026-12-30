@@ -221,7 +221,13 @@ class HostClient:
         return await self._ask("enter", turn=turn, keys=keys)
 
     async def hancom(self, turn: int, do: str, **args: Any) -> dict[str, Any]:
-        out = await self._ask("hancom", turn=turn, do=do, args=args)
+        return await self._paper("hancom", turn, do, args)
+
+    async def excel(self, turn: int, do: str, **args: Any) -> dict[str, Any]:
+        return await self._paper("excel", turn, do, args)
+
+    async def _paper(self, app: str, turn: int, do: str, args: dict[str, Any]) -> dict[str, Any]:
+        out = await self._ask("paper", app=app, turn=turn, do=do, args=args)
         self._own(out.pop("windows"))  # 문서를 열면 창이 새로 생긴다
         return out
 

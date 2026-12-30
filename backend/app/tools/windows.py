@@ -24,9 +24,9 @@ from app.core.policy import ALLOW, Decision
 from app.core.util import now_iso
 from app.db.models import Artifact
 from app.db.session import read as db_read
-from app.host.apps import APPS
+from app.host.apps import APPS, PAPERS
 from app.memory.store import SensitiveContent, check_sensitive
-from app.tools import browser, desktop, files, hwpx, isolation
+from app.tools import browser, desktop, files, hwpx, isolation, xlsx
 from app.tools.base import Args, Tool, ToolContext, ToolResult
 from app.tools.gui import SandboxError, keyspec
 from app.tools.net import EgressProxy
@@ -226,7 +226,7 @@ def _judge_press(info: dict[str, Any], c: ToolContext, item: str = "") -> Decisi
     name, app, kind = _leaf(item or info["name"]), info["app"], info["window_kind"]
     if app == "browser" and kind != "frame":  # 내려받기와 알림 창은 닫기만 한다
         return ALLOW if _DECLINE.match(name) else _unlisted(name)
-    if app == "hancom" and (kind != "dialog" or info["role"] != "button"):  # 문서와 저장 창은 hancom.py 의 도구가 쓴다
+    if app in PAPERS and (kind != "dialog" or info["role"] != "button"):  # 문서와 저장 창은 저마다의 도구가 쓴다
         return ALLOW if kind != "frame" and _DECLINE.match(name) else _unlisted(name)
     if kind == "file chooser":
         if _SAVE.match(name) or re.match(r"^(열기|open)$", name, re.I):
@@ -239,7 +239,7 @@ def _judge_press(info: dict[str, Any], c: ToolContext, item: str = "") -> Decisi
         only = [b for b in info["buttons"] if not _DECLINE.match(_leaf(b))]
         if app != "editor" and not (len(only) == 1 and re.match(r"^(확인|ok)$", name, re.I)):
             return _unlisted(name)
-        if app == "hancom":  # 답이 하나뿐인 알림이다
+        if app in PAPERS:  # 답이 하나뿐인 알림이다
             return ALLOW
     if _DECLINE.match(name) and app not in ("files", "browser"):
         return ALLOW
@@ -267,7 +267,7 @@ def _judge_text(info: dict[str, Any], text: str, c: ToolContext) -> Decision:
         return _block("비밀번호나 카드 번호로 보이는 내용은 입력하지 않습니다.", "SECRET_TEXT")
     app, where = info["app"], f"{info['name']} {info['automation_id']}"
     if info["window_kind"] == "file chooser":
-        if app in ("browser", "hancom") or info["automation_id"] not in ("1001", "1148"):
+        if app in ("browser", *PAPERS) or info["automation_id"] not in ("1001", "1148"):
             return _unlisted(info["name"])
         return _judge_path(info, text, c)
     if app == "editor":
@@ -319,8 +319,9 @@ def _judge_enter(info: dict[str, Any], c: ToolContext) -> Decision:
 def _judge_key(info: dict[str, Any], key: str, repeat: int, c: ToolContext) -> Decision:
     *held, last = keyspec(key).lower().split("+")
     combo = "+".join([*sorted(held), last])
-    if info["app"] == "hancom" and combo != "escape":
-        return _block("한글 문서는 키 대신 hancom_ 으로 시작하는 도구로 읽고 쓰고 저장합니다.", "KEY_NOT_ALLOWED")
+    if info["app"] in PAPERS and combo != "escape":
+        name = f"{info['app']}_ 로 시작하는 도구"
+        return _block(f"이 프로그램의 문서는 키 대신 {name}로 읽고 쓰고 저장합니다.", "KEY_NOT_ALLOWED")
     if (last in _MOVE and set(held) <= {"shift", "ctrl"}) or combo == "escape":
         return ALLOW
     if info["protected"]:
@@ -468,6 +469,9 @@ class Driver:
     async def hancom(self, turn: int, do: str, **args: Any) -> dict[str, Any]:
         return await self.host.hancom(turn, do, **args)
 
+    async def excel(self, turn: int, do: str, **args: Any) -> dict[str, Any]:
+        return await self.host.excel(turn, do, **args)
+
     async def act(self, turn: int, verb: str, element_id: str | None, **args: Any) -> dict[str, Any]:
         root = folder(self.c.task_id)
         before = snapshot(root)
@@ -487,7 +491,7 @@ class Driver:
 
 
 class LaunchArgs(Args):
-    application: Literal["editor", "files", "calculator", "browser", "hancom"]
+    application: Literal["editor", "files", "calculator", "browser", "hancom", "excel"]
 
 
 class EnterArgs(Args):
@@ -604,6 +608,11 @@ async def collect(task_id: str, before: dict[str, str], host: "HostClient") -> t
                 found["document"] = hwpx.summary(path)
             except (hwpx.NotHwpx, OSError):  # 읽히지 않는 문서는 완료 점검에서 떨어진다
                 found["document"] = None
+        if path.suffix.lower() == ".xlsx":
+            try:
+                found["workbook"] = xlsx.summary(path)
+            except (xlsx.NotXlsx, OSError):
+                found["workbook"] = None
         evidence.append(found)
     skipped += [f"{n}: 한 번에 {MAX_EXPORT}개까지만 남깁니다." for n in fresh[MAX_EXPORT:]]
     titles, written = None, 0
@@ -625,8 +634,8 @@ async def collect(task_id: str, before: dict[str, str], host: "HostClient") -> t
             "written": written,
             "left": [n.rpartition("/")[2] for n, sha in now.items() if sha],
             "folders": [
-                n.rpartition("/")[2] for n, sha in now.items() if not sha and n not in before and n != "hancom"
-            ],  # 한글 문서의 자리는 프로그램이 만든다
+                n.rpartition("/")[2] for n, sha in now.items() if not sha and n not in before and n not in PAPERS
+            ],  # 문서의 자리는 프로그램이 만든다
             "at": now_iso(),
         }
     )

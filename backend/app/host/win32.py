@@ -235,6 +235,10 @@ def alive(hwnd: int) -> bool:
     return bool(_is_window(hwnd))
 
 
+def visible(hwnd: int) -> bool:
+    return bool(_visible(hwnd))
+
+
 def enabled(hwnd: int) -> bool:
     """False 면 그 창에 딸린 대화상자가 먼저 답을 기다리는 것이다."""
     return bool(_enabled(hwnd))

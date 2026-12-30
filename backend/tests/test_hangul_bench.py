@@ -293,7 +293,7 @@ def test_hangul_tests_keep_their_own_record():
     assert run.key_of(a, "K1", "k-exaone", 1, 0).startswith("bench-hangul-K1-")
     assert run.parse(["K1", "K3", "K2"]).cases == ["K1", "K2", "K3"]
     b = run.parse(["B01"])
-    assert b.place == "docker" and b.logs == run.report.LOGS and not b.hangul
+    assert b.place == "docker" and b.logs == run.report.LOGS and not b.suite
 
 
 def test_models_take_turns_going_first(pc, tmp_path, monkeypatch):  # noqa: F811
@@ -344,6 +344,10 @@ def test_the_first_document_waits_for_the_second_test(tmp_path):
     book.add(row("K1", "claude-sonnet-5-6", True, place="windows", task="t3"))
     book.add(row("K2", "claude-sonnet-5-6", False, place="windows", task="t4"))
     assert run.awaited(book) == {"t1"}
+    book.add(row("F1", "k-exaone", True, place="windows", task="f1"))
+    book.add(row("F2A", "k-exaone", True, place="windows", task="f2"))
+    book.add(row("E1", "k-exaone", True, place="windows", task="e1"))
+    assert run.awaited(book) == {"t1", "f2"}  # Excel 의 연속 업무도 같다. 독립 과제는 기다리는 것이 없다
 
 
 # ── 돈과 코드 ────────────────────────────────────────────────
@@ -354,7 +358,13 @@ def test_all_money_spent_on_hangul_counts_against_the_budget(tmp_path):
     with sqlite3.connect(tmp_path / "agent.db") as d:
         d.execute("create table tasks(id, idempotency_key)")
         d.execute("create table model_calls(task_id, status, actual_micro, reserved_micro)")
-        keys = [("a", "bench-hangul-K1"), ("b", "bench-hangul-2-K1"), ("c", "bench-phase52-B01"), ("d", None)]
+        keys = [
+            ("a", "bench-hangul-K1"),
+            ("b", "bench-hangul-2-K1"),
+            ("c", "bench-phase52-B01"),
+            ("d", None),
+            ("e", "bench-excel-E1"),
+        ]
         d.executemany("insert into tasks values(?,?)", keys)
         calls = [
             ("a", "SETTLED", 100, 900),
@@ -362,9 +372,12 @@ def test_all_money_spent_on_hangul_counts_against_the_budget(tmp_path):
             ("b", "RELEASED", None, 700),
             ("c", "SETTLED", 5000, 1),
         ]
-        d.executemany("insert into model_calls values(?,?,?,?)", [*calls, ("d", "SETTLED", 7000, 1)])
+        d.executemany(
+            "insert into model_calls values(?,?,?,?)", [*calls, ("d", "SETTLED", 7000, 1), ("e", "SETTLED", 3, 9)]
+        )
     d.close()
-    assert run.used(run.Bot(1, tmp_path, tmp_path)) == 140
+    bot = run.Bot(1, tmp_path, tmp_path)
+    assert (run.used(bot, "hangul"), run.used(bot, "excel")) == (140, 3)
 
 
 def live(*argv):
@@ -418,7 +431,7 @@ def live_run(monkeypatch, tmp_path):
     monkeypatch.setattr(demo.benchmark, "stage", sys.modules["demo.benchmark.stage"], raising=False)
     monkeypatch.setattr(run, "desk_bot", lambda _log: (bot, []))
     monkeypatch.setattr(run, "settle", lambda *_a: None)
-    monkeypatch.setattr(run, "used", lambda _b: 0)
+    monkeypatch.setattr(run, "used", lambda _b, _logs: 0)
     monkeypatch.setattr(bot, "data", tmp_path, raising=False)
 
     def go(one, *argv):
@@ -447,6 +460,13 @@ def test_our_own_error_ends_the_run(live_run):
     assert code == 3 and did == ["K1 1", "치움", "끝"]
 
 
+def test_a_grader_without_an_answer_ends_the_run(live_run):
+    """채점용 Excel 이 답하지 않는 채로 이어 가면 유료 시험이 줄줄이 무효가 된다."""
+    lost = lambda _b, c, m, *_a: row(c.id, m, False, void=True, place="windows", ungraded=True)  # noqa: E731
+    code, did = live_run(lost, "K1", "K3")
+    assert code == 3 and did == ["K1 1", "치움", "끝"]
+
+
 def test_the_base_document_must_exist_first(live_run, capsys):
     _, did = live_run(lambda *_a: pytest.fail("기준 문서 없이 시작하면 안 된다"), "K2B")
     assert did == ["끝"] and "기준 문서가 없음" in capsys.readouterr().out
@@ -461,7 +481,7 @@ class Typing(Desk):
     def __init__(self, tmp_path, *ends, started=(None,)):
         super().__init__(*ends)
         self.workspace, self.started, self.tools = tmp_path / "ws", list(started), []
-        self.base = tmp_path / "base" / G.FIRST
+        self.bases = tmp_path / "base"
 
     def sql(self, q, *a):
         if q.startswith("select started_at"):
@@ -480,7 +500,7 @@ def take_one(desk, tmp_path, cid):
 
 def test_the_base_document_is_there_before_the_model_starts(tmp_path):
     desk = Typing(tmp_path, ("COMPLETED",))
-    was = G.sha(paper(desk.base))
+    was = G.sha(paper(desk.bases / G.FIRST))
     got, _ = take_one(desk, tmp_path, "K2B")
     placed = desk.workspace / "windows-test/bench/t0/hancom" / G.FIRST
     assert G.sha(placed) == was and got["build"] == "코드"
@@ -490,7 +510,7 @@ def test_the_base_document_is_there_before_the_model_starts(tmp_path):
 def test_a_model_that_started_too_early_is_asked_again(tmp_path):
     """문서가 들어가기 전에 시작한 비서는 원본이 없다고 볼 수 있다. 무효로 적고 새로 맡긴다."""
     desk = Typing(tmp_path, ("RUNNING",), ("COMPLETED",), started=("2026-12-30T00:00:00Z", None))
-    paper(desk.base)
+    paper(desk.bases / G.FIRST)
     got, book = take_one(desk, tmp_path, "K2B")
     assert [(r["task"], r["void"]) for r in book.rows] == [("t0", True), ("t1", False)] and got["task"] == "t1"
     assert "기준 문서를 넣기 전에" in book.rows[0]["note"]
@@ -535,9 +555,9 @@ def test_a_test_we_cut_off_for_time_is_not_the_users_fault(tmp_path, monkeypatch
 def test_money_is_checked_again_before_a_second_try(tmp_path, monkeypatch):
     """무효가 된 첫 시도도 돈을 썼을 수 있다. 남은 돈을 보지 않고 다시 맡기지 않는다."""
     desk = Typing(tmp_path, ("RUNNING",), ("COMPLETED",), started=("2026-12-30T00:00:00Z", None))
-    paper(desk.base)
+    paper(desk.bases / G.FIRST)
     monkeypatch.setattr(run, "room", lambda *_a: "남은 돈이 없습니다.")
-    monkeypatch.setattr(run, "used", lambda _b: 0)
+    monkeypatch.setattr(run, "used", lambda _b, _logs: 0)
     a = run.parse(live(str(tmp_path / "hangul"), "--model", "claude-haiku-5-5", "--budget", "1", "K2B"))
     a.build, book = "코드", run.Book(a.logs / "live.jsonl")
     got = run.one(desk, case("K2B"), "claude-haiku-5-5", a, 1, book, session.Session("r", data=str(desk.data)))
@@ -648,7 +668,7 @@ def ran(*_a, **_k):
     return N(returncode=CODE)
 s.subprocess.run = ran
 me = object.__new__(s.Stage)
-me.bot, me.since, me.log = N(call=call, pid=1), 0, N(stat=lambda: N(st_size=0))
+me.app, me.name, me.bot, me.since, me.log = "hancom", "한글", N(call=call, pid=1), 0, N(stat=lambda: N(st_size=0))
 try:
     me.clear()
     print("이어감", asked[-1])
@@ -690,7 +710,9 @@ except subprocess.TimeoutExpired: print(*did)
 
 def test_the_stage_loads_with_the_filming_tools():
     """실제 시험에서 처음 불러오는 파일이다. 이름이 틀리면 돈을 쓰기 직전에야 드러난다."""
-    code = "from demo.benchmark import stage as s; assert s.F.__file__ and s.shoot.frame_hancom and s.steps.locked; print('ok')"
+    code = (
+        "from demo.benchmark import stage as s; assert s.F.__file__ and s.shoot.frame and s.steps.locked; print('ok')"
+    )
     out = alone(code)
     assert out.stdout.strip() == "ok", out.stderr[-600:]
 

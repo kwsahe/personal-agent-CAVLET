@@ -21,11 +21,13 @@ import comtypes
 import psutil  # type: ignore[import-untyped]
 
 from app.host import win32
-from app.host.apps import APPS, app_of
+from app.host.apps import APPS, PAPERS, app_of
+from app.host.excel import Excel
 from app.host.guard import Guard, Halt
 from app.host.hancom import COMError, Hancom
 from app.host.hand import Hand
 from app.host.panel import Panel
+from app.host.paper import Paper
 from app.host.uia import Fail, Uia
 
 LAUNCH_SECONDS = 15
@@ -59,7 +61,7 @@ class Service:
         self.folder = Path()
         self.may_capture = False
         self.ui: Uia
-        self.doc: Hancom
+        self.papers: dict[str, Paper] = {}  # 문서를 다루는 프로그램
         self._write = threading.Lock()
 
     # ── 말하기 ───────────────────────────────────────────────
@@ -100,8 +102,8 @@ class Service:
         comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)  # type: ignore[no-untyped-call]
         self.ui = Uia(self.hand)
         self.ui.panel, self.ui.dodge = self.panel.hwnd, self._dodge
-        self.doc = Hancom(self.ui)
-        self.ui.paper = self.doc.about
+        self.papers = {"hancom": Hancom(self.ui), "excel": Excel(self.ui)}
+        self.ui.paper = lambda hwnd: self.papers[self.ui.mine[hwnd]].about(hwnd)
         while q := self.requests.get():
             number, op = q.pop("id"), q.pop("op")
             try:
@@ -153,8 +155,8 @@ class Service:
 
     def op_launch(self, app: str, extra: list[str]) -> dict[str, Any]:
         self.guard.gate()
-        if app == "hancom":
-            self.doc.new(self._open)
+        if app in self.papers:
+            self.papers[app].new(self._open)
             self.ui.settle("")
             return {"already_open": False, "windows": self.ui.mine}
         for hwnd, name in self.ui.windows():
@@ -192,8 +194,8 @@ class Service:
     @staticmethod
     def _ours(hwnd: int, app: str, extra: list[str]) -> bool:
         found, pid = program_of(hwnd)
-        if found != app or (app == "hancom" and not Hancom.main_window(hwnd)):
-            return False
+        if found != app or (app in PAPERS and not (win32.title(hwnd) and not win32.owner(hwnd))):
+            return False  # 켜질 때 잠깐 뜨는 그림 창과 대화상자다
         if app != "browser":
             return True
         profile = next(x for x in extra if x.startswith("--user-data-dir="))  # 사용자의 Chrome 과 가른다
@@ -220,15 +222,17 @@ class Service:
     def op_enter(self, turn: int, keys: str) -> dict[str, Any]:
         return self.ui.enter(turn, keys)
 
-    def op_hancom(self, turn: int, do: str, args: dict[str, Any]) -> dict[str, Any]:
-        """한글 문서를 읽고 쓴다. do 는 hancom.Hancom 의 일 이름이다."""
+    def op_paper(self, app: str, turn: int, do: str, args: dict[str, Any]) -> dict[str, Any]:
+        """문서를 읽고 쓴다. do 는 hancom.Hancom 이나 excel.Excel 의 일 이름이다."""
         self.guard.gate()
+        paper = self.papers[app]
         if do == "open":
             args["open_app"] = self._open
         try:
-            done = getattr(self.doc, do)(turn, **args)
+            done = getattr(paper, do)(turn, **args)
         except COMError as e:
-            raise Fail("DOCUMENT_BUSY", "한글이 답하지 않아 멈췄습니다. hancom_read 로 문서를 확인하세요.") from e
+            why = f"{paper.name}이 답하지 않아 멈췄습니다. {paper.read_tool} 로 문서를 확인하세요."
+            raise Fail("DOCUMENT_BUSY", why) from e
         return {**done, "state": self.ui.state(turn), "windows": self.ui.mine}
 
     def op_capture(self) -> dict[str, Any]:
