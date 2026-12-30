@@ -229,14 +229,20 @@
           "say": ["Computer Use라고 합니다.", "LG의 국산 AI 엑사원으로 이 기능을 직접 만들어 봤습니다."]
         },
         {
-          "id": "teaser", "component": "ResultComparison", "seconds": 6.8,
+          "id": "plan", "component": "ScreenDemo", "seconds": 7.0, "take": "make", "preview": true,
+          "pick": {"tool": "hancom_write", "nth": 0, "part": [0.4, 0.92]}, "hold": 0.6, "views": [{"aim": "caret", "width": 1050}],
+          "title": "[[교육 행사 기획안]] 작성을 맡겨 봤습니다",
+          "say": ["실제로 어떤 일을 할 수 있는지 확인하기 위해, 교육 행사 기획안 작성을 맡겨 봤습니다."]
+        },
+        {
+          "id": "teaser", "component": "ResultComparison", "seconds": 7.4,
           "before": "make", "before_at": {"event": "end", "from": -2.0, "to": 0},
           "after": "edit", "after_at": {"tool": "hancom_read", "nth": 0},
           "labels": ["{make.people}일 때", "{edit.people}으로 바뀐 뒤"],
           "values": ["{make.합계}", "{edit.합계}"],
           "title": "먼저 결과부터: 고친 [[한글 문서]]",
           "note": "저장된 두 문서의 예산표를 같은 자리에서 견줬습니다",
-          "say": ["교육 인원이 {diff.people} 늘었습니다.", "제가 만든 비서에게 기존 한글 파일을 고쳐 달라고 했습니다."]
+          "say": ["그리고 작성이 끝난 뒤, 교육 인원을 {diff.people} 늘려 기존 문서까지 수정하도록 했습니다."]
         },
         {
           "id": "structure", "component": "AgentArchitecture", "seconds": 11, "chapter": "어떻게 움직이나",
@@ -287,7 +293,7 @@
           "say": ["이제 한컴오피스 한글을 엽니다."]
         },
         {
-          "id": "write", "component": "ScreenDemo", "seconds": 14.2, "take": "make", "step": "문서 작성",
+          "id": "write", "component": "ScreenDemo", "seconds": 11.4, "take": "make", "step": "문서 작성",
           "pick": {"tool": "hancom_write", "nth": 0}, "hold": 0.6,
           "views": [{"aim": "display"}, {"at": 1.6, "aim": "caret", "width": 980}],
           "title": "제목과 본문을 [[직접]] 씁니다",
@@ -432,6 +438,16 @@
           "id": "outro", "component": "ComputerUseOutro", "seconds": 5.2,
           "message": "국산 AI에 컴퓨터를 직접 조작하는 기능을 만들어 줬습니다",
           "say": ["국산 AI로 직접 만든 Computer Use, CAVLET입니다."]
+        },
+        {
+          "id": "next", "component": "FeatureList", "seconds": 9.0,
+          "title": "다음 편: 같은 작업을 [[클로드]]에게 맡깁니다",
+          "items": [
+            {"title": "속도", "text": "엑사원은 서버를 기다린 시간까지 {all.time}가 걸렸습니다"},
+            {"title": "비용", "text": "이번 두 작업의 API 비용은 {all.cost}이었습니다"},
+            {"title": "정확도", "text": "저장된 문서를 같은 기준으로 채점합니다"}
+          ],
+          "say": ["다음에는 똑같은 작업을 클로드에게 맡겨서, 속도와 비용, 정확도를 비교해 보겠습니다."]
         }
       ]
     },

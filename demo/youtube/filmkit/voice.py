@@ -12,6 +12,8 @@ import json
 import subprocess
 import sys
 import wave
+from array import array
+from itertools import groupby
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -72,6 +74,33 @@ def place(sheet: B.Sheet, long: list[float], fastest: float) -> list[Placed]:
     return out
 
 
+REST = 0.2  # 이보다 짧은 틈은 ㅌ, ㅋ 앞의 막힘일 수 있어 두고, 긴 쉼만 조용하게 한다
+
+
+def hush(x: array, rate: int) -> list[tuple[float, float]]:
+    """문장 안의 쉼에 남은 숨소리와 튀는 소리를 지운다. 말의 앞뒤 0.05초는 건드리지 않는다. 지운 자리(초)를 돌려준다."""
+    n = rate // 100
+    level = [sum(v * v for v in x[i : i + n]) for i in range(0, len(x) - n + 1, n)]
+    if not level:
+        return []
+    talk = sorted(level)[len(level) * 95 // 100] / 1600  # 말보다 32dB 작으면 쉼으로 본다
+    runs = [[k, len(list(g))] for k, g in groupby(v > talk for v in level)]
+    for a, b, c in zip(runs, runs[1:], runs[2:]):  # noqa: B905
+        if b[0] and b[1] <= 6 and min(a[1], c[1]) >= 5:  # 쉼 가운데 혼자 튀는 0.06초 이하는 말이 아니다
+            b[0] = False
+    out, at = [], 0
+    for on, g in groupby(runs, lambda r: r[0]):
+        size = sum(r[1] for r in g)
+        if not on and size >= REST * 100 and at and at + size < len(level):
+            a, b = (at + 5) * n, (at + size - 6) * n
+            for i in range(n):  # 뚝 끊기지 않게 0.01초 동안 줄이고 늘린다
+                x[a + i], x[b - 1 - i] = round(x[a + i] * (1 - i / n)), round(x[b - 1 - i] * (1 - i / n))
+            x[a + n : b - n] = array("h", bytes(2 * (b - a - 2 * n)))
+            out.append((a / rate, b / rate))
+        at += size
+    return out
+
+
 def ff(*args: object, cwd: Path | None = None) -> str:
     r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-y", *map(str, args)], cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace")  # fmt: skip
     if r.returncode:
@@ -111,7 +140,12 @@ def build(show: Show, sheet: B.Sheet, voice: str) -> tuple[Path, list[tuple[str,
         out = cut / f"{n:02d}.wav"
         ff("-i", raw, "-af", f"{quiet},areverse,{quiet},areverse,aresample=48000", "-ac", "1", out)
         with wave.open(str(out)) as w:
-            long.append(w.getnframes() / w.getframerate())
+            said, rate = array("h", w.readframes(w.getnframes())), w.getframerate()
+        hush(said, rate)
+        with wave.open(str(out), "wb") as w:
+            w.setparams((1, 2, rate, 0, "NONE", ""))
+            w.writeframes(said.tobytes())
+        long.append(len(said) / rate)
     rows = place(sheet, long, show.episode.voices[voice].fastest)
     parts = [f"[{i}]atempo={k},adelay={round(a * 1000)}:all=1[a{i}]" for i, (a, _, k, _) in enumerate(rows)]
     names = "".join(f"[a{i}]" for i in range(len(rows)))
