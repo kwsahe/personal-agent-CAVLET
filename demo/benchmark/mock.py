@@ -257,8 +257,10 @@ def local_only(event: str, args: tuple[Any, ...]) -> None:
 
 def main(home: Path, port: int) -> None:
     sys.addaudithook(local_only)
+    # 있으면 정해 둔 답으로 진짜 Excel 을 움직인다. 과제가 도구로 풀리는지 볼 때만, 사람이 허락한 PC 에서 쓴다. 모델은 역시 부르지 않는다
+    real = "MOCK_REAL_PC" in os.environ
     os.environ |= {
-        "APP_ENV": "test", "DATA_DIR": str(home / "data"), "WORKSPACE_DIR": str(home / "ws"),
+        "APP_ENV": "development" if real else "test", "DATA_DIR": str(home / "data"), "WORKSPACE_DIR": str(home / "ws"),
         "BUDGET_HIGHWATER_FILE": str(home / "home/hw"), "APP_PORT": str(port), "MODEL_PROVIDER": "auto",
         "EXAONE_API_KEY": "mock-key", "ANTHROPIC_API_KEY": "mock-key", "ALLOW_LIVE_API": "true", "USAGE_MODE": "personal",
         "ENABLE_COMPUTER_USE": "true", "ENABLE_BROWSER": "false", "ENABLE_HOST_CONTROL": "true",
@@ -317,7 +319,8 @@ def main(home: Path, port: int) -> None:
     grid = {(r, c): hwp.Cell(0, [hwp.Para(t)]) for r, row in enumerate(table) for c, t in enumerate(row)}
     pc.doc = [*(hwp.Para(**p) for p in before), hwp.Para(table=hwp.Table(len(table), 3, grid)), *(hwp.Para(**p) for p in after)]
     pc.put(write_hwpx(base, section(pc.doc)))
-    backend.HostClient = lambda: pc  # type: ignore[misc,assignment]
+    if not real:
+        backend.HostClient = lambda: pc  # type: ignore[misc,assignment]
     system.hotkey_free = lambda: True
     upgrade()
     exaone_policy.update(

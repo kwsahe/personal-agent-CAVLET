@@ -215,7 +215,7 @@ def every(d: Row) -> Table:
             body.append([*head, r["why"], *["—"] * 7])
             continue
         short = ", ".join(n.removeprefix("모양: ") for n, ok, _ in r["checks"] if not ok and n not in r["parts"])
-        why = [r["cause"], r["note"]] if r["state"] != "통과" else [f"서식에서 모자람: {short}" if short else "—"]
+        why = [r["why"]] if r["state"] == "무효" else [r["cause"], r["note"]] if r["state"] != "통과" else [f"서식에서 모자람: {short}" if short else "—"]
         body.append([
             *head, ". ".join(x for x in why if x), rate(r["core_ok"], r["core_all"]), rate(r["looks_ok"], r["looks_all"]) if r["looks_all"] else "—",
             num(r["felt_s"], "초"), f"{num(r['calls'])}({num(r['calls_refused'])})", f"{num(r['mouse'])}/{num(r['keys'])}", won(r["cost_micro"]) + ("+미확정" if r["cost_unknown_calls"] else ""), r["at"].replace("T", " ")[:16],

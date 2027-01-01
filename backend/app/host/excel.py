@@ -31,6 +31,7 @@ KINDS = {
     "column": ("세로 막대형",), "bar": ("가로 막대형",), "line": ("꺾은선형",), "pie": ("원형",),
     "doughnut": ("원형", "도넛형"),
 }  # fmt: skip
+SPOT = re.compile(r"\$[A-Z]+\$\d+(?::\$[A-Z]+\$\d+)?")  # 차트의 식에 적힌 자리. 이름, 가로축, 값의 차례다
 ALIGN = {"left": "l", "center": "c", "right": "r"}
 # 조건부 서식 차림표에서 누를 글자와 뜨는 창의 제목
 RULES = {
@@ -795,6 +796,7 @@ class Excel(Paper):
         place = self._sheet(book, want["sheet"])
         if chart is None:
             sheet, name = self._new_chart(hwnd, book, source, spots, place, want["at"])
+            self._name_points(hwnd, book, sheet, name, source, spots)
         else:
             found = next((c for c in book.charts() if c["name"] == chart and c["sheet"] == place), None)
             if found is None:
@@ -812,13 +814,48 @@ class Excel(Paper):
                 return {"deleted": name, "charts": book.charts()}
             if spots:
                 self._menu(hwnd, "j", "c", "e")
-                text = "=" + ",".join(f"{quoted(source)}!{self._fixed(a)}" for a in spots)
-                self._ask(hwnd, "데이터 원본 선택", text)  # 처음부터 통째로 골라져 있다. 이 칸은 Ctrl+A 를 모른다
+                # 자료를 적는 칸은 처음부터 통째로 골라져 있다. 이 칸은 Ctrl+A 를 모른다
+                self._ask(hwnd, "데이터 원본 선택", self._where(source, spots))
                 fits = lambda: self._draws(self._chart(book, sheet, name), source, spots)  # noqa: E731
                 self._until(hwnd, fits, 5, "NOT_CHANGED", "차트의 데이터 범위를 바꾸지 못했습니다.")
+                self._name_points(hwnd, book, sheet, name, source, spots)
         self._shape_chart(hwnd, book, sheet, name, want)
         self._keys(hwnd, "escape", "escape")
         return {"chart": self._chart(book, sheet, name)}
+
+    def _name_points(self, hwnd: int, book: Book, sheet: str, name: str, source: str, spots: list[Area]) -> None:
+        """첫 열이 수(달, 해)이면 Excel 은 그것도 값으로 그린다. 그 열을 빼고 다시 그린 다음 가로축에 잇는다."""
+        s = spots[0]
+        rest = [Area(s.top, s.left + 1, s.bottom, s.right)] if s.right > s.left else []
+        rest += spots[1:]
+
+        def parts() -> list[list[Area]]:
+            return [[Area.parse(x) for x in SPOT.findall(f)] for f in self._chart(book, sheet, name)["series"]]
+
+        def without() -> bool:
+            return all(p[-1].left != s.left for p in parts())
+
+        if not rest or without():
+            return
+        why = f"‘{name}’의 가로축에 첫 열을 잇지 못했습니다."
+        self._menu(hwnd, "j", "c", "e")
+        self._ask(hwnd, "데이터 원본 선택", self._where(source, rest))
+        self._until(hwnd, without, 5, "NOT_CHANGED", why)
+        drawn = [p[-1] for p in parts()]  # 창이 떠 있는 동안에는 읽지 못한다
+        names = Area(min(a.top for a in drawn), s.left, max(a.bottom for a in drawn), s.left)
+        self._menu(hwnd, "j", "c", "e")
+        d = self._dialog(hwnd, "데이터 원본 선택")
+        if drawn[0].right > drawn[0].left:  # 넓은 표는 줄마다 한 계열로 그린다
+            self.ui.press(self._part(d, "button", "행/열 전환"))
+        self.ui.press(self._part(d, "button", "범주 편집"))
+        self._ask(hwnd, "축 레이블", self._where(source, [names]))
+        time.sleep(0.3)
+        self.ui.press(self._part(d, "button", "확인"))  # Enter 는 방금 누른 ‘범주 편집’을 다시 누른다
+        tied = lambda: all(names in p[:-1] for p in parts())  # noqa: E731
+        self._until(hwnd, tied, 5, "NOT_CHANGED", why)
+
+    def _where(self, source: str, spots: list[Area]) -> str:
+        return "=" + ",".join(f"{quoted(source)}!{self._fixed(a)}" for a in spots)
 
     @staticmethod
     def _fixed(a: Area) -> str:
@@ -831,9 +868,7 @@ class Excel(Paper):
     @staticmethod
     def _draws(chart: dict[str, Any], source: str, spots: list[Area]) -> bool:
         """차트의 계열이 모두 그 자리 안의 자료인지."""
-        found = [
-            Area.parse(x) for f in chart.get("series", []) for x in re.findall(r"\$[A-Z]+\$\d+(?::\$[A-Z]+\$\d+)?", f)
-        ]
+        found = [Area.parse(x) for f in chart.get("series", []) for x in SPOT.findall(f)]
         ends = max((a.bottom for a in found), default=0) == max(a.bottom for a in spots)
         named = all(source in f.replace("''", "'") for f in chart.get("series", []))
         return bool(found) and named and ends and all(any(s.holds(a) for s in spots) for a in found)

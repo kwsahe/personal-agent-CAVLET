@@ -291,6 +291,18 @@ def test_a_chart_is_made_placed_and_named(xls, sim):
     assert xls.chart(1, got["name"], draw(sheet="정리 데이터", delete=True))["charts"] == []
 
 
+def test_numbers_in_the_first_column_name_the_points_too(xls, sim):
+    """달(1~12)이나 해처럼 수로 된 첫 열을 Excel 은 계열로 그린다. 도구의 약속대로 항목 이름이 되어야 한다."""
+    sim.sheets["주문"] = {(r, c): v for r, row in enumerate([["월", "매출", "목표"], [1, 50, 40], [2, 70, 60], [3, 65, 60]], 1)
+                         for c, v in enumerate(row, 1)}  # fmt: skip
+    want = draw(source_sheet="주문", source="A1:C4", sheet="정리 데이터", at="B3", type="column", title="매출과 목표")
+    got = xls.chart(1, None, want)["chart"]
+    both = ["=SERIES(주문!$B$1,주문!$A$2:$A$4,주문!$B$2:$B$4,1)", "=SERIES(주문!$C$1,주문!$A$2:$A$4,주문!$C$2:$C$4,2)"]
+    assert got["series"] == both and got["title"] == "매출과 목표"
+    out = xls.chart(1, got["name"], draw(sheet="정리 데이터", source_sheet="주문", source="A1:A3,C1:C3"))["chart"]
+    assert out["series"] == ["=SERIES(주문!$C$1,주문!$A$2:$A$3,주문!$C$2:$C$3,1)"]
+
+
 def test_a_chart_without_a_title_says_what_to_do(xls, sim):
     want = draw(source_sheet="주문", source="B1:B5,D1:D5", sheet="정리 데이터", at="B3", type="line")
     name = xls.chart(1, None, want)["chart"]["name"]

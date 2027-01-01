@@ -108,6 +108,7 @@ def settle(cam: "Camera") -> None:
             lift(cam.curtain)
             quiet = 0
         elif (quiet := quiet + 1) == 4:
+            win32.bring_front(cam.curtain)  # 상태 표시창은 뜰 때 앞에 있던 창을 도로 올린다. 사용자의 창이 올라오지 않게 한다
             return
         time.sleep(0.5)
     raise SystemExit("배경막 위에 다른 창이 남아 있어 녹화를 시작하지 않습니다.")
@@ -144,6 +145,8 @@ class Camera(threading.Thread):
         return []  # 배경막이 없으면 아무것도 믿을 수 없다
 
     def odd(self, kind: str, exe: str, box: object) -> None:
+        if not kind:  # 보는 사이에 사라진 창이다. 있는 창은 종류가 비지 않는다
+            return
         if not any((s["class"], s["exe"]) == (kind, exe) for s in self.strangers):
             self.strangers.append({"at": time.time(), "class": kind, "exe": exe, "box": box})
 
@@ -174,7 +177,7 @@ class Camera(threading.Thread):
         for h, cls, exe, box in above:
             app = program_of(h)[0]
             mine = h not in self.before and (app or exe in OURS or win32.owner(h) in self.placed)
-            if not mine and exe not in HARMLESS:
+            if not mine and exe not in HARMLESS and (exe or win32.alive(h)):  # 읽는 사이에 사라진 창은 프로그램을 알 수 없다
                 self.odd(cls, exe, box)
             if app in SPOT and mine and h not in self.placed:
                 self.placed.add(h)

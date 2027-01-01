@@ -227,7 +227,21 @@ class Session:
         """차트 종류마다 만들기"""
         made = lambda i, k, src: self.chart(sheet="정리 결과", source_sheet="자료", source=src, type=k, title=f"{k} 견본", at=f"D{20 + 18 * i}", size_cm=[12.0, 7.0])  # noqa: E731
         kinds = {"column": "A1:A5,C1:C5", "line": "A1:A5,C1:C5", "pie": "A1:A5,E1:E5", "bar": "A1:A5,C1:D5", "doughnut": "A1:A5,C1:C5"}
-        return await self.many({k: (lambda i=i, k=k, src=src: made(i, k, src)) for i, (k, src) in enumerate(kinds.items())})
+        tries: dict[str, Any] = {k: (lambda i=i, k=k, src=src: made(i, k, src)) for i, (k, src) in enumerate(kinds.items())}
+        return await self.many(tries | {"수로 된 첫 열": self.months})
+
+    async def months(self) -> None:
+        """달처럼 수로 된 첫 열도 가로축의 이름이 되는지. 그냥 그리면 Excel 은 계열로 본다."""
+        await self.write("자료", "H10", [["월", "실적", "계획"], ["4", "50", "40"], ["5", "70", "60"], ["6", "65", "60"]])
+        out = await self.chart(sheet="정리 결과", source_sheet="자료", source="H10:J13", type="column", title="달마다", at="M2", size_cm=[12.0, 7.0])
+        want = ["=SERIES(자료!$I$10,자료!$H$11:$H$13,자료!$I$11:$I$13,1)", "=SERIES(자료!$J$10,자료!$H$11:$H$13,자료!$J$11:$J$13,2)"]
+        need(out["chart"]["series"] == want, f"{out['chart']['series']}")
+        out = await self.chart(out["chart"]["name"], sheet="정리 결과", source_sheet="자료", source="H10:H12,J10:J12")
+        need(out["chart"]["series"] == ["=SERIES(자료!$J$10,자료!$H$11:$H$12,자료!$J$11:$J$12,1)"], f"고친 뒤 {out['chart']['series']}")
+        await self.write("자료", "L10", [["해", "가", "나", "다", "라"], ["2024", "5", "6", "7", "8"], ["2025", "6", "7", "8", "9"]])
+        out = await self.chart(sheet="정리 결과", source_sheet="자료", source="L10:P12", type="column", title="해마다", at="M20", size_cm=[12.0, 7.0])
+        want = [f"=SERIES(자료!${c}$10,자료!$L$11:$L$12,자료!${c}$11:${c}$12,{i})" for i, c in enumerate("MNOP", 1)]
+        need(out["chart"]["series"] == want, f"넓은 표 {out['chart']['series']}")
 
     async def x14(self) -> str:
         """차트 고치기와 지우기"""

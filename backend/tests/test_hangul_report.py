@@ -31,6 +31,15 @@ def rec(case, model, take=1, ok=True, **more):
     return row | more
 
 
+def test_a_void_run_says_only_what_really_happened():
+    """시험 도구의 잘못으로 무효가 된 것을 사용자나 모델의 탓으로 적지 않는다."""
+    d = R.build(
+        [rec("K1", EXA, ok=False, void=True, cause=hangul.USER, note="기준 문서를 넣기 전에 비서가 시작함")], "live"
+    )
+    row = next(r for r in R.every(d)[1] if "무효" in r)
+    assert "기준 문서를 넣기 전에 비서가 시작함" in row and hangul.USER not in " ".join(row)
+
+
 def test_not_run_is_not_a_failure():
     """K1 이 실패해 못 한 K2 는 미실행이다. 성공률의 분모에도, 모델끼리의 비교에도 들어가지 않는다."""
     rows = [rec("K1", EXA, ok=False), rec("K1", HAIKU), rec("K2", HAIKU)]

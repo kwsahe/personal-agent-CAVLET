@@ -51,6 +51,8 @@ def folder(task_id: str = "") -> Path:
 
 def _within(path: Path, root: Path) -> bool:
     """root 와 그 안. 시험 폴더 전체를 쓰는 사용자의 일에는 비교 시험의 자리를 밖으로 본다."""
+    if path.name.startswith("~$"):  # Office 가 문서를 연 동안 옆에 만드는 잠금 파일. 읽을 수 없고 곧 사라진다
+        return False
     theirs = root / BENCH
     if root == folder() and (path == theirs or theirs in path.parents):
         return False

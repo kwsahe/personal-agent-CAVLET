@@ -236,6 +236,13 @@ def test_a_chart_is_looked_for_only_when_it_was_asked(goal, wants):
     assert verifier.wants_chart(goal) is wants
 
 
+def test_the_model_is_told_how_much_it_may_read_and_write():
+    """한 번 틀려 봐야 아는 한도는 그만큼 모델의 호출을 버리게 한다."""
+    read, write = (json.dumps(x.definition(), ensure_ascii=False) for x in excel.TOOLS[:2])
+    assert f"{excel.READ_CELLS}칸" in read and f"{excel.SHOWN_CELLS}칸" in read
+    assert f"{excel.WRITE_CELLS}칸" in write and f"{excel.WRITE_CHARS:,}자" in write
+
+
 def test_the_descriptions_do_not_give_answers_away():
     """도구 설명에 비교 과제의 시트나 지표 이름이 있으면 힌트가 된다."""
     told = json.dumps(registry.definitions(BY_NAME), ensure_ascii=False)

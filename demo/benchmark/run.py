@@ -45,6 +45,7 @@ from demo.benchmark.verifier import Seen  # noqa: E402
 from demo.windows import run as studio  # noqa: E402
 
 Row = dict[str, Any]
+OWN = {"BUDGET_TASK", "INPUT_TOO_LARGE"}  # 그 작업이 스스로 다 쓴 한도. 내일 다시 해도 같은 데서 멈춘다
 ENDED = {"COMPLETED", "FAILED", "CANCELLED", "WAITING_USER", "PAUSED_POLICY", "PAUSED_BUDGET"}
 MOST_SECONDS = 30 * 60
 MOST_RESUMES = 3
@@ -517,8 +518,8 @@ def watch(bot: Bot, case: scenarios.Case, task: str, helper: Helper, began: floa
         if until:  # 기다린 동안은 시간 제한에서 뺀다
             began, until = began + time.time() - (until - studio.PATIENCE), 0.0
         if t["status"] in ENDED:
-            # 작업 하나의 한도를 다 쓴 것은 그 돈으로 끝내지 못했다는 결과다. 다른 한도는 시험과 상관없다
-            if t["status"] == "PAUSED_BUDGET" and t["error_code"] != "BUDGET_TASK":
+            # 작업 하나의 한도를 다 쓴 것은 그 안에서 끝내지 못했다는 결과다. 다른 한도는 시험과 상관없다
+            if t["status"] == "PAUSED_BUDGET" and t["error_code"] not in OWN:
                 print(f"    예산 때문에 멈췄습니다: {t['status_detail']}")
                 raise Paused
             busy = t["status"] == "WAITING_USER" and t["error_code"] in ("BUSY", "COOLDOWN")
@@ -616,6 +617,8 @@ def extras(case: scenarios.Case, a: argparse.Namespace, model: str, t: Row, tool
     lost = f"고른 모델이 아닌 {', '.join(others)}이(가) 답함" if others else "CAVLET 실행기의 오류로 끊김" if why == hangul.OURS else ""
     docs = a.logs / "docs" / f"{'live' if a.live else 'mock'}_{case.id}_{model}_{t['created_at'][:10]}_{task[:8]}"
     for p in sorted((here / case.app).glob(a.suite.FILES)) if (here / case.app).is_dir() else []:
+        if p.name.startswith("~$"):  # Excel 이 켜진 채 끝나면 남아 있는 잠금 파일. 읽을 수 없다
+            continue
         docs.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(p, docs / p.name)
     return {

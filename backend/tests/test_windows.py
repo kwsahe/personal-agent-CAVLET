@@ -230,6 +230,14 @@ def test_instructions_name_the_folder_and_the_real_pc(env):
     assert "/work" in prompts.work("accessibility")
 
 
+def test_the_lock_file_of_an_open_workbook_is_not_a_result(env):
+    """Excel 은 문서를 연 동안 옆에 ~$이름 을 만든다. 읽을 수 없고, 비서가 만든 것도 아니다."""
+    here = windows.folder()
+    for name in ("매출.xlsx", "~$매출.xlsx"):
+        (here / name).write_bytes(b"x")
+    assert set(windows.snapshot(here)) == {"매출.xlsx"}
+
+
 # ── 위험 판정 ────────────────────────────────────────────────
 
 

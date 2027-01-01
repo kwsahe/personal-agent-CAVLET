@@ -193,6 +193,7 @@ GOOD = {
         ("COMPLETED", None, ["파일"], [], hangul.THINK),  # 저장하려고도 하지 않았다
         ("COMPLETED", None, ["표: 실제 표 개체", "표: 합계"], [used("hancom_table", "FAILED", "NO_TABLE")], hangul.OPERATE),
         ("FAILED", "LIMIT_MODEL_CALLS", ["파일"], [used("hancom_edit", "FAILED", "STALE_DOCUMENT")], hangul.LIMIT),
+        ("PAUSED_BUDGET", "INPUT_TOO_LARGE", ["파일"], [used("excel_write", "FAILED", "BAD_INPUT")], hangul.LONG),
         ("FAILED", "LIMIT_TIME", [], [], hangul.TIME),
         ("WAITING_USER", "SCHEMA_FAILED", [], [], hangul.FORM),
         ("WAITING_USER", "LOOP_DETECTED", [], [used("hancom_edit", "FAILED", "NO_CELL")], hangul.SCREEN),
@@ -250,7 +251,7 @@ def test_every_error_the_app_can_raise_has_a_place():
         found |= set(re.findall(r'(?:Fail|fail|UiError|Halt)\(\s*"([A-Z_]{4,})"', text))
         found |= set(re.findall(r'Stop\(\s*"[A-Z_]+",\s*"([A-Z_]{4,})"', text))
     assert not found - hangul.KIND.keys() - {"SKIPPED"}, found - hangul.KIND.keys()
-    assert len(hangul.CAUSES) == len(set(hangul.CAUSES)) == 12
+    assert len(hangul.CAUSES) == len(set(hangul.CAUSES)) == 13
 
 
 # ── 측정 ─────────────────────────────────────────────────────
@@ -522,6 +523,17 @@ def test_the_base_document_is_there_before_the_model_starts(tmp_path):
     placed = desk.workspace / "windows-test/bench/t0/hancom" / G.FIRST
     assert G.sha(placed) == was and got["build"] == "코드"
     assert got["docs"] and (tmp_path / "logs/docs" / got["docs"] / G.FIRST).is_file()  # 결과 문서의 사본을 남긴다
+
+
+def test_the_lock_file_of_an_open_workbook_is_not_kept(tmp_path):
+    """Excel 이 켜진 채 끝난 과제에서 ~$매출원본.xlsx 를 결과로 베끼려다 시험 도구가 멈췄다."""
+    desk = Typing(tmp_path, ("COMPLETED",))
+    paper(desk.bases / G.FIRST)
+    there = desk.workspace / "windows-test/bench/t0/hancom"
+    there.mkdir(parents=True)
+    (there / f"~${G.FIRST}").write_bytes(b"x")
+    got, _ = take_one(desk, tmp_path, "K2B")
+    assert [p.name for p in (tmp_path / "logs/docs" / got["docs"]).iterdir()] == [G.FIRST]
 
 
 def test_a_model_that_started_too_early_is_asked_again(tmp_path):

@@ -363,7 +363,13 @@ class Sim:
             self.picked["type"] = d["choice"]
         elif title == "데이터 원본 선택":
             parts = re.findall(r"'((?:[^']|'')+)'!([$A-Z0-9:]+)", fields[0])
-            self.picked["series"] = series(parts[0][0].replace("''", "'"), [Area.parse(a) for _, a in parts])
+            self.picked["series"] = series(self, parts[0][0].replace("''", "'"), [Area.parse(a) for _, a in parts])
+        elif title == "축 레이블":
+            at = re.search(r"'((?:[^']|'')+)'!([$A-Z0-9:]+)", fields[0])
+            self.picked["series"] = [
+                re.sub(r",[^,]*,", f",{at[1]}!{at[2]},", f, count=1) for f in self.picked["series"]
+            ]
+            self.dialog = {"title": "데이터 원본 선택", "typed": ""}
         elif title == "정렬":
             assert not d["head"], "첫 줄이 머리글로 남는다"
             self.sort(self.sel[0].left + d["picks"][0], d["picks"][2] == 1)
@@ -444,7 +450,7 @@ class Sim:
     def add_chart(self):
         n = len(self.charts) + 1
         found = {"n": n, "sheet": self.active, "name": f"차트 {n}", "type": "column", "title": "차트 제목", "at": "E5:K20",
-                 "size_cm": [12.7, 7.6], "series": series(self.active, self.sel)}  # fmt: skip
+                 "size_cm": [12.7, 7.6], "series": series(self, self.active, self.sel)}  # fmt: skip
         self.charts.append(found)
         self.picked = found
 
@@ -548,13 +554,17 @@ def shifted(v, down, right):
     return re.sub(r"(\"[^\"]*\"|'[^']*'!?)|(\$?)\b([A-Z]{1,3})(\$?)(\d+)\b(?!\()", one, v)
 
 
-def series(sheet, spots):
-    """첫 열은 항목 이름, 나머지 열이 계열이다."""
+def series(sim, sheet, spots):
+    """첫 열이 글이면 항목 이름이고 나머지 열이 계열이다. 첫 열이 수이면 그것도 계열로 그린다(2027-01-02 실제 Excel 에서 본 것)."""
     columns = [Area(a.top, c, a.bottom, c) for a in spots for c in range(a.left, a.right + 1)]
     fixed = lambda a: re.sub(r"([A-Z]+)(\d+)", r"$\1$\2", a.address)  # noqa: E731
     x = columns[0]
     body = lambda a: Area(a.top + 1, a.left, a.bottom, a.right)  # noqa: E731
     name = sheet if re.fullmatch(r"\w+", sheet) else f"'{sheet}'"
+    if len(columns) == 1 or all(
+        isinstance(sim.raw(sheet, r, x.left), int | float) for r in range(x.top + 1, x.bottom + 1)
+    ):
+        return [f"=SERIES({name}!{fixed(a.first)},,{name}!{fixed(body(a))},{i})" for i, a in enumerate(columns, 1)]
     return [f"=SERIES({name}!{fixed(a.first)},{name}!{fixed(body(x))},{name}!{fixed(body(a))},{i})"
             for i, a in enumerate(columns[1:], 1)]  # fmt: skip
 
@@ -709,6 +719,8 @@ class SimUi:
                 for i in range(len(d["picks"]))
             ]
             kids.append(Node(role="button", name="확인", p={}, box=(0, 0, 1, 1)))
+        if d.get("title") == "데이터 원본 선택":
+            kids += [Node(role="button", name=n, p={}, box=(0, 0, 1, 1)) for n in ("행/열 전환", "범주 편집", "확인")]
         if d.get("file"):
             kids += [
                 Node(role="text", name="파일 이름:", p={"aid": "1001", "content": ""}),
@@ -742,7 +754,11 @@ class SimUi:
             self.sim.dialog["head"] = not self.sim.dialog["head"]
         if node.role == "combo box":
             self.sim.dialog["open"] = node.kind
-        if node.role == "button":
+        if node.name == "범주 편집":
+            self.sim.dialog = {"title": "축 레이블", "typed": ""}
+        elif node.name == "확인" and self.sim.dialog["title"] == "데이터 원본 선택":
+            self.sim.dialog = None
+        elif node.role == "button":
             self.sim.press("return")
 
     def dodge(self, x, y):

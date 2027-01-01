@@ -63,10 +63,11 @@ def frame(app: str = "hancom") -> None:
     if app == "hancom":
         F.SPOT, F.OURS = F.SPOT | {"hancom": (60, 40, 1800, 1360)}, F.OURS | {"hwp.exe"}
         return
-    # Excel 은 리본의 단추가 접히지 않게 비서가 최대화해 둔다. 옮기지 않고 작업 표시줄을 뺀 화면 전체를 찍는다
+    # Excel 은 리본의 단추가 접히지 않게 비서가 최대화해 둔다. 옮기지 않고 작업 표시줄을 뺀 화면 전체를 찍는다.
+    # 그러면 오른쪽 아래에 있는 비서의 상태 표시창(python.exe)도 함께 찍힌다
     work = wintypes.RECT()
     user32.SystemParametersInfoW(0x30, 0, ctypes.byref(work), 0)
-    F.AREA, F.OURS = (work.right // 2 * 2, work.bottom // 2 * 2), F.OURS | {"excel.exe"}
+    F.AREA, F.OURS = (work.right // 2 * 2, work.bottom // 2 * 2), F.OURS | {"excel.exe", "python.exe"}
 
 
 def judge(folder: Path) -> dict:

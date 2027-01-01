@@ -18,10 +18,11 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "backend")]
+from app.core.config import Config  # noqa: E402
 from app.providers.models import label  # noqa: E402
 
+from demo.benchmark import hangul, report, xl_cases, xl_grade  # noqa: E402
 from demo.benchmark import hangul_report as R  # noqa: E402, N812
-from demo.benchmark import report, xl_cases, xl_grade  # noqa: E402
 
 Row = dict[str, Any]
 FOLDER = report.LOGS / xl_cases.LOGS
@@ -125,6 +126,16 @@ def banner(d: Row) -> str:
     return "" if d["grader"].split("-")[0] == str(now) else f"옛 채점 기준({d['grader']}판)으로 매긴 기록입니다. 지금 기준({now}판)의 결과와 견주면 안 됩니다."
 
 
+def length(d: Row) -> str:
+    """세 모델의 조건이 하나 다르다. 호출 하나에 담을 수 있는 입력의 길이다."""
+    paid, free = (Config.model_fields[k].default for k in ("max_input_tokens", "exaone_max_input_tokens"))
+    hit = ", ".join(f"{label(r['model'])} {r['case']}" for r in d["runs"] if r.get("cause") == hangul.LONG)
+    return (
+        f"호출 하나의 입력 길이 한도는 모델마다 다릅니다. Claude는 비용을 지키려고 {paid:,}토큰, K-EXAONE은 {free:,}토큰입니다. "
+        + (f"이 한도에 걸려 끝난 과제: {hit}. 한도가 더 높았다면 결과가 달랐을 수 있습니다." if hit else "이 한도에 걸린 과제는 없습니다.")
+    )
+
+
 def limits(d: Row) -> list[str]:
     """이 결과로 말할 수 없는 것."""
     return [x for x in (
@@ -136,6 +147,7 @@ def limits(d: Row) -> list[str]:
         "피벗 테이블과 슬라이서는 CAVLET이 아직 다루지 못해 과제에 넣지 않았습니다.",
         "채점은 결과 파일의 사본을 다른 Excel로 다시 셈하고, 입력을 바꿔 표와 차트가 따라 바뀌는지까지 봤습니다." if d["kind"] == "live" else "모의 시험의 채점은 Excel이 아니라 작은 계산기로 다시 셈했습니다.",
         DESIGN,
+        length(d),
         "사고 수준은 앱이 모델마다 정해 둔 값을 썼습니다. 모델마다 단계의 뜻이 달라 같은 조건으로 맞출 수 없습니다.",
         "걸린 시간에는 서버가 붐벼 기다린 시간이 들어 있고, 사용자가 마우스를 건드려 멈춘 시간은 뺐습니다.",
         "실패 원인은 정해 둔 규칙으로 하나만 골랐습니다. 여러 까닭이 겹쳤을 수 있습니다.",

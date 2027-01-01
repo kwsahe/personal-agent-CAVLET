@@ -149,6 +149,15 @@ def test_an_empty_record_makes_no_numbers(tmp_path):
     assert "실제 시험을 아직 하지 않았습니다" in said and "|" not in said and not d["points"]
 
 
+def test_a_limit_that_binds_one_maker_only_is_said():
+    """호출 하나의 입력 길이 한도는 Claude 가 더 낮다. 거기에 걸린 과제의 이름과 함께 한계에 적는다."""
+    rows = [*solo(EXA), *(r | {"cause": hangul.LONG} if r["case"] == "E5" else r for r in solo(HAIKU, bad=["5"]))]
+    (said,) = [x for x in R.limits(R.build(rows, "live")) if "입력 길이" in x]
+    assert "40,000" in said and "200,000" in said and f"{R.label(HAIKU)} E5" in said and R.label(EXA) not in said
+    (clean,) = [x for x in R.limits(R.build(solo(EXA), "live")) if "입력 길이" in x]
+    assert "걸린 과제는 없습니다" in clean
+
+
 def test_a_cause_written_by_the_runner_is_in_the_table():
     d = R.build([rec("E1", EXA, False, cause=hangul.SAVE)], "live")
     assert R.R.causes(d)[1] == [[hangul.SAVE, "1"]]

@@ -518,7 +518,13 @@ class Runner:
             # 글로 적은 JSON 은 도구 요청이 아니다. 실행하지 않고 제대로 요청하게 한다.
             self.cp["notes"].append("도구 이름과 입력을 글로 적으면 실행되지 않습니다. 도구 호출 기능으로 요청하세요.")
         elif cut or not r.text:
-            self.cp["notes"].append("답이 끊겼거나 비어 있습니다. 더 짧게, 결과를 글로 마무리해 주세요.")
+            # 생각하다 잘린 것은 일이 끝난 것이 아니다. 잘린 생각은 남지 않으니 무엇을 할지 알린다.
+            self.cp["notes"].append(
+                "답이 길어 도중에 잘렸습니다. 생각을 짧게 하고 하던 일을 이어서 하세요. "
+                "일이 모두 끝났으면 결과만 짧게 적으세요."
+                if r.stop_reason == "max_tokens"
+                else "답이 끊겼거나 비어 있습니다. 더 짧게, 결과를 글로 마무리해 주세요."
+            )
         else:
             self.cp["answer"] = r.text
         self._save()

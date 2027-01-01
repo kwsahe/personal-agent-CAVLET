@@ -27,8 +27,9 @@ HOLD = 0.6  # 창이 사라졌다고 기록된 뒤 이만큼 더 가린다. Wind
 class Take(E.Take):
     def __init__(self, stem: str) -> None:
         super().__init__(stem)
-        if self.log["strangers"]:
-            raise SystemExit(f"{stem}: 비서의 것이 아닌 창이 찍혀 쓰지 않습니다. {self.log['strangers'][:3]}")
+        # Office 의 단축키 글자(글자 하나 크기)는 종류까지 읽힌 뒤 사라져 프로그램 이름이 빈 채로 남은 기록이 있다
+        if odd := [s for s in self.log["strangers"] if (s["class"], s["exe"]) != ("MSO_KEYTIP_WINDOW_CLASS", "")]:
+            raise SystemExit(f"{stem}: 비서의 것이 아닌 창이 찍혀 쓰지 않습니다. {odd[:3]}")
         self.last_live = self.end + 3.5  # 이 PC 의 화면은 작업이 끝난 뒤에도 그대로 있다
 
 

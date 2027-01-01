@@ -351,13 +351,40 @@ class _Veil:
         return [(1, "창", exe, (0, 0, 9, 9)) for exe in self.last]
 
 
+def test_only_windows_that_were_really_there_are_strangers(kit, monkeypatch):
+    """전체 화면을 찍으면 비서의 상태창도 찍힌다. 보는 사이 사라진 창은 종류나 프로그램을 읽지 못한다."""
+    F = kit.shoot.F
+    monkeypatch.setattr(F, "OURS", set(F.OURS))
+    monkeypatch.setattr(F, "AREA", F.AREA)
+    kit.shoot.frame("excel")
+    cam = F.Camera(7, set())
+    seen = [
+        (1, "TkTopLevel", "python.exe", (0, 0, 9, 9)),
+        (2, "", "", (0, 0, 9, 9)),
+        (3, "Chrome_WidgetWin_1", "claude.exe", (0, 0, 9, 9)),
+        (4, "MSO_KEYTIP_WINDOW_CLASS", "", (0, 0, 9, 9)),  # 종류까지 읽고 나서 사라진 Excel 의 단축키 글자
+        (5, "Secret", "", (0, 0, 9, 9)),  # 아직 있는데 프로그램을 읽을 수 없으면 모르는 창이다
+    ]
+    monkeypatch.setattr(cam, "above", lambda: seen)
+    monkeypatch.setattr(cam, "follow", lambda _a: None)
+    monkeypatch.setattr(cam, "hide", lambda *_a: [])
+    monkeypatch.setattr(F, "program_of", lambda _h: (None, 0))
+    monkeypatch.setattr(F.win32, "owner", lambda _h: 0)
+    monkeypatch.setattr(F.win32, "alive", lambda h: h != 4)
+    cam.look()
+    assert [s["class"] for s in cam.strangers] == ["Chrome_WidgetWin_1", "Secret"]
+
+
 def test_filming_waits_until_nothing_is_over_the_curtain(kit, monkeypatch):
-    F, lifted = kit.shoot.F, []  # noqa: N806
+    F, lifted, front = kit.shoot.F, [], []  # noqa: N806
     monkeypatch.setattr(F, "lift", lifted.append)
+    monkeypatch.setattr(F.win32, "bring_front", front.append)
     monkeypatch.setattr(F.time, "sleep", lambda s: None)
     # 한글이 닫힌 뒤 늦게 올라온 창도 다시 덮는다. LG 화면 관리 창은 찍히지 않으므로 그대로 둔다
     F.settle(_Veil(["hwp.exe"], [], ["claude.exe"], ["lgdisplayservice.exe"]))
     assert lifted == [7, 7]
+    # 비서의 상태창은 뜰 때 바로 앞에 있던 창을 도로 올린다. 그것이 사용자의 창이면 찍힌다
+    assert front == [7]
     with pytest.raises(SystemExit):
         F.settle(_Veil(["claude.exe"]))
 

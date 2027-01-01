@@ -84,7 +84,11 @@ class Part(Args):
 
 
 class ReadArgs(Args):
-    parts: list[Part] = Field(default=[], max_length=12, description="비우면 시트와 차트의 목록")
+    parts: list[Part] = Field(
+        default=[],
+        max_length=12,
+        description=f"비우면 시트와 차트의 목록. 한 번에 모두 더해 {READ_CELLS}칸(shown 은 {SHOWN_CELLS}칸)까지",
+    )
 
     @model_validator(mode="after")
     def _size(self) -> "ReadArgs":
@@ -115,7 +119,11 @@ class Block(Args):
 
 
 class WriteArgs(Args):
-    blocks: list[Block] = Field(min_length=1, max_length=20)
+    blocks: list[Block] = Field(
+        min_length=1,
+        max_length=20,
+        description=f"한 번에 모두 더해 {WRITE_CELLS}칸, {WRITE_CHARS:,}자까지. fill_down_to 로 내린 칸은 세지 않는다",
+    )
 
     @model_validator(mode="after")
     def _size(self) -> "WriteArgs":

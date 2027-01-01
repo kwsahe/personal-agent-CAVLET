@@ -686,9 +686,10 @@ def test_a_task_paused_by_yesterdays_limit_goes_on(tmp_path):
     assert attempt(desk, run.Book(tmp_path / "today.jsonl")) is None and "resume" not in desk.asked
 
 
-def test_running_out_of_the_task_budget_is_a_failure_not_a_pause(tmp_path):
+@pytest.mark.parametrize("code", ["BUDGET_TASK", "INPUT_TOO_LARGE"])
+def test_running_out_of_the_tasks_own_limit_is_a_failure_not_a_pause(tmp_path, code):
     """적지 않고 멈추면 다음에도 같은 시험에서 멈춰 뒤 시험을 영영 하지 못한다."""
-    desk = Desk(("PAUSED_BUDGET", "BUDGET_TASK"))
+    desk = Desk(("PAUSED_BUDGET", code))
     row = attempt(desk, run.Book(tmp_path / "live.jsonl"))
     assert row and not row["ok"] and not row["void"] and "resume" not in desk.asked
 
