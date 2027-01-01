@@ -66,6 +66,8 @@ class Recording:
     busy: list[tuple[float, float]] = field(default_factory=list)  # 서버가 붐벼 기다린 때
     checking: list[tuple[float, float]] = field(default_factory=list)  # 앱이 결과를 검사한 때
     checks: list[tuple[str, bool]] = field(default_factory=list)  # 그 검사의 항목
+    verdict: str = ""  # 저장된 결과를 따로 채점한 것을 한마디로. 비우면 마쳤는지만 적는다
+    passed: bool = True  # 그 채점을 통과했는지
     cost: Callable[[float], str] = lambda t: "미확인"
     cursor: Callable[[float], tuple[int, int] | None] = lambda t: None
     caret: Callable[[float], tuple[int, int, int] | None] = lambda t: None  # 글자 커서의 자리와 높이
@@ -131,6 +133,39 @@ class Recording:
         return min([a.at for a in self.actions if a.at > t + 0.01] + [self.last]) - t
 
 
+@dataclass(frozen=True)
+class Rival:
+    """견주는 모델 하나. 색은 영상과 보고서에서 늘 같다."""
+
+    id: str
+    name: str
+    color: str
+
+
+@dataclass(frozen=True)
+class Score:
+    """한 모델의 한 지표."""
+
+    text: str  # 화면에 적는 값. 재지 못했으면 '미측정'
+    value: float | None = None  # 막대의 길이. 재지 못했으면 None 이다
+    runs: tuple[float, ...] = ()  # 시험 하나하나의 값
+    whole: int = 0  # '몇 개 가운데 몇 개'인 지표면 전체의 수
+
+
+@dataclass
+class Versus:
+    """모델마다의 실험 결과. 실제로 시험한 모델만 든다."""
+
+    rivals: list[Rival]
+    metrics: dict[str, tuple[str, dict[str, Score]]]  # 이름 → (보일 이름, 모델 → 값)
+    absent: dict[str, str] = field(default_factory=dict)  # 녹화가 없는 칸 '모델.시험' → 까닭
+
+    def metric(self, key: str) -> tuple[str, dict[str, Score]]:
+        if key not in self.metrics:
+            raise LookupError(f"결과에 없는 지표입니다: {key} (있는 것: {', '.join(self.metrics)})")
+        return self.metrics[key]
+
+
 @dataclass
 class Material:
     """한 에피소드의 촬영 자료."""
@@ -140,6 +175,7 @@ class Material:
     stamp: str  # 원본, 기록, 가림 코드가 하나라도 바뀌면 달라진다
     grades: dict[str, tuple[int, int, list[str]]] = field(default_factory=dict)  # 저장된 파일을 따로 채점한 것
     check: Callable[[], list[str]] = list  # 가림이 정말 되었는지 모든 프레임에서 본다
+    versus: Versus | None = None  # 여러 모델을 견준 자료면 그 결과
     mark: str = ""  # 비어 있지 않으면 모든 장면에 적는다. 가상 자료에 쓴다
 
 

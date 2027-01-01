@@ -11,7 +11,7 @@ from app.agents import harness, prompts, verifier
 from app.core import policy
 from app.db import session
 from app.host import hancom as host_hancom
-from app.host import hwp
+from app.host import hwp, paper
 from app.host.apps import APPS
 from app.host.hancom import Fail, Hancom
 from app.host.hand import chord, dubeolsik
@@ -518,7 +518,7 @@ def driver(monkeypatch, keyboard):
     monkeypatch.setattr(d, "_wait", lambda ready, seconds: ready())
     monkeypatch.setattr(d, "_into_text", lambda hwnd: None)
     monkeypatch.setattr(d, "_find", lambda hwnd, name, role="": name)
-    monkeypatch.setattr(host_hancom.time, "sleep", lambda s: None)
+    monkeypatch.setattr(paper.time, "sleep", lambda s: None)
     monkeypatch.setattr(host_hancom.hwp, "position", lambda app: (0, 0, keyboard.at))
     monkeypatch.setattr(host_hancom.hwp, "heading", lambda app: keyboard.heading, raising=False)
     return d

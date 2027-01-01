@@ -11,10 +11,11 @@ from operator import itemgetter
 from typing import Any
 
 from .record import Grid, Recording, find_table
-from .settings import Bad, ComputerUseIntro, Film, Pick, ResultComparison, ScreenDemo, Show
+from .settings import Bad, ComputerUseIntro, Film, Pick, ResultComparison, ScreenDemo, Show, SplitScreen
 
 FPS = 30
 SPEEDS = (1, 1.5, 2, 3, 4, 6, 8, 12, 16)
+FASTER = (*SPEEDS, 24, 32)  # 여러 녹화를 처음부터 끝까지 나란히 볼 때. 가장 오래 걸린 것에 맞춘다
 PACE = 6.4  # 1초에 읽는 글자 수(빈칸 제외). 또박또박 읽는 빠르기
 REST = 0.3
 
@@ -48,6 +49,8 @@ class Shot:
     skipped: float = 0  # 바로 앞에서 건너뛴 원본의 초
     cells: list[tuple[float, int, int]] = field(default_factory=list)  # (원본의 시각, 줄, 칸) 글자 커서가 들어간 칸
     tables: list[tuple[float, Grid | None]] = field(default_factory=list)  # (원본의 시각, 그때부터의 표 자리)
+    lost: dict[str, str] = field(default_factory=dict)  # 분할 화면에서 보일 것이 없는 모델과 그 까닭
+    panes: dict[str, list[tuple[float, Grid | None]]] = field(default_factory=dict)  # 분할 화면의 촬영마다 표 자리
     lines: list[tuple[float, float, str]] = field(default_factory=list)  # 해설 (시작, 끝, 문장). 완성 영상의 초
 
     @property
@@ -127,6 +130,36 @@ def spread(rec: Recording, s: ScreenDemo, where: str) -> list[Run]:
             )
         out.append(Run(s.take, out[-1].b, 1, hold, "hold"))
     return out
+
+
+def side_by_side(show: Show, s: SplitScreen, where: str) -> tuple[list[Run], dict[str, str]]:
+    """모델마다 한 조각씩. 처음부터 끝까지 볼 때는 모두 같은 배속으로, 한 단계만 볼 때는 저마다의 배속으로 보인다."""
+    v, takes = show.material.versus, show.material.takes
+    if not v:
+        raise Bad(f"{where}: 모델마다의 결과가 없는 자료라 화면을 나눌 수 없습니다.")
+    spans, lost = {}, {}
+    for r in v.rivals:
+        key = f"{r.id}.{s.case}"
+        if not (rec := takes.get(key)):
+            lost[r.id] = v.absent.get(key, "녹화가 없습니다")
+            continue
+        try:
+            spans[key] = rec.find(rule(s.pick)) if s.pick else (rec.asked, rec.end)
+        except LookupError:
+            lost[r.id] = "이 단계를 하지 않았습니다"
+    if not spans:
+        raise Bad(f"{where}: {s.case} 의 녹화가 하나도 없습니다.")
+    room, longest = s.seconds - s.hold, max(b - a for a, b in spans.values())
+    out = []
+    for key, (a, b) in spans.items():
+        need = b - a if s.pick else longest
+        speed = s.speed or next((x for x in FASTER if need / x <= room), 0)
+        if room <= 0 or not speed or need / speed > room + 0.02:
+            raise Bad(
+                f"{where}: {s.seconds}초에 다 담기지 않습니다. 적어도 {need / (s.speed or FASTER[-1]) + s.hold:.1f}초가 필요합니다."
+            )
+        out.append(Run(key, a, speed, max(1, round((b - a) * FPS / speed)), "act"))
+    return out, lost
 
 
 @lru_cache(maxsize=32)
@@ -224,11 +257,15 @@ def sheet(show: Show, target: str) -> Sheet:
             for name, p in ((s.before, s.before_at), (s.after, s.after_at)):
                 a, _ = pick(takes[name], p, where)
                 shot.runs.append(Run(name, a, 0, shot.frames, "still"))
+        elif isinstance(s, SplitScreen):
+            shot.runs, shot.lost = side_by_side(show, s, where)
+            if s.pick and any(v.aim in ("table", "changed") for v in s.views):
+                shot.panes = {r.take: tables(takes[r.take], r.a, r.b)[0] for r in shot.runs}
         shot.lines = speak(shot, where)
         at += shot.frames
         shots.append(shot)
     out = Sheet(target, film, shots)
-    low, high = show.layouts[target].seconds
+    low, high = show.length(target)
     if not low <= out.seconds <= high and not show.material.mark:  # 가상 자료는 짧아도 된다
         raise Bad(f"{show.path.name} {target}: 길이가 {out.seconds:.1f}초입니다. 목표는 {low:g}~{high:g}초입니다.")
     chapters(out)  # 다 만든 뒤에 설명란에서 막히지 않게 먼저 본다

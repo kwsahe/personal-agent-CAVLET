@@ -208,6 +208,17 @@ def only_one(who: Callable[[], str] = str) -> Iterator[None]:
             k.CloseHandle(held)
 
 
+def running() -> bool:
+    """실제 시험이나 녹화 도구가 이 PC 에서 잠금을 쥐고 있는지."""
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenMutexW.argtypes, k.OpenMutexW.restype = (wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR), wintypes.HANDLE
+    k.CloseHandle.argtypes = (wintypes.HANDLE,)
+    held = k.OpenMutexW(0x00100000, False, LOCK)  # SYNCHRONIZE
+    if held:
+        k.CloseHandle(held)
+    return bool(held)
+
+
 def end_leftover(port: int) -> None:
     """지난번에 강제로 꺼져 혼자 남은 시험용 비서를 끝낸다. 그대로 두면 새로 켠 것 대신 그것이 답한다."""
     for c in psutil.net_connections("tcp"):
@@ -239,21 +250,26 @@ def clear_leftovers() -> None:
             call(f"/api/tasks/{t['id']}/cancel", {})
 
 
-def serve() -> subprocess.Popen:
-    end_leftover(PORT)
-    log = open(LOGS / "server.log", "a", encoding="utf-8")
-    p = subprocess.Popen([sys.executable, "-m", "app.main"], cwd=ROOT / "backend", env=MODE, stdout=log, stderr=log)
+def serve(port: int = 0, env: dict | None = None, where: Path | None = None) -> subprocess.Popen:
+    """비서를 켜고 준비될 때까지 기다린다. 적지 않으면 시험용 비서다. 다른 비서가 이미 켜져 있는지는 부르는 쪽이 본다."""
+    if not port:
+        end_leftover(PORT)
+    where = where or LOGS / "server.log"
+    log = open(where, "a", encoding="utf-8")
+    p = subprocess.Popen(
+        [sys.executable, "-m", "app.main"], cwd=ROOT / "backend", env=env or MODE, stdout=log, stderr=log
+    )
     for _ in range(120):
         time.sleep(0.5)
         try:
-            with urllib.request.urlopen(URL + "/health", timeout=5) as r:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port or PORT}/health", timeout=5) as r:
                 if json.load(r)["worker"]:
                     return p
         except OSError:
             if p.poll() is not None:
                 break
     p.terminate()
-    raise SystemExit("시험용 비서를 켜지 못했습니다. demo/windows/logs/server.log 를 확인하세요.")
+    raise SystemExit(f"비서를 켜지 못했습니다. {where.relative_to(ROOT).as_posix()} 를 확인하세요.")
 
 
 class Meter(threading.Thread):
@@ -408,9 +424,9 @@ def run(key: str, server: subprocess.Popen, mode: str) -> dict:
     return r
 
 
-def opened(since: int) -> set[tuple[int, str]]:
+def opened(since: int, log: Path | None = None) -> set[tuple[int, str]]:
     """서버 기록의 그 자리 뒤에 비서가 열었다고 적힌 창 가운데 아직 그 프로그램의 것인 창."""
-    said = (LOGS / "server.log").read_bytes()[since:].decode("utf-8", "replace")
+    said = (log or LOGS / "server.log").read_bytes()[since:].decode("utf-8", "replace")
     found = set(re.findall(r"(\d+)=(\w+)", " ".join(re.findall(r"비서가 연 창: (.+)", said))))
     return {(int(h), app) for h, app in found if program_of(int(h))[0] == app}
 

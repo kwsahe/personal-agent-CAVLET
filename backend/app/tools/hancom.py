@@ -5,27 +5,18 @@
 같은 이름으로 다시 저장할 때만 사용자에게 묻고 한다.
 """
 
-from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import Field, field_validator, model_validator
 
-from app.core.policy import ALLOW, Decision
-from app.host.apps import APPS
-from app.memory.store import SensitiveContent, check_sensitive
-from app.tools import desktop, files, hwpx, windows
+from app.core.policy import Decision
+from app.tools import desktop, hwpx
 from app.tools.base import Args, Tool, ToolContext, ToolResult, fail
-from app.tools.ui_driver import UiError
+from app.tools.papers import Kind
 
-FOLDER = "hancom"
+KIND = Kind("hancom", ".hwpx", "한글 문서")
+place = KIND.place
 Align = Literal["justify", "left", "center", "right"]
-
-
-def place(task_id: str) -> Path:
-    """이 작업이 한글 문서를 두는 폴더."""
-    d = windows.folder(task_id) / FOLDER
-    d.mkdir(exist_ok=True)
-    return d
 
 
 # ── 입력 ────────────────────────────────────────────────────
@@ -111,80 +102,24 @@ class NameArgs(Args):
 # ── 위험 판정 ────────────────────────────────────────────────
 
 
-def _known(c: ToolContext) -> None:
-    """상태 표시창과 기록에 어느 프로그램의 일인지 남긴다."""
-    c.memo["look"] = {"application": APPS["hancom"].name}
-
-
-def _judge_words(words: list[str], c: ToolContext) -> Decision:
-    _known(c)
-    try:
-        check_sensitive("\n".join(words), inferred=False)
-    except SensitiveContent:
-        return windows._block("비밀번호나 카드 번호로 보이는 내용은 입력하지 않습니다.", "SECRET_TEXT")
-    return ALLOW
-
-
 async def _assess_write(a: WriteArgs, c: ToolContext) -> Decision:
-    return _judge_words([p.text for p in a.paragraphs], c)
+    return KIND.judge_words([p.text for p in a.paragraphs], c)
 
 
 async def _assess_table(a: TableArgs, c: ToolContext) -> Decision:
-    return _judge_words([" ".join(r) for r in a.rows], c)
+    return KIND.judge_words([" ".join(r) for r in a.rows], c)
 
 
 async def _assess_edit(a: EditArgs, c: ToolContext) -> Decision:
-    return _judge_words([x.text or "" for x in a.changes], c)
-
-
-def _judge_name(name: str, c: ToolContext) -> tuple[Path, Decision]:
-    _known(c)
-    path = place(c.task_id) / name
-    try:
-        files.check_name(name)
-    except files.UnsafePath as e:
-        return path, windows._block(str(e), "BAD_NAME")
-    if path.suffix.lower() != ".hwpx":
-        return path, windows._block("한글 문서는 .hwpx 로만 다룹니다.", "FILE_TYPE")
-    if windows.inside(str(path), windows.folder(c.task_id)) is None:  # 밖을 가리키는 링크
-        return path, windows._outside(c)
-    return path, ALLOW
+    return KIND.judge_words([x.text or "" for x in a.changes], c)
 
 
 async def _assess_save(a: NameArgs, c: ToolContext) -> Decision:
-    path, d = _judge_name(a.name, c)
-    if d.action != "allow" or not path.exists():
-        return d
-    if not windows.ours(path, c):
-        why = f"{path.name}은(는) 비서가 만든 파일이 아니라 고치지 않습니다. {windows.SAVE_FIRST}"
-        return windows._block(why, "NOT_OURS")
-    try:
-        now = await (await desktop._driver(c)).hancom(c.turn, "status")  # type: ignore[attr-defined]
-    except UiError as e:
-        c.memo["error"] = e
-        return ALLOW  # 실행할 때 움직이지 않고 그 이유를 돌려준다
-    if now["file"].lower() != path.name.lower():
-        return windows._block(f"{path.name}은(는) 이미 있습니다. {windows.SAVE_FIRST}", "FILE_EXISTS")
-    c.memo["again"] = True
-    return Decision(
-        "ask",
-        "MEDIUM",
-        "이 PC 에 비서가 만든 한글 문서를 새 내용으로 바꿉니다.",
-        params={"files": [f"{FOLDER}/{path.name}"], "new": now["document"]},
-        summary={
-            "title": "한글 문서를 고쳐 저장할까요?",
-            "target": path.name,
-            "details": {"폴더": str(path.parent), "새 길이": f"{now['characters']:,}자"},
-        },
-    )
+    return await KIND.judge_save(a.name, c)
 
 
 async def _assess_open(a: NameArgs, c: ToolContext) -> Decision:
-    path, d = _judge_name(a.name, c)
-    if d.action == "allow" and not path.is_file():
-        there = ", ".join(sorted(p.name for p in path.parent.glob("*.hwpx"))[:20]) or "없음"
-        return windows._block(f"{path.name}은(는) 시험 폴더에 없습니다. 있는 문서: {there}", "NOT_FOUND")
-    return d
+    return KIND.judge_open(a.name, c)
 
 
 # ── 도구 ────────────────────────────────────────────────────
@@ -197,7 +132,7 @@ def _done(out: dict[str, Any], c: ToolContext, *key: Any) -> ToolResult:
 
 
 async def _read(_a: desktop.Empty, c: ToolContext, d: Any) -> ToolResult:
-    _known(c)
+    KIND.known(c)
     return desktop._result(await d.hancom(c.turn, "read"), c, "read")
 
 

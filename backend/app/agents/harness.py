@@ -89,6 +89,18 @@ ACTION_LABEL = {
     "hancom_edit": "한글 문서 고치기",
     "hancom_save": "한글 문서 저장",
     "hancom_open": "한글 문서 열기",
+    "excel_read": "통합 문서 읽기",
+    "excel_write": "칸에 값과 식 쓰기",
+    "excel_format": "칸 꾸미기",
+    "excel_sheet": "시트 다루기",
+    "excel_rows": "줄과 열 넣고 지우기",
+    "excel_copy": "복사해 붙여넣기",
+    "excel_sort": "정렬하기",
+    "excel_filter": "줄 거르기",
+    "excel_condition": "조건부 서식 넣기",
+    "excel_chart": "차트 만들기",
+    "excel_save": "통합 문서 저장",
+    "excel_open": "통합 문서 열기",
     "files_write": "파일 저장",
     "files_read": "파일 읽기",
     "memory_remember": "기억하기",
@@ -111,7 +123,9 @@ def unseen(r: ToolResult) -> bool:
     """글(요소 목록)로는 화면을 알 수 없다는 신호. 찾는 요소가 없거나, 창은 있는데 읽히는 요소가 없다."""
     state = r.data.get("state") or r.data
     window = state.get("active_window") or {}
-    empty = bool(window) and state.get("elements") == [] and "paragraphs" not in window  # 한글은 문서를 따로 읽는다
+    empty = (
+        bool(window) and state.get("elements") == [] and not {"paragraphs", "sheets"} & set(window)
+    )  # 문서는 따로 읽는다
     return r.data.get("matches") == [] or empty
 
 
@@ -131,12 +145,23 @@ class Stop(Exception):
     not_before: str | None = None
 
 
+def _cells(args: dict[str, Any]) -> str:
+    """Excel 도구가 다루는 자리. 여러 곳이면 첫 자리와 나머지의 수. 모양이 틀려 돌려보낸 입력도 온다."""
+    lists = (args.get(k) for k in ("blocks", "changes", "parts"))
+    many = next((x for x in lists if isinstance(x, list) and x), [args.get("to") or args])
+    first = many[0] if isinstance(many[0], dict) else {}
+    spot = " ".join(str(first[k]) for k in ("sheet", "range", "at") if first.get(k))
+    return f"{spot} 외 {len(many) - 1}곳" if len(many) > 1 else spot
+
+
 def describe(name: str, args: dict[str, Any], target: str = "") -> str:
     label = ACTION_LABEL.get(name, "누르기" if "click" in name else name)
     keys = ("application", "url", "name", "title", "app", "text", "keys")
     if name == "desktop_press_key":  # 승인을 받은 키의 target 은 저장할 파일 이름이다
         target = args.get("key", "")
-    what = target or next((args[k] for k in keys if args.get(k)), "")
+    what = target or next((args[k] for k in keys if args.get(k) and isinstance(args[k], str)), "")
+    if name.startswith("excel_") and not what:
+        what = _cells(args)
     if not what and args.get("coordinate"):
         what = f"({args['coordinate'][0]}, {args['coordinate'][1]})"
     what = " ".join(str(what).split())
@@ -215,7 +240,9 @@ class Runner:
         self.host = runtime.host  # 이 PC 를 다루는 작업에만 있다
         self.cp: dict[str, Any] = task.checkpoint or {}
         runtime.before = self.cp.get("before", {})
-        self.tools = registry.for_task(task.kind, task.capabilities, self.cp.get("desktop_mode"), task.environment)
+        self.tools = registry.for_task(
+            task.kind, task.capabilities, self.cp.get("desktop_mode"), task.environment, task.goal
+        )
         self.max_actions = cfg.max_gui_actions if self.gui else cfg.max_tool_actions
         self.max_seconds = cfg.max_gui_task_seconds if self.gui else cfg.max_task_seconds
         if self.host:
@@ -491,7 +518,13 @@ class Runner:
             # 글로 적은 JSON 은 도구 요청이 아니다. 실행하지 않고 제대로 요청하게 한다.
             self.cp["notes"].append("도구 이름과 입력을 글로 적으면 실행되지 않습니다. 도구 호출 기능으로 요청하세요.")
         elif cut or not r.text:
-            self.cp["notes"].append("답이 끊겼거나 비어 있습니다. 더 짧게, 결과를 글로 마무리해 주세요.")
+            # 생각하다 잘린 것은 일이 끝난 것이 아니다. 잘린 생각은 남지 않으니 무엇을 할지 알린다.
+            self.cp["notes"].append(
+                "답이 길어 도중에 잘렸습니다. 생각을 짧게 하고 하던 일을 이어서 하세요. "
+                "일이 모두 끝났으면 결과만 짧게 적으세요."
+                if r.stop_reason == "max_tokens"
+                else "답이 끊겼거나 비어 있습니다. 더 짧게, 결과를 글로 마무리해 주세요."
+            )
         else:
             self.cp["answer"] = r.text
         self._save()
@@ -696,11 +729,16 @@ class Runner:
         if self.host:
             program = ctx.memo.get("look", {}).get("application")
             await self.host.tell(f"{program}에서 {text}" if program else text)
+        before = list(self.host.hand) if self.host else []
         try:
             return await tool.execute(parsed, ctx)
         except Exception as e:  # 도구 하나의 오류가 작업 전체를 죽이지 않게 한다
             unknown = "unknown" if tool.side_effect else "none"
             return fail("TOOL_ERROR", f"도구 오류: {type(e).__name__}: {str(e)[:200]}", side_effect_status=unknown)
+        finally:
+            if self.host:  # 모델에는 알리지 않고 기록에만 남긴다
+                was = self.cp.get("hand", [0, 0])
+                self.cp["hand"] = [n + b - a for n, a, b in zip(was, before, self.host.hand, strict=True)]
 
     def _refused(self, tool: Tool, parsed: Any, code: str, reason: str) -> ToolResult:
         r = fail(code, reason)

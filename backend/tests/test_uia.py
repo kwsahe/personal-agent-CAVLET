@@ -1,8 +1,10 @@
 """UI Automation 으로 실제 창을 읽고 다루는 시험. 시험용 창만 쓰고 마우스와 키보드 입력은 보내지 않는다."""
 
+import ctypes
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,10 +16,48 @@ from app.host.hand import Hand
 from tests.test_host import Device
 
 pytestmark = pytest.mark.windows
+QUIET, WAIT = 10, 30  # 사용자가 이만큼 손을 떼고 있어야 창을 띄운다. 이만큼 기다려도 쓰고 있으면 건너뛴다(초)
+
+
+def idle():
+    """사용자가 마지막으로 마우스나 키보드를 쓴 뒤 흐른 시간(초)."""
+    last = (ctypes.c_uint32 * 2)(8, 0)
+    win32.user32.GetLastInputInfo(ctypes.byref(last))
+    return ((win32.kernel32.GetTickCount() - last[1]) & 0xFFFFFFFF) / 1000
+
+
+def alone():
+    """시험 창은 초점을 가져온다. 쓰는 중에 띄우면 사용자가 치던 글자가 시험 창으로 들어가고 시험도 떨어진다.
+
+    ponytail: 창을 띄우기 전에만 본다. 시험하는 20초쯤 사이에 쓰기 시작한 것은 막지 못한다.
+    """
+    end = time.monotonic() + WAIT
+    while not win32.locked():
+        if idle() >= QUIET:
+            return
+        if time.monotonic() >= end:
+            pytest.skip("사용자가 PC 를 쓰고 있어 시험 창을 띄우지 않았다")
+        time.sleep(0.5)
+    pytest.skip("화면이 잠겨 있어 시험 창을 띄우지 않았다")
+
+
+@pytest.mark.parametrize(
+    ("locked", "quiet", "why"), [(False, 0, "쓰고 있어"), (True, 99, "잠겨 있어"), (False, 99, None)]
+)
+def test_no_window_opens_while_the_pc_is_in_use(monkeypatch, locked, quiet, why):
+    """2027-01-01 에 사용자가 비서에게 묻던 글자가 시험 창에 들어갔다. 그 전날에는 잠긴 채로 돌려 떨어졌다."""
+    monkeypatch.setitem(alone.__globals__, "WAIT", 0)
+    monkeypatch.setitem(alone.__globals__, "idle", lambda: quiet)
+    monkeypatch.setattr(win32, "locked", lambda: locked)
+    if why is None:
+        return alone()
+    with pytest.raises(pytest.skip.Exception, match=why):
+        alone()
 
 
 @pytest.fixture(scope="module")
 def probe():
+    alone()
     script = Path(__file__).with_name("host_window.ps1")
     cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-STA", "-File", str(script)]
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -124,6 +164,7 @@ def test_a_menu_is_not_pulled_to_the_front(ui, monkeypatch):
 
 def test_the_status_window_does_not_take_the_focus():
     """Tk 는 프로그램의 첫 창을 저절로 활성화한다. 사용자가 쓰던 창이 그대로 앞에 있어야 한다."""
+    alone()
     before = win32.foreground()
     code = (
         "from app.host import win32; from app.host.panel import Panel; b = win32.foreground()\n"
@@ -139,6 +180,7 @@ def test_the_status_window_does_not_take_the_focus():
 
 def test_the_status_window_can_resume_the_work():
     """멈췄을 때만 ‘이어서 하기’가 된다. 승인처럼 비서 화면에서 봐야 하는 것을 기다릴 때는 누를 수 없다."""
+    alone()
     code = (
         "import sys; sys.stdout.reconfigure(encoding='utf-8')\n"
         "from app.host.panel import Panel; hit = []\n"
@@ -318,6 +360,7 @@ class Host:
 
 @pytest.fixture
 def host(tmp_path):
+    alone()
     h = Host(tmp_path)
     yield h
     if h.p.poll() is None:

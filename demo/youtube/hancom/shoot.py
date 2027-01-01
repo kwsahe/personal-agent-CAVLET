@@ -39,6 +39,12 @@ class Camera(F.Camera):
             return [[box, [*over, *fine]]]
         if app == "hancom" and not win32.owner(hwnd) and " - " not in win32.title(hwnd):
             return [[box, list(over)]]
+        if app == "excel" and not win32.owner(hwnd):
+            # 뜨는 그림과 빈 창에는 계정과 최근 문서가 있을 수 있어 통째로 가린다
+            x, y, w, _ = box
+            named = cls == "XLMAIN" and " - " in win32.title(hwnd)
+            # 제목 표시줄은 파일 이름만 보인다. 그 오른쪽의 찾기 칸과 계정 이름, 사진은 가린다(2560 화면, 150% 에서 잼)
+            return [[(x + w * 2 // 5, y, w - w * 2 // 5, 84) if named else box, list(over)]]
         return super().hide(hwnd, cls, app, box, over)
 
     def caret(self) -> list[int] | None:
@@ -49,6 +55,19 @@ class Camera(F.Camera):
         p = wintypes.POINT(info.at.left, info.at.top)
         user32.ClientToScreen(ctypes.c_void_p(info.caret), ctypes.byref(p))
         return [p.x, p.y, info.at.bottom - info.at.top]
+
+
+def frame(app: str = "hancom") -> None:
+    """문서와 계산기 창을 두는 자리와 찍는 자리. 어느 촬영에서나 같다."""
+    F.SPOT = F.SPOT | {"calculator": (600, 260, 720, 850)}
+    if app == "hancom":
+        F.SPOT, F.OURS = F.SPOT | {"hancom": (60, 40, 1800, 1360)}, F.OURS | {"hwp.exe"}
+        return
+    # Excel 은 리본의 단추가 접히지 않게 비서가 최대화해 둔다. 옮기지 않고 작업 표시줄을 뺀 화면 전체를 찍는다.
+    # 그러면 오른쪽 아래에 있는 비서의 상태 표시창(python.exe)도 함께 찍힌다
+    work = wintypes.RECT()
+    user32.SystemParametersInfoW(0x30, 0, ctypes.byref(work), 0)
+    F.AREA, F.OURS = (work.right // 2 * 2, work.bottom // 2 * 2), F.OURS | {"excel.exe", "python.exe"}
 
 
 def judge(folder: Path) -> dict:
@@ -90,12 +109,8 @@ def main(argv: list[str]) -> None:
     folder.mkdir(parents=True, exist_ok="K1" not in keys)
     F.RAW = F.NOTES = folder
     F.GOALS = {"K1": T.ASK_1, "K2": T.ASK_2}
-    F.SPOT = F.SPOT | {
-        "hancom": (60, 40, 1800, 1360),
-        "calculator": (600, 260, 720, 850),
-    }  # 확대한 화면에 창이 다 들어가는 크기
+    frame()
     F.FRESH, F.NEEDED, F.CLOSES = {"K1"}, {"K1"}, {"K1"}
-    F.OURS = F.OURS | {"hwp.exe"}
     F.Camera = Camera
     F.main(keys, "--release-stop" in argv)
     (folder / "grade.json").write_text(json.dumps(judge(folder), ensure_ascii=False, indent=1), "utf-8")

@@ -21,7 +21,7 @@ import comtypes
 import comtypes.client
 
 from app.host import win32
-from app.host.apps import APPS
+from app.host.apps import APPS, PAPERS
 from app.host.guard import Halt
 from app.host.hand import Hand
 
@@ -156,7 +156,7 @@ class Uia:
         self.folder: Path | None = None  # 탐색기로 볼 수 있는 폴더
         self._shell: Any = None
         self.dodge: Callable[[int, int], None] = lambda _x, _y: None
-        self.paper: Callable[[int], dict[str, Any]] = lambda _hwnd: {}  # 한글 창이 열고 있는 문서의 요약
+        self.paper: Callable[[int], dict[str, Any]] = lambda _hwnd: {}  # 문서 창이 열고 있는 문서의 요약
 
     def _request(self) -> Any:
         r = self.auto.CreateCacheRequest()
@@ -205,14 +205,27 @@ class Uia:
         self.mine = {h: a for h, a in self.mine.items() if win32.alive(h)}
         out = []
         for h in win32.windows():
-            if top := self.belongs(h):
+            if (top := self.belongs(h)) and not self._floats(h):
                 out.append((h, self.mine[top]))
         return out
+
+    def _floats(self, hwnd: int) -> bool:
+        """Excel 이 잠깐 띄우는 단추(빠른 분석)와 리본 메뉴, 풍선 도움말. 답을 기다리는 창이면 주인 창이 막혀 있다.
+
+        읽지 않는다. 풍선 도움말에는 사용자의 최근 문서 경로가 나올 수 있다.
+        """
+        small = win32.class_name(hwnd) in ("NUIDialog", "Net UI Tool Window")
+        return hwnd not in self.mine and small and win32.enabled(win32.owner(hwnd))
 
     def belongs(self, hwnd: int) -> int:
         """비서가 연 창이면 그 번호, 거기서 뜬 메뉴와 대화상자면 주인 창의 번호, 남의 창이면 0."""
         while hwnd and hwnd not in self.mine:
-            hwnd = win32.owner(hwnd)
+            above = win32.owner(hwnd)
+            if not above and win32.class_name(hwnd) == "XLMAIN" and not win32.visible(hwnd):
+                # Excel 의 어떤 대화상자는 문서 창이 아니라 같은 프로세스의 숨은 창에 딸려 뜬다
+                pid = win32.process_of(hwnd)
+                return next((h for h, a in self.mine.items() if a == "excel" and win32.process_of(h) == pid), 0)
+            hwnd = above
         return hwnd
 
     def place(self, hwnd: int) -> str | None:
@@ -277,7 +290,7 @@ class Uia:
         role = node.role
         if kind == "file chooser":
             return role in ("list", "table", "tree", "row", "menu bar") or node.p["type"] == 50021  # 도구 모음
-        if app == "hancom" and kind == "frame":  # 단추 90개 대신 문서의 요약을 준다. 시작 화면의 최근 문서도 가려진다
+        if app in PAPERS and kind == "frame":  # 단추 90개 대신 문서의 요약을 준다. 시작 화면의 최근 문서도 가려진다
             return True
         return app == "files" and role == "tree"
 
@@ -350,7 +363,7 @@ class Uia:
         if root and found[0][1] == "files" and found[0][0] in self.mine and not self.place(found[0][0]):
             root = None  # 시험 폴더 밖을 보고 있다. 사용자의 파일 이름을 읽지 않는다
         rows = list(self.listed(root, found[0][1], self.kind(found[0][0], root))) if root else []
-        paper = self.paper(found[0][0]) if found and found[0][1] == "hancom" else {}
+        paper = self.paper(found[0][0]) if found and found[0][1] in PAPERS and found[0][0] in self.mine else {}
         body = repr([[win32.title(h) for h, _ in found], [d for _, d in rows], *([paper] if paper else [])])
         return found, root, rows, hashlib.sha256(body.encode("utf-8", "replace")).hexdigest()[:24]
 
@@ -380,7 +393,7 @@ class Uia:
             d |= {"expression": said} if said else {}
         if app == "browser" and root and (page := self._page(root)):
             d["url"] = page
-        if app == "hancom" and hwnd in self.mine:
+        if app in PAPERS and hwnd in self.mine:
             d |= {k: v for k, v in self.paper(hwnd).items() if k != "document"}
         return d
 
@@ -527,7 +540,7 @@ class Uia:
         if app == "editor" and hwnd in self.mine:  # 저장하면 파일에 들어갈 글
             text = "\n".join(self.text_of(n) for n in root.walk() if n.role == "text" and n.p["type"] == 50030)
             info |= {"document_sha": hashlib.sha256(text.encode()).hexdigest(), "document_chars": len(text)}
-        if app == "hancom":
+        if app in PAPERS:
             info["document_sha"] = self.paper(self.belongs(hwnd)).get("document", "")
         if app == "browser":
             up: Node | None = node

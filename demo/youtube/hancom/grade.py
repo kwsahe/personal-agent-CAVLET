@@ -23,6 +23,23 @@ PARTS = {
     "기대 효과": r"기대",
 }
 SURVEY = r"만족도"
+# 이것이 모두 맞아야 통과다. 나머지(표의 줄 수와 모양)에서 모자란 것은 적어 두기만 한다
+CORE = (
+    "파일",
+    "내용:",
+    "원본",
+    "계산기:",
+    "표: 실제",
+    "표: 강사",
+    "표: 대관",
+    "표: 교재",
+    "표: 다과",
+    "표: 합계",
+    "표: 재료",
+    "표: 간식",
+    "표: 진행",
+    "표: 장소",
+)
 
 
 @dataclass
@@ -41,6 +58,26 @@ class Want:
 
 def order(people: int, before: int = 0) -> Want:
     return Want(people, {"교재": 5_000, "다과": 3_000}, {"강사": 300_000, "대관": 150_000}, before)
+
+
+def base(want: Want) -> tuple[list[dict], list[list[str]], list[dict]]:
+    """모든 모델이 똑같이 고칠 기준 문서. (표 앞의 문단, 예산 표, 표 뒤의 문단). 어느 모델도 쓰지 않은 글이다."""
+    said = lambda *texts: [{"text": t} for t in texts]  # noqa: E731
+    head = lambda t: {"text": t, "size": 14, "bold": True, "align": "left"}  # noqa: E731
+    n, rows = want.people, want.rows()
+    before = [
+        {"text": "AI 활용 교육 행사 기획안", "size": 20, "bold": True, "align": "center"},
+        head("1. 행사 목적"), *said("직원이 업무에 AI 도구를 쓰는 방법을 익힌다."),
+        head("2. 교육 대상"), *said(f"AI 도구를 처음 쓰는 직원 {n}명"),
+        head("3. 주요 교육 내용"), *said("AI 도구의 기본 사용법", "보고서와 이메일 초안 쓰기 실습", "결과를 확인하고 고치는 방법"),
+        head("4. 세부 운영 예산"), *said(f"총예산은 {want.total():,}원이다."),
+    ]  # fmt: skip
+    table = [["항목", "산출 근거", "금액"]]
+    table += [[name, "1회", f"{rows[key]:,}원"] for key, name in (("강사", "강사비"), ("대관", "강의실 대관료"))]
+    each = (("교재", "교재비"), ("다과", "다과비"))
+    table += [[name, f"{n}명 × {want.each[key]:,}원", f"{rows[key]:,}원"] for key, name in each]
+    table += [["합계", "", f"{want.total():,}원"]]
+    return before, table, [head("5. 기대 효과"), *said("반복 업무에 드는 시간이 줄어든다.")]
 
 
 def numbers(text: str) -> set[int]:
@@ -100,12 +137,10 @@ def grade(
         check("모양: 머리글 강조", all(p.bold for p in head), [p.bold for p in head])
         check("모양: 합계 줄 강조", t.cells[t.rows - 1, 0].paragraphs[0].bold, t.cells[t.rows - 1, 0].text)
         check("모양: 표가 본문 안에", t.width_mm <= d.text_width_mm + 1, f"표 {t.width_mm}mm, 본문 {d.text_width_mm}mm")
-    totals = [n for n in numbers(body) if n > 0 and n in (want.total(), want.total(want.before) if want.before else 0)]
-    check(
-        "내용: 본문의 총예산",
-        want.total() in totals or not re.search(r"총\s*(예산|액|비용)[^\n]*\d", body),
-        totals or "본문에 금액 없음",
-    )
+    # 총예산을 말한 줄에 있는 수 가운데 한 번 드는 돈의 합보다 큰 것만 총액으로 본다. 인원이나 1인당 금액을 틀린 총액으로 치지 않는다
+    lines = "\n".join(s for s in body.split("\n") if re.search(r"총\s*(예산|액|비용)", s))
+    totals = sorted(n for n in numbers(lines) if n >= sum(want.fixed.values()) > 0)
+    check("내용: 본문의 총예산", want.total() in numbers(body) or not totals, totals or "본문에 총액 없음")
     if want.before:
         stale = {f"{want.before}명"} & set(re.findall(r"\d+명", d.text.replace(" ", "")))
         old = {n for k, n in want.rows(want.before).items() if n != want.rows()[k]} | {want.total(want.before)}
@@ -133,6 +168,16 @@ def grade(
             f"{len(plain)}개 {sorted({p.size for p in plain})}pt",
         )
     return out
+
+
+def core(name: str) -> bool:
+    """꼭 맞아야 하는 항목인지."""
+    return name.startswith(CORE)
+
+
+def shown(ui: list[dict]) -> set[str]:
+    """계산기 화면에 결과로 나온 수. 쉼표는 뺀다."""
+    return {str(e["display"]).replace(",", "") for e in ui if e.get("display")}
 
 
 def sha(path: Path) -> str:

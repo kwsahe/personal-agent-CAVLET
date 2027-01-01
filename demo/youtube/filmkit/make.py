@@ -30,7 +30,7 @@ from filmkit import parts as P  # noqa: E402, N812
 from filmkit.pen import Pen, _found  # noqa: E402
 from filmkit.settings import TARGETS, Bad, Show  # noqa: E402
 
-CODE = [HERE / f"{n}.py" for n in ("record", "settings", "board", "pen", "parts")] + [Path(E.__file__)]
+CODE = [HERE / f"{n}.py" for n in ("record", "settings", "board", "pen", "parts", "versus")] + [Path(E.__file__)]
 SAMPLE = 10  # 쇼츠 샘플의 초
 
 
@@ -62,9 +62,9 @@ def marks(show: Show, sheet: B.Sheet) -> list[str]:
 SHOW: Show | None = None
 
 
-def _open(episode: str, style: str | None) -> None:
+def _open(episode: str, style: str | None, rehearse: bool) -> None:
     global SHOW  # noqa: PLW0603 일꾼 프로세스마다 한 번만 읽는다
-    SHOW = Show(episode, style)
+    SHOW = Show(episode, style, rehearse)
 
 
 def piece(job: tuple[B.Sheet, int, Path]) -> tuple[str, float]:
@@ -121,7 +121,7 @@ def build(show: Show, jobs: list[tuple[B.Sheet, int, Path]], workers: int, resum
         print(f"그대로 쓰는 장면 {len(jobs) - len(todo)}개, 새로 만드는 장면 {len(todo)}개", flush=True)
     left, began = sum(j[0].shots[j[1]].frames for j in todo), time.time()
     total = left
-    args = (str(show.path), style)
+    args = (str(show.path), style, show.rehearse)
     if workers == 1:
         _open(*args)
         done: Iterator = map(piece, todo)
@@ -274,10 +274,11 @@ def main(argv: list[str]) -> None:
     ap.add_argument("--style")
     ap.add_argument("--target", default="all", choices=("all", *TARGETS))
     ap.add_argument("--preview", action="store_true")
+    ap.add_argument("--rehearse", action="store_true", help="녹화 대신 도형으로 그린 가상 자료로 자리와 문구를 본다")
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--jobs", type=int, default=1, choices=range(1, 5))
     a = ap.parse_args(argv)
-    show = Show(a.episode, a.style)
+    show = Show(a.episode, a.style, a.rehearse)
     wanted = [t for t in TARGETS if t in show.episode.films] if a.target == "all" else [a.target]
     print(f"{show.episode.name}: 편집표를 만드는 중입니다.", flush=True)
     sheets = [B.sheet(show, t) for t in wanted]

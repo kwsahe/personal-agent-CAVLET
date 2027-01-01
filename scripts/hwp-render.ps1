@@ -3,6 +3,7 @@
 #   .\scripts\hwp-render.ps1 -Episode exaone_hwp -Target all -Preview  시안과 쇼츠 10초 샘플
 #   .\scripts\hwp-render.ps1 -Episode exaone_hwp -Target shorts        한 편만
 #   .\scripts\hwp-render.ps1 -Episode exaone_hwp -Target all -Resume   달라지지 않은 장면은 다시 쓴다
+#   .\scripts\hwp-render.ps1 -Episode exaone_vs_claude -Rehearse -Preview    녹화하기 전에 가상 자료로 시안을 본다
 param(
     [Parameter(Position = 0)][string]$Folder,
     [string]$Episode,
@@ -10,6 +11,7 @@ param(
     [string]$Target = 'all',
     [switch]$Preview,
     [switch]$Resume,
+    [switch]$Rehearse,
     [int]$Jobs = 1
 )
 $root = Split-Path $PSScriptRoot -Parent
@@ -19,8 +21,8 @@ function Stop-Run([string]$why) { Write-Host $why -ForegroundColor Red; exit 1 }
 
 if (-not (Test-Path $python)) { Stop-Run '아직 설치하지 않았습니다. 먼저 scripts\setup.ps1 을 실행해 주세요.' }
 if (-not $Episode) {
-    if ($Style -or $Preview -or $Resume -or $Jobs -ne 1 -or $Target -ne 'all') {
-        Stop-Run '-Style, -Target, -Preview, -Resume, -Jobs 는 -Episode 와 함께 써 주세요. 예: -Episode exaone_hwp -Target shorts'
+    if ($Style -or $Preview -or $Resume -or $Rehearse -or $Jobs -ne 1 -or $Target -ne 'all') {
+        Stop-Run '-Style, -Target, -Preview, -Resume, -Rehearse, -Jobs 는 -Episode 와 함께 써 주세요. 예: -Episode exaone_hwp -Target shorts'
     }
     $more = @(if ($Folder) { $Folder })
     & $python (Join-Path $root 'demo\youtube\hancom\steps.py') render @more
@@ -32,6 +34,7 @@ if ($Jobs -lt 1 -or $Jobs -gt 4) { Stop-Run '-Jobs 는 1에서 4까지입니다.
 $kit = Join-Path $root 'demo\youtube\filmkit'
 $common = @($Episode, '--target', $Target)
 if ($Style) { $common += '--style', $Style }
+if ($Rehearse) { $common += '--rehearse' }
 $make = @($common) + @('--jobs', "$Jobs")
 if ($Preview) { $make += '--preview' }
 if ($Resume) { $make += '--resume' }

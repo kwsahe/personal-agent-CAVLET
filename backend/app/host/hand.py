@@ -95,9 +95,16 @@ class Hand:
     def __init__(self, guard: Guard, device: Device, sleep: Callable[[float], None] = time.sleep) -> None:
         self.guard, self.device, self.sleep = guard, device, sleep
         self.held: list[Event] = []
+        self.counts = [0, 0]  # 마우스를 누르거나 굴린 횟수, 키를 누른 횟수
+
+    def take(self) -> list[int]:
+        """지난번에 물은 뒤로 누른 횟수."""
+        now, self.counts = self.counts, [0, 0]
+        return now
 
     def _down(self, *e: Any) -> None:
         self.guard.gate()
+        self.counts[e[0] != "button"] += 1
         self.held.append(e)  # 보내다 끊겨도 떼는 신호는 반드시 간다
         self.device.send([(*e, True)])
 
@@ -147,6 +154,7 @@ class Hand:
     def wheel(self, notches: int) -> None:
         for _ in range(abs(notches)):
             self.guard.gate()
+            self.counts[0] += 1
             self.device.send([("wheel", 1 if notches > 0 else -1)])
             self.sleep(0.05)
 

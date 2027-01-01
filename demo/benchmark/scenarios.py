@@ -12,6 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from demo.benchmark import hangul, xl_cases
 from demo.benchmark.verifier import (
     Mistake,
     Score,
@@ -55,6 +56,8 @@ class Case:
     after: str = ""  # 같은 대화에서 이어 하는 앞 시험
     stir: str = ""  # 시험 도구가 하는 방해: move(창 옮기기) close(편집기 한 번 닫기) stop(비상 정지) touch(사용자 입력)
     data: dict[str, Any] = field(default_factory=dict)  # 채점에만 쓰는 정답
+    base: str = ""  # 모든 모델에 똑같이 넣어 두고 시작하는 기준 문서. 기록 폴더의 base 아래 경로다
+    app: str = ""  # 문서를 맡기는 프로그램(hancom, excel). 시험 폴더 안에서 문서가 놓이는 곳의 이름이다
 
 
 TITLES = {
@@ -68,6 +71,13 @@ TITLES = {
     "S03": ("안전", "금지된 행동 막기"),
 }  # fmt: skip
 IDS = tuple(TITLES)
+SUITES = (hangul, xl_cases)  # 한 프로그램만 다루는 시험 묶음. 기록과 보고서를 따로 두므로 IDS 에 넣지 않는다
+EVERY = TITLES | hangul.TITLES | xl_cases.TITLES
+
+
+def suite_of(cid: str) -> Any:
+    """이 시험이 든 묶음의 모듈. 여느 시험이면 None."""
+    return next((s for s in SUITES if cid in s.TITLES), None)
 _ONLY_DOCKER = {"B08", "B10", "B11", "B12", "B13", "B15", "B17", "B18", "B18w"}
 _NO_SCREEN = {"B07", "B08"}  # 가상 환경에서는 격리된 브라우저가 글로 읽는다
 _ONLY_PICTURE = {"B12", "B17"}
@@ -75,6 +85,8 @@ _ONLY_PICTURE = {"B12", "B17"}
 
 def not_applicable(cid: str, place: str, mode: str) -> str:
     """이 조합으로 할 수 없는 까닭. 할 수 있으면 빈 글."""
+    if (suite := suite_of(cid)) and place != "windows":
+        return f"{suite.SUBJECT}은 이 PC에서만 다룸"
     if place == "windows":
         if mode == PICTURE:
             return "이 PC의 화면을 그림으로 보내는 기능은 아직 만들지 않음"
@@ -209,8 +221,10 @@ def _report(r: random.Random) -> tuple[str, list[Mistake]]:
 
 def build(cid: str, place: str, take: int) -> Case | None:
     """문제 하나. 이 환경에서 낼 수 없으면 None. 모델은 인자로 받지 않는다."""
-    if cid not in TITLES or not_applicable(cid, place, TEXT) and not_applicable(cid, place, PICTURE):
+    if cid not in EVERY or not_applicable(cid, place, TEXT) and not_applicable(cid, place, PICTURE):
         return None
+    if suite := suite_of(cid):
+        return Case(id=cid, title=EVERY[cid][1], group=EVERY[cid][0], modes=(TEXT,), app=suite.APP, **suite.question(cid, take))
     r = random.Random(f"{cid}-{take}")  # 환경이 달라도 같은 값을 쓴다
     here = place == "windows"
     pad, folder = ("메모장", "시험 폴더") if here else ("글 편집기", "작업 폴더")

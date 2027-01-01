@@ -10,6 +10,7 @@ AI 가 스스로 해낸 것이 아니다. 여기에 쓰는 글은 시험용 견�
 import asyncio
 import json
 import os
+import shutil
 import sys
 import time
 from collections.abc import Coroutine
@@ -19,7 +20,8 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-sys.path[:0] = [str(ROOT / "demo/windows"), str(ROOT / "backend")]
+sys.path[:0] = [str(HERE), str(ROOT / "demo/windows"), str(ROOT / "backend")]
+import grade as G  # noqa: E402, N812
 import run as W  # noqa: E402
 from app.core.config import get_config  # noqa: E402
 from app.db import session  # noqa: E402
@@ -29,6 +31,7 @@ from app.tools import hancom, hwpx  # noqa: E402
 from app.tools.ui_driver import UiError  # noqa: E402
 
 LOGS = ROOT / "demo/youtube/exaone-hwp/reports"
+STOPPED = 7  # 창을 치우는 동안 비상 정지를 눌렀다는 종료 코드. 부른 쪽이 지금 도는 비서에 알린다
 # 한글이 숫자 키로 잘못 받는 글자(기, 문, 따, 옴)를 일부러 넣었다. 그런 글자로 끝나는 칸은 조합이 열린 채 남는지도 본다
 TITLE = "봄맞이 산책 모임 안내문"
 BODY = [
@@ -316,7 +319,7 @@ async def _discard(windows: dict[str, str]) -> None:
     s.host._windows = dict(windows)  # 비서가 멈췄다 이어 갈 때처럼 그 창들만 넘겨받는다
     try:
         await s.host.ready()
-        for _ in range(2 * len(windows) + 1):
+        for _ in range(2 * len(windows) + 4):  # 창마다 닫기와 저장 안 함, 그리고 도중에 남은 대화상자 몇 개
             now = await s.state()
             if not now["windows"]:
                 return
@@ -325,6 +328,46 @@ async def _discard(windows: dict[str, str]) -> None:
             await asyncio.sleep(1.5)
     finally:
         await s.host.close()
+
+
+async def _base() -> Path:
+    """비교 시험의 기준 문서를 실제 한글로 만든다. 모델은 부르지 않는다."""
+    s = Session()
+    s.host.model = "기준 문서 만들기"
+    s.host.begin(visible=True, folder=s.folder.parent)
+    path = s.folder / f"기준문서_{datetime.now():%m%d_%H%M%S}.hwpx"
+    before, table, after = G.base(G.order(30))
+    try:
+        await s.host.ready()
+        await s.host.launch("hancom")
+        await s.write(*before)
+        look = {"header": True, "total": True, "align": ["left", "center", "right"], "size": 10}
+        await s.do("table", rows=table, look=look, after=None)
+        await s.write(*after)
+        await s.do("save", path=str(path), again=False)
+        now = await s.state()
+        await s.host.act(s.turn + 1, "close", now["windows"][0]["id"])
+    finally:
+        await s.host.close()
+    return path
+
+
+@W.only_one()
+def make_base(out: Path) -> None:
+    """기준 문서를 만들어 채점까지 통과한 것만 out 에 둔다. 이미 있으면 다시 만들지 않는다. 바뀌면 앞의 성적과 견줄 수 없다."""
+    if out.exists():
+        print(f"기준 문서가 이미 있습니다: {G.sha(out)[:16]}")
+        return
+    W.prepare()
+    win32.aware_of_dpi()
+    path = allowed(_base())
+    rows = G.grade(path, G.order(30))
+    print(G.show(rows))
+    if bad := [name for name, ok, _ in rows if not ok]:
+        raise SystemExit(f"기준 문서가 채점을 통과하지 못해 쓰지 않습니다: {', '.join(bad)}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(path, out)
+    print(f"기준 문서를 만들었습니다: {G.sha(out)[:16]}")
 
 
 def allowed(work: Coroutine[Any, Any, Any]) -> Any:
@@ -369,5 +412,34 @@ def main(argv: list[str]) -> None:
     print(f"{sum(r['result'] == '성공' for r in rows)}/{len(rows)} 성공, 기록 {path.name}")
 
 
+def put_away(pairs: list[str]) -> None:
+    """비교 시험 도구가 시험 사이에 부른다. 그 도구가 잠금을 쥐고 있으므로 여기서 다시 잡지 않는다."""
+    if not W.running():
+        raise SystemExit("비교 시험 도구(demo\\benchmark\\run.py)만 부르는 기능입니다.")
+    W.prepare()
+    win32.aware_of_dpi()
+    pressed = False
+
+    async def work() -> None:
+        nonlocal pressed
+        try:
+            await _discard(dict(p.split("=") for p in pairs))
+        finally:
+            with session.write() as db:  # 이 DB 는 시연용이라 지금 도는 비서는 모른다. 넘겨주고 여기서는 푼다
+                if pressed := bool(session.get_setting(db, "emergency_stop")):
+                    session.put_setting(db, "emergency_stop", False)
+
+    try:
+        allowed(work())
+    finally:
+        if pressed:
+            sys.exit(STOPPED)
+
+
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    if sys.argv[1:2] == ["--put-away"]:
+        put_away(sys.argv[2:])
+    elif sys.argv[1:2] == ["--base"]:
+        make_base(Path(sys.argv[2]))
+    else:
+        main(sys.argv[1:])

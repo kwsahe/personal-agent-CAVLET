@@ -286,6 +286,13 @@ async def test_output_room_grows_only_after_an_answer_was_cut():
     assert [r.max_tokens for r in p.requests] == [cap, cap * 2]
 
 
+async def test_an_answer_cut_while_thinking_is_not_told_to_stop_working():
+    """생각하다 잘린 것은 일이 끝난 것이 아니다. 마무리하라고 하면 하던 일을 그만둔다."""
+    t, p = await play([reply(THOUGHT, stop="max_tokens"), "짧게 답합니다."], make_task(kind="chat", caps=()))
+    told = json.dumps(p.requests[1].messages[-1], ensure_ascii=False)
+    assert "잘렸습니다" in told and "이어서" in told and "마무리해 주세요" not in told
+
+
 async def test_rejected_history_is_sent_again_without_old_thoughts():
     """지시문이나 도구가 바뀐 뒤 이어서 하면 예전 생각 기록 때문에 거절당한다. 기록만 빼고 한 번 더 보낸다."""
     think = reply(THOUGHT, use("memory_search", query="x"), stop="tool_use")

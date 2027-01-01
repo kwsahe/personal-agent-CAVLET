@@ -1,0 +1,108 @@
+{
+  "name": "엑사원과 Claude 한글 작업 비교",
+  "output": "CAVLET_EXAONE_vs_CLAUDE",
+  "version": "v1",
+  "out": "../exaone-vs-claude/v1",
+  "adapter": "../hancom/duel.py",
+  "source": {
+    "folder": "../exaone-vs-claude/raw/hangul",
+    "results": "../../benchmark/logs/hangul/report/results.json",
+    "take": 1
+  },
+  "project": "CAVLET",
+  "brand": "Computer Use",
+  "model": "K-EXAONE, Claude",
+  "theme": "cavalier",
+  "notices": [
+    "Computer Use 기능은 직접 개발한 CAVLET이 맡습니다. 모델({rivals})은 무엇을 할지 판단합니다. 이 모델들에 들어 있는 컴퓨터 조작 기능을 쓴 것이 아닙니다.",
+    "모든 모델에 같은 요청, 같은 도구, 같은 한도(모델 호출 {limit})를 주었습니다. 화면 그림은 보내지 않았고, 프로그램의 접근성 정보를 글로 읽게 했습니다.",
+    "마우스와 키보드 입력은 Windows SendInput과 단축키로 합니다. 한글의 공식 자동화 기능은 문서를 읽고, 커서를 옮기고, 고칠 글을 고르는 데 썼습니다.",
+    "{few}.",
+    "화면은 모든 모델의 {shown} 시험입니다. 잘된 회차를 따로 고르지 않았습니다. 그래프와 합계는 모든 모델이 함께 마친 시험의 값이고, 문서별 채점은 그 모델이 한 시험 전부의 값입니다.",
+    "처음부터 끝까지 나란히 놓은 장면은 모든 칸이 같은 배속입니다. 한 단계만 보인 장면은 칸마다 배속이 다르고, 칸마다 적었습니다.",
+    "걸린 시간에는 서버를 기다린 시간이 들어 있습니다. 저장된 파일은 같은 프로그램으로 채점했습니다.",
+    "API 비용은 CAVLET 장부에 적힌 잠정 값입니다. K-EXAONE의 0원은 지금의 무료 API 이용 조건에서 이번 시험에 든 API 비용입니다. 컴퓨터를 쓰고 개발하는 데 든 돈은 들어 있지 않습니다.",
+    "폴더 목록처럼 개인정보가 보일 수 있는 곳은 가렸고, 한글이 켜지는 동안은 직전 화면에 멈춰 두었습니다.",
+    "개인이 만든 비상업 실험이며 LG AI연구원, Anthropic, 한글과컴퓨터의 공식 영상이 아닙니다."
+  ],
+  "voices": {
+    "내목소리": {
+      "notice": "해설은 제 목소리를 본떠 만든 AI 음성입니다."
+    }
+  },
+  "aloud": {
+    "CAVLET": "캐블릿",
+    "K-EXAONE": "케이 엑사원",
+    "Claude": "클로드",
+    "Haiku": "하이쿠",
+    "Sonnet": "소네트",
+    "Computer Use": "컴퓨터 유스",
+    "API": "에이피아이",
+    "LG": "엘지"
+  },
+  "films": {
+    "shorts": {
+      "title": "같은 한글 문서, 엑사원과 Claude에게 맡겼습니다 #shorts",
+      "suffix": "Shorts",
+      "length": [45, 60],
+      "intro": ["직접 만든 Computer Use에 모델만 바꿔 끼우고 같은 한글 작업을 맡겼습니다.", "시험한 모델: {rivals}"],
+      "tags": ["ComputerUse", "AI에이전트", "엑사원", "Claude", "한글", "shorts"],
+      "scenes": [
+        {"id": "hook", "component": "SplitScreen", "seconds": 4.6, "case": "K1", "pick": {"tool": "hancom_table"}, "hold": 0.4, "views": [{"aim": "caret", "width": 900}], "title": "같은 일을 맡기면\n[[누가]] 끝낼까요?", "note": "{count} 모델이 한글 문서를 쓰는 화면입니다", "say": ["같은 한글 작업을 여러 AI에게 맡겨 봤습니다."]},
+        {"id": "who", "component": "ModelCards", "seconds": 6.0, "about": {"k-exaone": {"by": "LG AI연구원", "text": "지난 편에 쓴 국산 모델. 지금은 API가 무료입니다"}, "claude-haiku-5-5": {"by": "Anthropic", "text": "작고 값이 싼 Claude"}, "claude-sonnet-5-6": {"by": "Anthropic", "text": "더 크고 값도 더 비싼 Claude"}}, "title": "[[모델만]] 바꿨습니다", "note": "컴퓨터를 움직이는 CAVLET은 그대로입니다", "say": ["마우스와 키보드는 직접 만든 캐블릿이 움직이고, 판단하는 모델만 바꿨습니다."]},
+        {"id": "race", "component": "SplitScreen", "seconds": 17.0, "case": "K1", "hold": 2.0, "views": [{"aim": "caret", "width": 1000}], "title": "{plan.people} 행사 [[기획안]]\n모두 같은 배속", "note": "시계는 요청한 뒤 실제로 지난 시간입니다", "say": ["계산기로 예산을 구하고, 한글로 기획안을 쓰는 일입니다.", [7.0, "모두 같은 배속으로 돌리고 있습니다."]]},
+        {"id": "edit", "component": "SplitScreen", "seconds": 8.0, "case": "K2", "pick": {"tool": "hancom_edit"}, "hold": 1.0, "views": [{"aim": "caret", "width": 1000}], "title": "인원을 {plan2.people}으로 바꿔\n[[수정]]까지", "note": "배속은 칸마다 다릅니다", "say": ["인원이 늘었다고 하고, 쓴 문서를 고치게 했습니다."]},
+        {"id": "pass", "component": "ModelChart", "seconds": 8.0, "metrics": ["pass", "time"], "title": "[[통과]]한 시험과\n걸린 시간", "small": "{few}", "say": ["저장된 파일을 같은 기준으로 채점한 결과입니다."]},
+        {"id": "cost", "component": "ModelChart", "seconds": 7.0, "metrics": ["cost"], "title": "시험 하나에 든\n[[API 비용]]", "small": "장부의 잠정 값입니다. 엑사원은 지금 무료 이용 조건입니다", "say": ["비용은 시험 하나에 든 에이피아이 비용의 중앙값입니다."]},
+        {"id": "outro", "component": "ComputerUseOutro", "seconds": 4.0, "message": "다음에는 엑셀입니다", "say": ["다음에는 엑셀까지 맡겨 보겠습니다."]}
+      ]
+    },
+    "demo": {
+      "title": "같은 한글 작업을 엑사원과 Claude에게 맡겨 봤습니다 | 직접 만든 Computer Use",
+      "suffix": "Demo",
+      "length": [240, 360],
+      "steps": ["조건", "새 문서", "수정", "채점", "결과"],
+      "intro": ["지난 편에서는 국산 AI 엑사원으로 컴퓨터를 직접 조작하는 기능을 만들었습니다.", "이번에는 판단하는 모델만 Claude로 바꿔 같은 한글 작업을 맡기고, 속도와 비용, 정확도를 비교합니다.", "시험한 모델: {rivals}"],
+      "tags": ["ComputerUse", "AI에이전트", "엑사원", "Claude", "한컴오피스", "한글", "Windows"],
+      "scenes": [
+        {"id": "last", "component": "ComputerUseIntro", "seconds": 9.6, "chapter": "지난 편과 이번 편", "preview": true, "lead": "지난 편에서 만든", "name": "Computer Use", "tail": "이번에는 Claude에게도 맡겼습니다", "sub": "판단하는 모델만 바꾸고 같은 한글 작업을 시켰습니다", "clips": [{"take": "any.K1", "pick": {"tool": "desktop_enter_keys", "part": [0.2, 0.8]}, "seconds": 4.0, "views": [{"aim": "window"}]}, {"take": "any.K1", "pick": {"tool": "hancom_table", "part": [0.3, 0.8]}, "seconds": 5.6, "views": [{"aim": "caret", "width": 1000}]}], "say": ["지난번에는 국산 AI 엑사원으로 컴퓨터를 직접 조작하는 기능을 만들었습니다.", "이번에는 같은 일을 Claude에게 맡겨봤습니다."]},
+        {"id": "who", "component": "ModelCards", "seconds": 13.0, "about": {"k-exaone": {"by": "LG AI연구원", "text": "지난 편에 쓴 국산 모델. 지금은 API가 무료입니다"}, "claude-haiku-5-5": {"by": "Anthropic", "text": "작고 값이 싼 Claude"}, "claude-sonnet-5-6": {"by": "Anthropic", "text": "더 크고 값도 더 비싼 Claude"}}, "step": "조건", "title": "이번에 견줄 [[모델]]", "note": "실제로 시험한 모델만 나옵니다", "say": ["지난 편에 쓴 엑사원과, 크기와 값이 다른 Claude입니다.", "모델마다 값이 많이 달라서, 비싼 모델이 그만큼 일을 잘하는지도 궁금했습니다."]},
+        {"id": "structure", "component": "AgentArchitecture", "seconds": 17.0, "step": "조건", "chapter": "무엇을 바꾸고 무엇을 그대로 뒀나", "title": "[[모델]]만 바꾸고 나머지는 그대로", "note": "화면 그림이 아니라 프로그램의 접근성 정보를 글로 읽습니다", "nodes": [{"title": "사용자 요청", "text": "할 일을 말로 적음"}, {"title": "AI 모델", "text": "다음에 할 일을 판단", "items": ["이 자리의 모델만 바꿉니다"], "by": "외부 AI 모델"}, {"title": "CAVLET", "text": "Computer Use 시스템", "items": ["단추 찾기, 클릭, 입력", "안전 확인과 비용 기록"], "by": "직접 개발", "own": true}, {"title": "Windows", "text": "계산기, 한컴오피스 한글"}, {"title": "결과 확인", "text": "바뀐 화면을 글로 읽음"}], "back": [4, 1], "back_text": "결과를 보고 다음 행동을 다시 정합니다", "say": ["판단은 AI 모델이 하고, 마우스와 키보드는 직접 만든 CAVLET이 움직입니다.", "모델에 들어 있는 컴퓨터 조작 기능은 쓰지 않았습니다. 그래서 모델의 판단만 견줄 수 있습니다."]},
+        {"id": "rules", "component": "FeatureList", "columns": 2, "seconds": 15.0, "step": "조건", "title": "모두에게 [[똑같이]] 준 것", "note": "회차마다 순서도 바꿔 가며 시험했습니다", "items": [{"title": "같은 요청", "text": "글자 하나까지 같은 요청문입니다"}, {"title": "같은 도구와 한도", "text": "모델 호출은 {limit}까지, 다른 모델이 대신하지 않습니다"}, {"title": "같은 채점", "text": "저장된 파일을 같은 프로그램으로 채점합니다"}, {"title": "새로 시작", "text": "시험마다 앞 시험의 문서와 대화를 보지 못합니다"}], "say": ["요청문과 도구, 호출 한도, 채점 기준을 모두 똑같이 맞췄습니다.", "시험할 때마다 앞 시험의 문서와 대화는 보지 못하게 했습니다."]},
+        {"id": "ask1", "component": "RequestCard", "seconds": 12.0, "take": "any.K1", "step": "새 문서", "chapter": "첫 번째 대결: 새 기획안", "title": "첫 번째: {plan.people} [[행사 기획안]]", "note": "누르는 순서나 문서 내용은 정해 주지 않았습니다", "mark": ["계산기", "한컴오피스 한글", "표로"], "say": ["첫 번째는 지난 편과 똑같은 요청입니다.", "비용 네 가지를 알려 주고, 계산은 계산기로, 문서는 한글로 만들어 달라고 했습니다."]},
+        {"id": "race1", "component": "SplitScreen", "seconds": 38.0, "case": "K1", "step": "새 문서", "hold": 3.0, "views": [{"aim": "caret", "width": 1000}], "title": "처음부터 끝까지 [[같은 배속]]으로", "note": "시계는 요청한 뒤 실제로 지난 시간입니다", "say": ["같은 순간에 시작한 것처럼 나란히 놓고, 모두 같은 배속으로 돌립니다.", [8.0, "먼저 계산기로 예산을 구하고, 한글을 열어 문서를 씁니다."], [16.0, "멈춰 있는 동안은 모델이 다음에 할 일을 정하고 있거나, 서버의 답을 기다리는 때입니다."], [28.0, "먼저 끝난 칸은 마지막 화면에 멈춥니다."]]},
+        {"id": "calc1", "component": "SplitScreen", "seconds": 11.0, "case": "K1", "step": "새 문서", "pick": {"tool": "desktop_enter_keys"}, "hold": 2.0, "views": [{"aim": "window"}], "title": "[[계산기]]를 쓰는 방법도 다릅니다", "note": "배속은 칸마다 다르고, 칸 위에 적었습니다", "say": ["같은 계산이라도 식을 넣는 방법은 모델마다 다릅니다."]},
+        {"id": "table1", "component": "SplitScreen", "seconds": 14.0, "case": "K1", "step": "새 문서", "pick": {"tool": "hancom_table"}, "hold": 2.0, "views": [{"aim": "caret", "width": 1000}], "title": "예산을 [[진짜 표]]로 채웁니다", "note": "표의 모양과 금액은 모델이 정했습니다", "say": ["예산은 한글의 진짜 표로 만듭니다.", "몇 줄로 나누고 어떤 말을 쓸지는 모델이 정합니다."]},
+        {"id": "doc1", "component": "SplitScreen", "seconds": 9.0, "case": "K1", "step": "새 문서", "pick": {"event": "end", "from": -1.5, "to": 0}, "hold": 7.5, "views": [{"aim": "window"}], "title": "저장하고 난 [[첫 번째 문서]]", "note": "일을 마친 때의 실제 화면입니다", "say": ["일을 마친 때의 화면입니다.", "문장과 표의 모양이 서로 다릅니다."]},
+        {"id": "ask2", "component": "RequestCard", "seconds": 12.0, "take": "any.K2", "step": "수정", "chapter": "두 번째 대결: 문서 수정", "title": "두 번째: 인원이 {diff.people} 늘어 [[수정]]", "note": "자기가 쓴 문서를 다시 열어 고칩니다", "mark": ["인원과 예산 표", "만족도 조사 계획", "기존 파일은 보존"], "say": ["두 번째는 인원이 바뀐 상황입니다.", "자기가 쓴 문서를 다시 열어 고치고, 원래 파일은 남겨 두어야 합니다."]},
+        {"id": "race2", "component": "SplitScreen", "seconds": 34.0, "case": "K2", "step": "수정", "hold": 3.0, "views": [{"aim": "caret", "width": 1000}], "title": "수정도 [[같은 배속]]으로", "note": "시계는 요청한 뒤 실제로 지난 시간입니다", "say": ["이번에도 모두 같은 배속입니다.", [6.0, "새로 쓰는 것보다 어렵습니다. 기존 문서를 읽고, 바뀔 곳만 찾아야 하기 때문입니다."], [18.0, "첫 번째 문서를 끝내지 못한 모델은 고칠 문서가 없어 하지 못합니다."]]},
+        {"id": "edit2", "component": "SplitScreen", "seconds": 14.0, "case": "K2", "step": "수정", "pick": {"tool": "hancom_edit"}, "hold": 2.0, "views": [{"aim": "caret", "width": 1000}], "title": "[[바뀐 곳]]을 찾아 고칩니다", "note": "배속은 칸마다 다르고, 칸 위에 적었습니다", "say": ["본문의 인원과 총예산, 표의 금액을 함께 고쳐야 앞뒤가 맞습니다."]},
+        {"id": "doc2", "component": "SplitScreen", "seconds": 8.0, "case": "K2", "step": "수정", "pick": {"event": "end", "from": -1.5, "to": 0}, "hold": 6.5, "views": [{"aim": "window"}], "title": "저장하고 난 [[수정본]]", "note": "일을 마친 때의 실제 화면입니다", "say": ["고친 문서의 마지막 화면입니다."]},
+        {"id": "grade", "component": "ModelTable", "seconds": 15.0, "rows": ["K1.core", "K1.looks", "K2.core", "K2.looks", "K2.kept"], "step": "채점", "chapter": "저장된 파일 채점", "title": "말이 아니라 [[저장된 파일]]을 봅니다", "note": "{missed}", "small": "핵심은 금액과 내용, 서식은 글자 크기와 정렬입니다. 통과 여부는 핵심으로만 정했습니다", "say": ["모델이 끝났다고 말하는 것은 믿지 않고, 저장된 파일을 열어 채점했습니다.", "금액과 내용은 핵심 항목, 글자 크기와 정렬은 서식 항목으로 나눴습니다."]},
+        {"id": "pass", "component": "ModelChart", "seconds": 14.0, "metrics": ["pass", "core"], "step": "결과", "chapter": "최종 비교", "title": "몇 번 [[통과]]했나", "note": "핵심 항목이 하나라도 틀리면 통과가 아닙니다", "small": "{few}", "say": ["먼저 통과한 시험입니다. {say.pass}."]},
+        {"id": "time", "component": "ModelChart", "seconds": 15.0, "metrics": ["time", "calls"], "step": "결과", "title": "[[걸린 시간]]과 모델 호출", "note": "막대는 중앙값, 점은 시험 하나하나입니다", "small": "{few}", "say": ["걸린 시간의 중앙값입니다. {say.time}.", "서버를 기다린 시간도 들어 있습니다."]},
+        {"id": "cost", "component": "ModelChart", "seconds": 15.0, "metrics": ["cost"], "step": "결과", "title": "시험 하나에 든 [[API 비용]]", "note": "막대는 중앙값, 점은 시험 하나하나입니다", "small": "장부에 적힌 잠정 값입니다. 엑사원의 비용은 지금의 무료 API 이용 조건에서 나온 값입니다", "say": ["시험 하나에 든 비용의 중앙값입니다. {say.cost}."]},
+        {"id": "all", "component": "ModelTable", "seconds": 14.0, "rows": ["pass", "core", "time", "calls", "cost", "healed"], "step": "결과", "title": "한눈에 보는 [[결과]]", "note": "시간과 호출, 비용은 중앙값입니다", "small": "{few}", "say": ["속도와 성공률, 비용, 문서 정확도, 호출 횟수, 스스로 고친 일을 한데 모았습니다."]},
+        {"id": "end", "component": "FeatureList", "seconds": 19.0, "step": "결과", "chapter": "정리", "title": "이번 시험에서 [[본 것]]", "note": "한 대의 PC에서 한글 문서 작업만 시험한 결과입니다", "items": [{"title": "통과한 시험", "text": "{fact.pass}"}, {"title": "걸린 시간 (중앙값)", "text": "{fact.time}"}, {"title": "시험 하나의 API 비용 (중앙값)", "text": "{fact.cost}"}, {"title": "한계", "text": "{few}"}], "say": ["몇 번 하지 않은 시험이라, 어느 모델이 늘 낫다고 말할 수는 없습니다.", "그래도 같은 도구를 쥐여 주면 모델마다 일하는 모습이 어떻게 다른지는 볼 수 있었습니다."]},
+        {"id": "outro", "component": "ComputerUseOutro", "seconds": 9.0, "message": "다음에는 엑셀까지 직접 조작합니다", "small": "개인이 만든 비상업 실험이며 각 회사의 공식 영상이 아닙니다", "say": ["다음에는 한글을 넘어 엑셀까지 직접 조작할 수 있도록 만들어보겠습니다."]}
+      ]
+    },
+    "portfolio": {
+      "title": "CAVLET | 모델을 바꿔 끼우는 Windows Computer Use Agent",
+      "suffix": "Portfolio",
+      "length": [60, 90],
+      "steps": ["구조", "비교", "채점", "결과"],
+      "intro": ["CAVLET은 Windows 프로그램을 마우스와 키보드로 조작하는 AI 에이전트입니다. 모델을 바꿔 끼울 수 있게 만들고, 같은 작업으로 견주는 시험 도구까지 직접 개발했습니다.", "판단에는 외부 모델({rivals})을 활용했습니다."],
+      "tags": ["ComputerUse", "AIAgent", "Benchmark", "Windows", "포트폴리오"],
+      "scenes": [
+        {"id": "title", "component": "ComputerUseIntro", "seconds": 6.0, "hero": "lead", "preview": true, "lead": "CAVLET", "name": "Computer Use Agent", "tail": "모델을 바꿔 끼우고 견줍니다", "sub": "직접 개발한 Windows AI 에이전트", "clips": [{"take": "any.K1", "pick": {"tool": "hancom_table", "part": [0.2, 0.8]}, "seconds": 6.0, "views": [{"aim": "caret", "width": 900}]}], "say": ["CAVLET은 직접 개발한 윈도우 에이전트입니다."]},
+        {"id": "structure", "component": "AgentArchitecture", "seconds": 11.0, "step": "구조", "title": "모델과 조작을 [[나눈]] 구조", "note": "도구, 위험 판정, 채점은 모델과 상관없이 같습니다", "nodes": [{"title": "사용자 요청", "text": "할 일을 말로 적음"}, {"title": "AI 모델", "text": "다음에 할 일을 판단", "items": ["이 자리의 모델만 바꿉니다"], "by": "외부 AI 모델"}, {"title": "CAVLET", "text": "Computer Use 시스템", "items": ["단추 찾기, 클릭, 입력", "안전 확인과 비용 기록"], "by": "직접 개발", "own": true}, {"title": "Windows", "text": "계산기, 한컴오피스 한글"}, {"title": "결과 확인", "text": "바뀐 화면을 글로 읽음"}], "back": [4, 1], "back_text": "바뀐 화면을 글로 읽어 다음 판단에 넘깁니다", "say": ["판단하는 모델과 조작하는 부분을 나눠, 모델만 바꿔 끼울 수 있습니다."]},
+        {"id": "race1", "component": "SplitScreen", "seconds": 17.0, "case": "K1", "step": "비교", "hold": 2.0, "views": [{"aim": "caret", "width": 1000}], "title": "같은 요청, [[같은 배속]]", "note": "계산기로 예산을 구하고 한글 기획안을 씁니다", "say": ["같은 요청과 도구, 같은 한도로 한글 문서 작업을 맡겼습니다.", [8.0, "모든 칸이 같은 배속입니다."]]},
+        {"id": "edit2", "component": "SplitScreen", "seconds": 10.0, "case": "K2", "step": "비교", "pick": {"tool": "hancom_edit"}, "hold": 1.5, "views": [{"aim": "caret", "width": 1000}], "title": "저장한 문서를 다시 열어 [[수정]]", "note": "배속은 칸마다 다르고, 칸 위에 적었습니다", "say": ["조건을 바꿔 기존 문서를 고치게 했습니다."]},
+        {"id": "grade", "component": "ModelTable", "seconds": 11.0, "rows": ["K1.core", "K2.core", "K2.kept", "healed"], "step": "채점", "title": "저장된 HWPX 파일을 [[자동 채점]]", "note": "{missed}", "small": "뒤의 숫자는 그 모델이 한 시험의 핵심 항목 수입니다", "say": ["저장된 파일을 직접 열어, 금액과 내용이 맞는지 자동으로 채점합니다."]},
+        {"id": "result", "component": "ModelChart", "seconds": 11.0, "metrics": ["time", "cost"], "step": "결과", "title": "[[시간]]과 비용", "note": "막대는 중앙값, 점은 시험 하나하나입니다", "small": "{few}", "say": ["시간과 비용은 시험마다 기록하고, 정해 둔 예산을 넘는 호출은 막습니다."]},
+        {"id": "outro", "component": "ComputerUseOutro", "seconds": 5.0, "message": "직접 개발한 Windows AI 에이전트", "small": "각 모델 회사의 공식 영상이 아닙니다", "say": ["직접 개발한 CAVLET입니다."]}
+      ]
+    }
+  }
+}

@@ -13,7 +13,7 @@ import pytest
 from PIL import Image
 
 HOME = Path(__file__).resolve().parents[2] / "demo/youtube"
-NAMES = ["record", "settings", "board", "pen", "parts", "make", "check", "sample", "voice"]
+NAMES = ["record", "settings", "board", "pen", "parts", "versus", "make", "check", "sample", "voice"]
 MINE = ["filmkit", *(f"filmkit.{n}" for n in NAMES), "validate", "verify", "timeline", "captions", "run", "cut", "edit"]
 
 

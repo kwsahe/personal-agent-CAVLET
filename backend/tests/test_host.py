@@ -5,8 +5,10 @@ import math
 import pytest
 
 from app.host import apps, win32
+from app.host.__main__ import Service
 from app.host.guard import Guard, Halt
 from app.host.hand import Hand, absolute, chord, path, strokes
+from app.host.uia import Fail
 
 
 class Clock:
@@ -230,6 +232,16 @@ def test_typing_checks_the_guard_for_every_letter(hand, device, guard):
     assert len(device.sent) == 6 and hand.held == []
 
 
+def test_presses_are_counted_once_and_handed_over(hand):
+    """실제로 누른 것만 센다. 커서를 옮기는 것은 누른 것이 아니다. 넘겨준 만큼은 다시 세지 않는다."""
+    hand.move(30, 30)
+    hand.click(2)
+    hand.wheel(-3)
+    hand.type("가나")
+    hand.press("ctrl+s")
+    assert hand.take() == [5, 4] and hand.take() == [0, 0]
+
+
 def test_shortcut_releases_modifiers_in_reverse(hand, device):
     hand.press("ctrl+shift+s")
     keys = [(e[1], e[2]) for e in device.sent]
@@ -329,3 +341,21 @@ def test_programs_are_known_by_their_file_not_their_title(image, cls, app, monke
     monkeypatch.setenv("SYSTEMROOT", r"C:\Windows")
     monkeypatch.setenv("PROGRAMFILES", r"C:\Program Files")
     assert apps.app_of(image, cls) == app
+
+
+# ── 잠긴 화면 ───────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(("locked", "code"), [(True, "INPUT_BLOCKED"), (False, "COVERED")])
+def test_what_fails_behind_the_lock_screen_is_not_the_models_mistake(monkeypatch, locked, code):
+    """잠금 화면이 앞에 있으면 ‘다른 창이 덮고 있다’고 답했다. 모델은 헛되이 다시 해 보고, 비교 시험은 모델의 실패로 적는다."""
+
+    def act(**_):
+        raise Fail("COVERED", "다른 창이 그 자리를 덮고 있습니다.")
+
+    service = object.__new__(Service)
+    service.op_act = act
+    monkeypatch.setattr(win32, "locked", lambda: locked, raising=False)
+    with pytest.raises(Halt) as e:
+        service.do("act", {"turn": 1})
+    assert e.value.code == code and isinstance(e.value, Fail) is not locked

@@ -185,6 +185,8 @@ flowchart LR
 
 취소하는 작업은 이번 실행이 만든 것, 끊긴 것이 확인된 지난 실행의 것, 사람이 번호를 적은 것뿐이다. 상태의 뜻과 까닭은 [ADR 0015](adr/0015-실제-시험은-한-번에-하나.md)에 있다.
 
+이 PC의 한글로 하는 비교([방법](COMPUTER_USE_BENCHMARK.md))는 도구가 비서를 직접 켠다. 평소 비서의 설정과 장부를 쓰고 "이 PC 다루기"만 그 프로세스에서 허용한다. 까닭은 [ADR 0019](adr/0019-한글-비교-시험.md)에 있다.
+
 ### 이 PC의 프로그램
 
 작업마다 `environment`(`docker` 또는 `windows`)와 `input_mode`(`visible` 또는 `accessibility`)를 저장한다. `windows`를 고르면 같은 도구가 컨테이너 대신 제어 프로세스(`python -m app.host`)에 연결되고, 판정 규칙만 [windows.py](../backend/app/tools/windows.py)의 것으로 바뀐다.
