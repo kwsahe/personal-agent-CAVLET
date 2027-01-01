@@ -200,6 +200,7 @@ GOOD = {
         ("WAITING_USER", "BUSY", [], [], hangul.SERVER),
         ("FAILED", "HTTP_529", [], [], hangul.SERVER),
         ("WAITING_USER", "USER_INPUT", [], [], hangul.USER),
+        ("WAITING_USER", "INPUT_BLOCKED", [], [used("hancom_write", "FAILED", "INPUT_BLOCKED")], hangul.USER),
         ("CANCELLED", None, [], [], hangul.USER),
         ("FAILED", "INTERNAL", [], [], hangul.OURS),
         ("FAILED", "LIMIT_ACTIONS", [], [used("hancom_write", "FAILED", "HOST_GONE")], hangul.OURS),
@@ -255,10 +256,11 @@ def test_every_error_the_app_can_raise_has_a_place():
 # ── 측정 ─────────────────────────────────────────────────────
 
 
-def test_time_the_user_took_is_not_the_models():
+@pytest.mark.parametrize("code", ["USER_INPUT", "INPUT_BLOCKED"])
+def test_time_the_user_took_is_not_the_models(code):
     at = lambda s: f"2026-12-30T00:0{s // 60}:{s % 60:02}Z"  # noqa: E731
     task = {"created_at": at(0), "updated_at": at(100), "finished_at": at(100), "checkpoint": {"hand": [12, 40]}}
-    marks = [("RUNNING", None, 1), ("WAITING_USER", "USER_INPUT", 20), ("QUEUED", None, 70), ("COMPLETED", None, 100)]
+    marks = [("RUNNING", None, 1), ("WAITING_USER", code, 20), ("QUEUED", None, 70), ("COMPLETED", None, 100)]
     events = [{"type": "status", "payload": {"status": s, "code": c}, "created_at": at(t)} for s, c, t in marks]
     got = metrics.collect(task, [], [], [], events)
     assert (got["wall_s"], got["user_wait_s"], got["net_s"], got["user_resumed"]) == (100, 50, 50, 1)
@@ -579,9 +581,10 @@ def test_money_is_checked_again_before_a_second_try(tmp_path, monkeypatch):
     assert got is None and len(desk.tasks) == 1 and book.rows[0]["void"]
 
 
-def test_a_touch_by_mistake_is_waited_for(tmp_path, monkeypatch):
-    """사용자가 실수로 마우스를 건드렸다고 유료 시험을 버리지 않는다. 끝내 이어 주지 않으면 무효다."""
-    desk = Typing(tmp_path, ("WAITING_USER", "USER_INPUT"))
+@pytest.mark.parametrize("code", ["USER_INPUT", "INPUT_BLOCKED"])
+def test_a_touch_by_mistake_is_waited_for(tmp_path, monkeypatch, code):
+    """사용자가 실수로 마우스를 건드렸거나 화면이 잠겼다고 유료 시험을 버리지 않는다. 끝내 이어 주지 않으면 무효다."""
+    desk = Typing(tmp_path, ("WAITING_USER", code))
     seen_, ask = [], desk.sql
 
     def sql(q, *a):
@@ -595,8 +598,8 @@ def test_a_touch_by_mistake_is_waited_for(tmp_path, monkeypatch):
     got, _ = take_one(desk, tmp_path, "K1")
     assert got["status"] == "COMPLETED" and not got["void"]
     monkeypatch.setattr(run.studio, "PATIENCE", 0.3)
-    got, _ = take_one(Typing(tmp_path / "2", ("WAITING_USER", "USER_INPUT")), tmp_path / "2", "K1")
-    assert got["void"] and got["cause"] == hangul.USER
+    got, _ = take_one(Typing(tmp_path / "2", ("WAITING_USER", code)), tmp_path / "2", "K1")
+    assert got["void"] and got["cause"] == hangul.USER and run.stopped_by_user(got)
 
 
 def test_an_answer_from_another_model_does_not_count(tmp_path, monkeypatch):

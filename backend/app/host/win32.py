@@ -21,6 +21,7 @@ ULONG_PTR = ctypes.c_size_t
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+wtsapi32 = ctypes.WinDLL("wtsapi32", use_last_error=True)
 
 
 def _f(lib: Any, name: str, res: Any, *args: Any) -> Any:
@@ -143,6 +144,29 @@ class RealDevice:
         if _send(len(events), batch, sizeof(_Input)) != len(events):
             # 화면이 잠겼거나 관리자 권한 창(UAC)이 떠 있으면 입력이 들어가지 않는다. 우회하지 않는다.
             raise Halt("INPUT_BLOCKED", "화면이 잠겼거나 권한을 묻는 창이 떠 있어 Windows 가 입력을 받지 않습니다.")
+
+
+class _Session(Structure):
+    """WTSINFOEXW 의 앞부분."""
+
+    _fields_ = [("level", DWORD), ("_", DWORD), ("id", DWORD), ("state", INT), ("flags", INT)]
+
+
+_ask_session = _f(
+    wtsapi32, "WTSQuerySessionInformationW", BOOL, wintypes.HANDLE, DWORD, INT, POINTER(ctypes.c_void_p), POINTER(DWORD)
+)
+_free_session = _f(wtsapi32, "WTSFreeMemory", None, ctypes.c_void_p)
+
+
+def locked() -> bool:
+    """이 사용자의 화면이 잠겨 있는지. 알 수 없으면 잠기지 않은 것으로 본다."""
+    data, size = ctypes.c_void_p(), DWORD()
+    if not _ask_session(None, 0xFFFFFFFF, 25, byref(data), byref(size)):  # 지금 세션의 WTSSessionInfoEx
+        return False
+    try:
+        return bool(ctypes.cast(data, POINTER(_Session)).contents.flags == 0)  # WTS_SESSIONSTATE_LOCK
+    finally:
+        _free_session(data)
 
 
 def screen() -> tuple[int, int, int, int]:

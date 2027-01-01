@@ -37,8 +37,8 @@ def _paused(events: Iterable[Row]) -> float:
 
 
 def helped(events: Iterable[Row]) -> list[tuple[str, float]]:
-    """사용자가 PC 를 써서 멈췄다가 사용자가 ‘이어서 하기’를 누른 때."""
-    return _stopped(events, lambda p: p.get("code") in ("USER_INPUT", "USER_BUSY", "USER_PAUSED"))
+    """사용자가 PC 를 쓰거나 화면이 잠겨 멈췄다가 사용자가 ‘이어서 하기’를 누른 때."""
+    return _stopped(events, lambda p: p.get("code") in ("USER_INPUT", "USER_BUSY", "USER_PAUSED", "INPUT_BLOCKED"))
 
 
 # 오류 이름 → 갈래. 모델이 못한 것과 우리 코드, 서버, 요금의 문제를 나눠 본다

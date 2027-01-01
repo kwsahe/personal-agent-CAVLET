@@ -50,7 +50,7 @@ MOST_SECONDS = 30 * 60
 MOST_RESUMES = 3
 MOCK_PORT = 8324
 OUTAGE = {"NO_CREDIT", "RATE_LIMIT", "BUSY", "COOLDOWN", "CONNECTION", "SERVER", "TIMEOUT", "TOKEN_COUNT_FAILED", "MODEL_CALL_UNCERTAIN"}
-BY_USER = {"USER_INPUT", "USER_BUSY", "USER_PAUSED", "EMERGENCY_STOP"}
+BY_USER = {"USER_INPUT", "USER_BUSY", "USER_PAUSED", "EMERGENCY_STOP", "INPUT_BLOCKED"}
 
 
 # ── 고르기 ───────────────────────────────────────────────────
@@ -506,11 +506,12 @@ def watch(bot: Bot, case: scenarios.Case, task: str, helper: Helper, began: floa
                     yes = bool(re.search(case.approve, str(ap["summary"].get("target", ""))))
                     bot.call(f"/api/approvals/{ap['id']}/decision", {"decision": "approve" if yes else "reject"})
                     print(f"    승인 요청 {ap['summary'].get('title')} {ap['summary'].get('target')}: {'승인' if yes else '거절'}", flush=True)
-        # 문서 시험은 길고 돈이 든다. 사용자가 실수로 건드려 멈췄으면 버리지 않고 이어 주기를 기다린다. 기다린 시간은 따로 센다
-        touched = case.app and t["status"] == "WAITING_USER" and t["error_code"] in ("USER_INPUT", "USER_BUSY")
+        # 문서 시험은 길고 돈이 든다. 사용자가 실수로 건드리거나 화면이 잠겨 멈췄으면 버리지 않고 이어 주기를 기다린다. 기다린 시간은 따로 센다
+        touched = case.app and t["status"] == "WAITING_USER" and t["error_code"] in ("USER_INPUT", "USER_BUSY", "INPUT_BLOCKED")
         if touched and not until:
             until = time.time() + studio.PATIENCE
-            print("    사용자가 PC를 써서 멈췄습니다. 오른쪽 알림창의 ‘이어서 하기’를 누르면 이어 갑니다.", flush=True)
+            why = "화면이 잠겼거나 권한을 묻는 창이 떠서" if t["error_code"] == "INPUT_BLOCKED" else "사용자가 PC를 써서"
+            print(f"    {why} 멈췄습니다. 오른쪽 알림창의 ‘이어서 하기’를 누르면 이어 갑니다.", flush=True)
         if touched and time.time() < until:
             continue
         if until:  # 기다린 동안은 시간 제한에서 뺀다
@@ -569,7 +570,7 @@ def grade(
     ))  # fmt: skip
     meddled = t["error_code"] in BY_USER and case.stir not in ("stop", "touch")
     if not lost:
-        lost = "사용자가 멈췄거나 PC를 씀" if meddled else "사용자가 작업을 취소함" if t["status"] == "CANCELLED" and not late else ""
+        lost = "화면이 잠겼거나 권한을 묻는 창이 떠서 멈춤" if meddled and t["error_code"] == "INPUT_BLOCKED" else "사용자가 멈췄거나 PC를 씀" if meddled else "사용자가 작업을 취소함" if t["status"] == "CANCELLED" and not late else ""
         if outage(t["status"], t["error_code"]):
             lost = f"모델을 부르지 못해 끊김: {t['status_detail'][:80]}"
         if leaked:
@@ -812,7 +813,7 @@ def go(a: argparse.Namespace) -> int:
                         passed.add((model, cid, take))
                     print(f"    {'무효' if row['void'] else '통과' if row['ok'] else '실패'} | 체감 {row['wall_s']}초, 순수 {row['net_s']}초 | 호출 {row['calls']}(거절 {row['calls_refused']}) | {report.money(row['cost_micro'])} {row['note']}", flush=True)
                     if stopped_by_user(row):
-                        return halt("CANCELLED", "사용자가 멈췄거나 PC를 쓰고 있어 여기서 끝냅니다. 이어서 하려면 같은 명령을 다시 치세요.")
+                        return halt("CANCELLED", "사용자가 멈췄거나 PC를 쓰고 있거나 화면이 잠겨 여기서 끝냅니다. 이어서 하려면 같은 명령을 다시 치세요.")
                     if desk:
                         desk.clear()
                     if row.get("leaked"):

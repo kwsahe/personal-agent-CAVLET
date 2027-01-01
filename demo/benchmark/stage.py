@@ -62,6 +62,11 @@ def ready(app: str, film: bool) -> dict[str, tuple[bool, str]]:
     }  # fmt: skip
 
 
+def awake(on: bool) -> None:
+    """시험하는 동안 화면이 저절로 꺼져 잠기지 않게 한다. 동영상을 볼 때와 같다. PC 의 설정은 바꾸지 않고, 이 도구가 끝나면 풀린다."""
+    win32.kernel32.SetThreadExecutionState(0x80000003 if on else 0x80000000)  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+
+
 def _is_hand(p: Any) -> bool:
     """마우스와 키보드를 다루는 제어 프로세스인지. 보는 사이에 끝난 프로세스는 아니다."""
     try:
@@ -90,6 +95,7 @@ class Stage:
         if bad := [f"- {n}: {said}" for n, (ok, said) in rows.items() if not ok]:
             raise SystemExit("준비가 되지 않아 시작하지 않습니다.\n" + "\n".join(bad))
         win32.aware_of_dpi()
+        awake(True)
         dpi = win32.user32.GetDpiForSystem()
         self.a.setup = {
             self.name: rows["프로그램"][1], "화면": rows["화면 크기"][1].split(" ")[0], "배율": f"{round(dpi / 96 * 100)}%",
@@ -104,6 +110,7 @@ class Stage:
         return self
 
     def __exit__(self, *_: object) -> None:
+        awake(False)
         if self.veil:
             self.veil.stdin.close()
 

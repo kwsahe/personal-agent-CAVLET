@@ -1,6 +1,6 @@
 # Phase 5.4 인수인계
 
-마지막 갱신: 2026-12-31. **비교하는 프로그램을 한컴 한글에서 Microsoft Excel로 바꿨습니다**(사용자 지시). 시험하는 방법은 [Excel 비교 시험](EXCEL_BENCHMARK.md), 돌리는 방법은 [실행 안내](EXCEL_LOCAL_RUNBOOK.md), 제어 기능의 범위는 [Excel 다루기](EXCEL_COMPUTER_USE.md), 설계는 [ADR 0020](adr/0020-엑셀-제어.md)에 있습니다.
+마지막 갱신: 2027-01-01. **비교하는 프로그램을 한컴 한글에서 Microsoft Excel로 바꿨습니다**(사용자 지시). 시험하는 방법은 [Excel 비교 시험](EXCEL_BENCHMARK.md), 돌리는 방법은 [실행 안내](EXCEL_LOCAL_RUNBOOK.md), 제어 기능의 범위는 [Excel 다루기](EXCEL_COMPUTER_USE.md), 설계는 [ADR 0020](adr/0020-엑셀-제어.md)에 있습니다.
 
 ## 지금 어디까지
 
@@ -51,7 +51,7 @@ main에 합치기와 유튜브에 올리기는 하지 않습니다.
 
 ## 다음에 할 일
 
-1. PC의 잠금을 풀고 `backend`에서 `pytest tests/test_uia.py`를 다시 돌립니다. 2026-12-31에는 PC가 잠겨 있어 26개 가운데 하나가 떨어지고 하나가 건너뛰어졌습니다. 그다음 준비 상태를 봅니다. 채점기를 고친 뒤이므로 실제 시험의 기록은 새 채점기(판 2)로만 쌓입니다. 앞으로 채점기나 앱 코드를 또 고치면 `-Logs excel-2`처럼 새 폴더에서 합니다.
+1. 사용자가 PC를 비우면 `backend`에서 `pytest tests/test_uia.py`를 돌립니다. 지금 코드로는 아직 한 번에 모두 통과한 적이 없습니다([기록](PROGRESS.md#마지막-전체-검사)). 사용자가 PC를 쓰고 있거나 화면이 잠겨 있으면 창을 띄우지 않고 건너뜁니다. 건너뛴 것은 통과가 아닙니다. 그다음 준비 상태를 봅니다. 채점기를 고친 뒤이므로 실제 시험의 기록은 새 채점기(판 2)로만 쌓입니다. 앞으로 채점기나 앱 코드를 또 고치면 `-Logs excel-2`처럼 새 폴더에서 합니다.
 
 ```powershell
 .\scripts\excel-benchmark.ps1 -Check

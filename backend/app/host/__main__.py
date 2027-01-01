@@ -107,7 +107,7 @@ class Service:
         while q := self.requests.get():
             number, op = q.pop("id"), q.pop("op")
             try:
-                self.say(id=number, ok=getattr(self, f"op_{op}")(**q), hand=self.hand.take())
+                self.say(id=number, ok=self.do(op, q), hand=self.hand.take())
             except Halt as e:
                 state = None
                 if isinstance(e, Fail) and op not in ("look", "launch"):
@@ -118,6 +118,15 @@ class Service:
         self.hand.release()
         self.watch.close()
         self.panel.close()
+
+    def do(self, op: str, q: dict[str, Any]) -> Any:
+        """잠긴 동안 하지 못한 일은 모델이 고쳐서 될 일이 아니다. 까닭을 바로 알리고 멈춰서 사용자를 기다린다."""
+        try:
+            return getattr(self, f"op_{op}")(**q)
+        except Fail as e:
+            if win32.locked():
+                raise Halt("INPUT_BLOCKED", "화면이 잠겨 멈췄습니다. 잠금을 풀어 주세요.") from e
+            raise
 
     def _dodge(self, x: int, y: int) -> None:
         self.panel.dodge(x, y)
