@@ -37,7 +37,7 @@ DRAFT = "금액은 CAVLET 장부에 적힌 잠정 값입니다. Claude Console�
 COLUMNS = [
     "group", "case", "title", "take", "model", "label", "response_models", "state", "why", "at", "task", "status", "code", "core_ok", "core_all", "looks_ok", "looks_all",
     "felt_s", "net_s", "model_s", "ui_s", "retry_wait_s", "user_wait_s", "calls", "calls_refused", "actions", "mouse", "keys", "tokens_in", "tokens_out",
-    "tokens_cache", "tokens_cache_write", "cost_micro", "cost_held_micro", "cost_unknown_calls", "wrong_actions", "healed", "asked_user", "user_resumed", "original_kept", "file_saved",
+    "tokens_cache", "tokens_cache_write", "tokens_sent", "cost_micro", "cost_held_micro", "cost_unknown_calls", "wrong_actions", "healed", "asked_user", "user_resumed", "original_kept", "file_saved",
     "cause", "build", "docs", "note",
 ]  # fmt: skip
 
@@ -49,7 +49,12 @@ def _run(r: Row) -> Row:
     parts = r["parts"]
     looks = [ok for name, ok, _ in r["checks"] if name not in parts]
     state = "무효" if r["void"] else "통과" if r["ok"] else "실패"
+    # 모델에게 보낸 글의 길이는 새로 읽은 것, 캐시에 쓴 것, 캐시에서 읽은 것의 합이다. 부르지 않았으면 재지 못한 것이 아니라 0 이다
+    if r["calls"] == 0:
+        r = r | {k: 0 for k in ("tokens_in", "tokens_out", "tokens_cache", "tokens_cache_write") if r.get(k) is None}
+    sent = None if r.get("tokens_in") is None else sum(r.get(k) or 0 for k in ("tokens_in", "tokens_cache", "tokens_cache_write"))
     return r | {
+        "tokens_sent": sent,
         "label": label(r["model"]), "state": state, "why": r["note"] if r["void"] else r["cause"],
         "core_ok": sum(parts.values()), "core_all": len(parts), "looks_ok": sum(looks), "looks_all": len(looks),
         "felt_s": None if r["wall_s"] is None else round(r["wall_s"] - (r["user_wait_s"] or 0), 1),
@@ -97,7 +102,7 @@ def _sum(runs: list[Row], k: str) -> float | None:
 def summary(runs: list[Row]) -> Row:
     """한 모델이 한 시험들의 합계. 무효와 미실행은 이미 빠져 있어야 한다."""
     out: Row = {"n": len(runs), "ok": sum(r["ok"] for r in runs), "causes": dict(Counter(r["cause"] for r in runs if not r["ok"]))}
-    for k in ("core_ok", "core_all", "looks_ok", "looks_all", "healed", "user_resumed", "asked_user", "calls", "calls_refused", "mouse", "keys", "actions", "tokens_in", "tokens_out", "tokens_cache", "cost_micro", "cost_unknown_calls"):  # fmt: skip
+    for k in ("core_ok", "core_all", "looks_ok", "looks_all", "healed", "user_resumed", "asked_user", "calls", "calls_refused", "mouse", "keys", "actions", "tokens_in", "tokens_out", "tokens_cache", "tokens_sent", "cost_micro", "cost_unknown_calls"):  # fmt: skip
         out[k] = _sum(runs, k)
     for k in ("felt_s", "net_s", "model_s", "ui_s", "calls", "mouse", "keys", "cost_micro"):
         known = _known(runs, k)
@@ -188,8 +193,8 @@ def spent(d: Row) -> Table:
         s, lost = summary(mine), [r for r in mine if r["state"] == "무효"]
         wins = sum(r["state"] == "통과" for r in mine)
         each = "통과 없음" if not wins else NONE if s["cost_micro"] is None else won(s["cost_micro"] / wins)
-        body.append([m["label"], str(s["n"]), costs(s), won(_sum(lost, "cost_micro") if lost else 0), each, num(s["tokens_in"]), num(s["tokens_out"]), num(s["tokens_cache"])])
-    return ["모델", "부른 시험", "비용", "그 가운데 무효", "통과 하나에 든 돈", "입력 토큰", "출력 토큰", "캐시에서 읽음"], body
+        body.append([m["label"], str(s["n"]), costs(s), won(_sum(lost, "cost_micro") if lost else 0), each, num(s["tokens_sent"]), num(s["tokens_cache"]), num(s["tokens_out"])])
+    return ["모델", "부른 시험", "비용", "그 가운데 무효", "통과 하나에 든 돈", "보낸 입력 토큰", "캐시에서 읽음", "출력 토큰"], body
 
 
 def causes(d: Row) -> Table:

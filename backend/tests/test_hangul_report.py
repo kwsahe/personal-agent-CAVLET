@@ -97,6 +97,17 @@ def test_what_was_not_measured_is_said_so():
     assert d["runs"][0]["pressed"] is None and d["runs"][1]["pressed"] == 15
 
 
+def test_what_was_sent_counts_the_cached_part_and_a_run_without_calls():
+    """보낸 글에는 캐시에서 읽은 것도 들어간다. 부르지도 않은 시험 하나 때문에 합계를 모른다고 하지 않는다."""
+    unborn = rec("K1", EXA, ok=False, void=True, calls=0, calls_refused=0, tokens_in=None, tokens_out=None, tokens_cache=None)  # fmt: skip
+    plain = rec("K1", EXA, tokens_cache=None)  # 캐시를 알려 주지 않는 모델
+    d = R.build([unborn, plain, rec("K1", HAIKU, tokens_in=34, tokens_cache=900, tokens_cache_write=66)], "live")
+    head, body = R.spent(d)
+    exa, haiku = (dict(zip(head, b, strict=True)) for b in body)
+    assert (exa["보낸 입력 토큰"], exa["출력 토큰"]) == ("1,000", "100")
+    assert (haiku["보낸 입력 토큰"], haiku["캐시에서 읽음"]) == ("1,000", "900")
+
+
 def test_calls_a_busy_server_refused_are_not_the_models():
     """붐비는 서버가 돌려보낸 요청까지 세면, 서버가 붐빈 모델이 더 많이 부른 것처럼 보인다."""
     d = R.build([rec("K1", EXA, calls=21, calls_refused=11), rec("K1", HAIKU, calls=10, calls_refused=0)], "live")
