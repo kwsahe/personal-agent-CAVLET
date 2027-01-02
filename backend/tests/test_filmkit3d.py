@@ -233,19 +233,18 @@ def test_practice_runs_never_become_a_film(kit, tmp_path):
         kit.duel.load({"folder": ".", "results": "r.json", "files": ".", "sheets": {}}, tmp_path)
 
 
-def test_the_second_episode_keeps_to_the_rules(kit):
+@pytest.mark.parametrize("name,tail", [("excel_ai_battle", ""), ("excel_ai_battle_v2", "_v2")])
+def test_the_second_episode_keeps_to_the_rules(kit, name, tail):
     """실제 에피소드의 설정. 녹화가 없는 PC 에서도 볼 수 있는 것만 본다."""
-    text = (HOME / "episodes/excel_ai_battle.json").read_text("utf-8")
+    path = HOME / f"episodes/{name}.json"
+    d = kit.settings.shared(path, json.loads(path.read_text("utf-8")))  # 공통 템플릿의 장면과 안내까지 합친 것
+    text = json.dumps(d, ensure_ascii=False)
     for never in ("세계 최초", "국내 최초", "화면 인식", "C:\\", "C:/", "github", "BGM", "승자", "압도"):
         assert never not in text
-    d = json.loads(text)
     kit.settings.Episode.model_validate(d)
-    assert [f["final"] for f in d["films"].values()] == [
-        "CAVLET_FilmKit3D_Preview",
-        "CAVLET_Excel_AI_Battle_3D_Demo",
-        "CAVLET_Excel_AI_Battle_3D_Shorts",
-        "CAVLET_Excel_AI_Battle_3D_Portfolio",
-    ]
+    names = ["CAVLET_FilmKit3D_Preview"] if not tail else []  # 미리 보기는 첫 판의 것을 그대로 쓴다
+    names += [f"CAVLET_Excel_AI_Battle_3D_{n}{tail}" for n in ("Demo", "Shorts", "Portfolio")]
+    assert [f["final"] for f in d["films"].values()] == names
     said = " ".join(d["notices"])
     for told in ("컴퓨터 조작 기능을 쓴 것이 아닙니다", "화면 그림은 보내지 않았고", "자동화 기능", "3D 장면은", "잠정 값", "공식 영상이 아닙니다", "가렸습니다"):  # fmt: skip
         assert told in said

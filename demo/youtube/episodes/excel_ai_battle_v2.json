@@ -35,7 +35,7 @@
   "demo": {
    "title": "같은 엑셀 업무를 엑사원과 Claude에게 맡겨 봤습니다 | 직접 만든 Computer Use 2편",
    "suffix": "Demo",
-   "final": "CAVLET_Excel_AI_Battle_3D_Demo",
+   "final": "CAVLET_Excel_AI_Battle_3D_Demo_v2",
    "length": [
     240,
     360
@@ -743,7 +743,7 @@
   "shorts": {
    "title": "같은 엑셀 업무, 엑사원과 Claude에게 맡겼습니다 #shorts",
    "suffix": "Shorts",
-   "final": "CAVLET_Excel_AI_Battle_3D_Shorts",
+   "final": "CAVLET_Excel_AI_Battle_3D_Shorts_v2",
    "length": [
     50,
     59.5
@@ -965,7 +965,7 @@
   "portfolio": {
    "title": "CAVLET | Excel을 직접 조작하는 Windows AI 에이전트와 자동 채점",
    "suffix": "Portfolio",
-   "final": "CAVLET_Excel_AI_Battle_3D_Portfolio",
+   "final": "CAVLET_Excel_AI_Battle_3D_Portfolio_v2",
    "length": [
     75,
     100
