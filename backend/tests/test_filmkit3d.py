@@ -109,9 +109,10 @@ def test_a_broken_render_goes_on_from_the_next_frame(kit, show, monkeypatch):
     s = show(LOGO)
     sheet = kit.board.sheet(s, "demo")
     kit.render.ready(s, [sheet])
-    assert asked == [list(range(60)), list(range(20, 60))]
+    # 한 장 걸러 그리다 20장에서 끊겼다. 남은 것만 이어 그리고, 사이는 앞뒤가 같아 그리지 않고 채운다
+    assert asked == [[*range(0, 60, 2), 59], [*range(40, 60, 2), 59]]
     kit.render.ready(s, [sheet])
-    assert len(asked) == 2
+    assert len(asked) == 2 and all(j.have(n) for j in kit.render.jobs(s, [sheet]) for n in range(60))
 
 
 def test_a_click_is_heard_only_where_the_picture_runs_at_real_speed(kit, show, monkeypatch):
@@ -316,6 +317,33 @@ def test_the_result_is_said_as_a_sentence(kit):
     )
     assert f["say.two"].endswith("Claude Sonnet은 시험하지 않았습니다")
     assert f["say.time"] == "엑사원은 3분 20초, Claude Haiku는 3분 20초, Claude Sonnet은 3분 20초가 걸렸습니다"
+
+
+def test_why_a_model_waited_and_failed_is_counted_from_the_record(kit):
+    """기다린 시간과 움직인 시간, 실패한 까닭, 오래 걸린 답. 문구에 손으로 적지 않고 기록에서 센다."""
+    rows = [run("k-exaone", "E1", ok=False, cause="호출 한도 초과", model_s=3084.0, ui_s=246.0, calls=4)]
+    rows += [run("k-exaone", "E2A", ok=False, cause="시간 제한 초과", model_s=0.0, ui_s=0.0, calls=0)]
+    rows += [run("k-exaone", "E3B", ok=False, cause="호출 한도 초과", model_s=0.0, ui_s=0.0, calls=0)]
+    rows += [run("b", "E1"), run("b", "E2A", ok=False, cause="계산 오류"), run("b", "E3B")]
+    d = result(rows, ["E1", "E2A", "E3B"])
+    v = kit.duel.versus(d, 1)
+    f = kit.duel.fields(d, v, 1, {"k-exaone": [3.0, 9.0, 100.0, 300.0], "b": [1.0]})
+    assert (f["k-exaone.wait.about"], f["k-exaone.hands.about"]) == ("약 51분", "약 4분")
+    assert (f["k-exaone.slow"], f["k-exaone.slow.share"], f["k-exaone.quick"]) == ("2번", "97퍼센트", "2번")
+    assert "b.slow" not in f  # 녹화에 남은 호출이 결과의 호출 수와 다르면 세지 않는다
+    assert f["k-exaone.why"] == "호출 한도 초과 2건, 시간 제한 초과 1건" and f["b.why"] == "계산 오류 1건"
+    assert f["say.why"] == "k-exaone는 호출 한도 초과가 2건, Bea는 계산 오류가 1건으로 가장 많았습니다"
+    got = {k: [v.metrics[f"why.{k}"][1][m].text for m in ("k-exaone", "b")] for k in ("limit", "wrong", "tool")}
+    assert got == {"limit": ["3건", "0건"], "wrong": ["0건", "1건"], "tool": ["0건", "0건"]}
+
+
+def test_every_reason_to_fail_has_its_place(kit, monkeypatch):
+    """한도, 모델의 답, 프로그램 가운데 어디에도 들지 않는 까닭이 있으면 합이 맞지 않는다."""
+    monkeypatch.syspath_prepend(str(HOME.parents[1]))
+    from demo.benchmark import hangul
+
+    placed = [c for group in kit.duel.WHY.values() for c in group[1]]
+    assert sorted(placed) == sorted({*hangul.CAUSES, hangul.OTHER} - {hangul.USER})
 
 
 @pytest.mark.parametrize(

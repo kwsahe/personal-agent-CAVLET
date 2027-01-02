@@ -15,6 +15,7 @@ import json
 import re
 import subprocess
 import sys
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from itertools import groupby
@@ -33,6 +34,12 @@ NAMES = {  # 보는 사람은 과제 번호를 모른다. 보고서(xl_cases.NAM
     "E1": "데이터 정리", "E2A": "계산 열", "E2B": "분석 표", "E3A": "대시보드", "E3B": "차트", "E4A": "자료 추가", "E4B": "감소 상품", "E5": "오류 복구",
 }  # fmt: skip
 ROUNDS = {"one": ("E1", "E2A"), "two": ("E2B", "E3A", "E3B"), "three": ("E4A", "E4B", "E5")}  # 영상의 대결 셋
+WHY = {  # 실패를 모두 모델의 탓으로 적지 않는다. 한도에 걸린 것, 답이 틀린 것, 프로그램의 문제를 가른다
+    "limit": ("한도에 걸려 끝남", ("호출 한도 초과", "입력 길이 한도 초과", "시간 제한 초과")),
+    "wrong": ("답이 틀림", ("모델의 판단 오류", "계산 오류", "도구 호출 형식 오류", "화면 상태 오인식", "저장 실패")),
+    "tool": ("프로그램, 서버, 그 밖", ("프로그램 조작 실패", "네트워크 오류", "API 서버 오류", "CAVLET 실행기 자체 오류", "그 밖")),
+}  # fmt: skip
+SLOW, QUICK = 60, 10  # 답 하나가 이보다 오래 걸리면 오래 걸린 답, 이 안에 오면 빠른 답으로 센다(초)
 DOES = {"excel_read": "VERIFYING", "excel_write": "TYPING"}  # 나머지 Excel 도구는 조작이다
 SAYS = {
     "excel_open": "통합 문서 열기", "excel_read": "표를 글로 읽기", "excel_write": "값과 수식 쓰기", "excel_format": "서식 맞추기", "excel_chart": "차트 만들기",
@@ -103,6 +110,12 @@ def versus(d: dict[str, Any], take: int) -> Versus:
         "time": ("걸린 시간 합계", total("felt_s", span)), "wait": ("모델의 답을 기다린 시간", total("model_s", span)), "hands": ("Excel을 움직인 시간", total("ui_s", span)),
         "calls": ("모델 호출 합계", total("calls", times)), "cost": ("API 비용 합계", total("cost_micro", money)), "healed": ("스스로 고친 일", total("healed", times)),
     }  # fmt: skip
+    for name, (called_, group) in WHY.items():
+        lost = {m["id"]: [r for c in both if (r := runs.get((m["id"], c)))] for m in models}
+        out[f"why.{name}"] = (called_, {
+            m: Score(f"{n}건", n) if len(rows) == len(both) else some(len(rows))
+            for m, rows in lost.items() for n in [sum(not r["ok"] and r["cause"] in group for r in rows)]
+        })  # fmt: skip
     for name, cases in ROUNDS.items():
         done = [c for c in cases if c in both]
         out[f"{name}.pass"] = ("통과한 과제", part("ok", "", done))
@@ -127,9 +140,13 @@ def versus(d: dict[str, Any], take: int) -> Versus:
     return Versus([Rival(m["id"], m["label"], m["color"]) for m in models], out, {k: v for k, v in absent.items() if tuple(k.rsplit(".", 1)) not in runs})
 
 
+def bare(name: str) -> str:
+    return re.sub(r" [0-9.]+$", "", name)
+
+
 def short(name: str) -> str:
     """해설은 버전 숫자를 빼고 부른다."""
-    return re.sub(r" [0-9.]+$", "", name).replace("K-EXAONE", "엑사원")
+    return bare(name).replace("K-EXAONE", "엑사원")
 
 
 def topic(name: str) -> str:
@@ -148,8 +165,18 @@ def passed(rows: list[tuple[str, Score]]) -> str:
     return "고, ".join(out) + "습니다"
 
 
-def fields(d: dict[str, Any], v: Versus, take: int) -> dict[str, str]:
-    """문구에 끼울 값. 결론도 미리 적지 않고 결과에서 만든다."""
+def about(sec: float) -> str:
+    """소리 내어 읽을 어림. 1분 반부터는 분으로 말한다."""
+    return f"약 {sec:.0f}초" if sec < 90 else f"약 {sec / 60:.0f}분"
+
+
+def reasons(runs: list[dict[str, Any]]) -> list[tuple[str, int]]:
+    """실패한 까닭과 건수. 많은 것부터."""
+    return Counter(r["cause"] for r in runs if not r["ok"]).most_common()
+
+
+def fields(d: dict[str, Any], v: Versus, take: int, replies: dict[str, list[float]] | None = None) -> dict[str, str]:
+    """문구에 끼울 값. 결론도 미리 적지 않고 결과에서 만든다. replies 는 모델마다 답 하나하나에 걸린 시간(초)이다."""
     both, partly = shared(d, take)
     runs = list(finished(d, take).values())
     whole = [r for r in v.rivals if r.id not in partly]
@@ -180,6 +207,7 @@ def fields(d: dict[str, Any], v: Versus, take: int) -> dict[str, str]:
         "date": d["made"][:10], "grader": d["grader"].split("-")[0],
         "limit": "·".join(f"{c}번" for c in sorted({r["cap"] for r in runs if r.get("cap")})) or NONE,
         "say.pass": won("pass", True), "say.time": say("time", plain, "가 걸렸습니다"), "say.wait": say("wait", plain, "입니다"),
+        "say.core": say("core", lambda s: f"{s.value:g}개", "가 맞았습니다"), "core.all": next((f"{s.whole}개" for s in v.metrics["core"][1].values() if s.whole), NONE),
         "say.cost": say("cost", lambda s: spoken(s.value), "입니다"),
     }  # fmt: skip
     for key in ("pass", "core", "time", "calls", "cost", "healed"):
@@ -187,14 +215,30 @@ def fields(d: dict[str, Any], v: Versus, take: int) -> dict[str, str]:
     for name in (*ROUNDS, *(("same",) if "same.pass" in v.metrics else ())):
         out[f"say.{name}"] = won(f"{name}.pass")
     out["same"] = str(next(iter(v.metrics["same.pass"][1].values())).whole) if "same.pass" in v.metrics else "0"
+    listed = lambda rows: ", ".join(f"{k} {n}건" for k, n in reasons(rows)) or "없음"  # noqa: E731
+    most = []
     for r in v.rivals:
-        for key in ("pass", "time", "calls", "cost"):
+        for key in ("pass", "core", "time", "wait", "hands", "calls", "cost"):
             out[f"{r.id}.{key}"] = v.metrics[key][1][r.id].text
-    why: dict[str, int] = {}
-    for r in runs:
-        if not r["ok"]:
-            why[r["cause"]] = why.get(r["cause"], 0) + 1
-    out["causes"] = ", ".join(f"{k} {n}건" for k, n in sorted(why.items(), key=lambda x: -x[1])) or "없음"
+        mine = [x for x in runs if x["model"] == r.id]
+        n = v.metrics["pass"][1][r.id]
+        out[f"{r.id}.pass.n"] = n.text if n.value is None else f"{n.value:g}개"
+        out[f"{r.id}.pass.said"] = f"{n.text}했습니다" if n.value is None else f"{n.value:g}개를 통과했습니다" if n.value else "하나도 통과하지 못했습니다"
+        out[f"{r.id}.done"], out[f"{r.id}.why"] = f"{len(mine)}개", listed(mine)
+        if (found := reasons(mine)) and (len(found) == 1 or found[0][1] > found[1][1]):
+            most.append(f"{topic(short(r.name))} {found[0][0]}가 {found[0][1]}건")
+        for key, name in (("time", "felt_s"), ("wait", "model_s"), ("hands", "ui_s")):
+            if mine and all(x.get(name) is not None for x in mine):
+                out[f"{r.id}.{key}.about"] = about(sum(x[name] for x in mine))
+        took = (replies or {}).get(r.id, [])
+        if took and len(took) == sum(x["calls"] or 0 for x in mine):
+            slow = [s for s in took if s >= SLOW]
+            out[f"{r.id}.slow"], out[f"{r.id}.quick"] = f"{len(slow)}번", f"{sum(s < QUICK for s in took)}번"
+            out[f"{r.id}.slow.share"] = f"{sum(slow) / sum(took):.0%}".replace("%", "퍼센트")
+    out["done"] = ", ".join(f"{bare(r.name)} {out[f'{r.id}.done']}" for r in v.rivals)
+    out["slow.over"], out["quick.under"] = about(SLOW).removeprefix("약 ").replace("60초", "1분"), f"{QUICK}초"
+    out["say.why"] = ", ".join(most) + "으로 가장 많았습니다" if most else "실패한 까닭은 모두 달랐습니다"
+    out["causes"] = listed(runs)
     return out
 
 
@@ -227,11 +271,56 @@ def sent(row: dict[str, Any]) -> str:
     return ""
 
 
+class Some:
+    """고른 프레임만 나오는 통로. 사이의 것은 받지 않고 세기만 한다."""
+
+    def __init__(self, pipe: Any, keep: set[int]) -> None:
+        self.pipe, self.keep, self.n, self.raw = pipe, keep, -1, b""
+
+    def read(self, size: int) -> bytes:
+        self.n += 1
+        if self.n in self.keep:
+            self.raw = self.pipe.read(size)
+            if not self.n and len(self.raw) < size:
+                raise LookupError("녹화를 읽지 못했습니다.")
+        return self.raw
+
+
+def either(said: list[str]) -> str:
+    """ffmpeg 의 식은 깊이에 한도가 있다. 둘씩 묶어 얕게 만든다."""
+    return said[0] if len(said) == 1 else f"({either(said[: len(said) // 2])}+{either(said[len(said) // 2 :])})"
+
+
 class Desktop(T.Desktop):
     """Excel 의 창이 뜨는 동안은 직전 화면에 멈춰 둔다. 계정 이름의 자리는 창이 뜬 뒤에야 기록된다."""
 
     def __init__(self, take: T.Take, start: float, size: tuple[int, int] | None = None) -> None:
         super().__init__(take, start, size or E.SRC)
+
+    def only(self, times: list[float]) -> None:
+        """볼 시각을 미리 알면 그 프레임만 받는다. 날것 한 장이 11MB 라, 배속 장면은 버릴 것까지 받느라 대부분의 시간을 썼다.
+
+        프레임은 전과 똑같이 1초에 30장으로 편 뒤에 고르므로, 그림은 모두 받았을 때와 같다.
+        """
+        skip = self.n + 1  # 첫 장은 늘 받는다. 읽기는 그 장부터 센다
+        want = {0} | {n for t in times if (n := self.place(t) - skip) > 0}
+        if len(want) * 2 > max(want):  # 거의 다 보는 장면은 그대로 읽는 편이 빠르다
+            self.close = self.p.kill
+            return
+        self.p.kill()
+        cmd = self.p.args[:-1] + ["-bsf:v", "noise=drop='not(" + either([f"eq(n,{n})" for n in sorted(want)]) + ")'", "-"]
+        self.p = subprocess.Popen(cmd, stdout=subprocess.PIPE)
+        self.p.stdout = Some(self.p.stdout, want)
+        self.known, self.close = {n + skip for n in want}, self.p.kill
+
+    def place(self, t: float) -> int:
+        """그 시각의 프레임 번호. edit.py 의 at 과 같은 셈이다."""
+        return int((min(t, self.take.last_live) - self.take.start) * T.FPS)
+
+    def at(self, t: float) -> Any:
+        if (known := getattr(self, "known", None)) and 0 <= (n := self.place(t)) and n not in known:
+            raise LookupError("미리 적지 않은 때의 화면을 찾았습니다.")
+        return super().at(t)
 
     def setup(self, take: T.Take, size: tuple[int, int]) -> None:
         # Excel 은 화면을 꽉 채운다. cut.py 는 그런 창을 투명한 것으로 보므로, Excel 뒤로 들어간 목록은 여기서 먼저 뺀다
@@ -257,7 +346,7 @@ def unseen(folder: Path, stem: str) -> str:
 
 
 def veiled(folder: Path, stems: list[str]) -> list[str]:
-    """본시험의 녹화는 모두 한 시간이 넘는다. 녹화마다 따로 도는 프로세스로, 큰 것부터 나눠 본다."""
+    """본시험의 녹화는 모두 한 시간이 넘는다. 녹화마다 따로 도는 프로세스로, 큰 것부터 나눠 본다. 결과는 받은 차례대로다."""
 
     def one(stem: str) -> str:
         r = subprocess.run([sys.executable, "-X", "utf8", __file__, folder, stem], capture_output=True, text=True, encoding="utf-8")
@@ -266,7 +355,9 @@ def veiled(folder: Path, stems: list[str]) -> list[str]:
         return r.stdout.strip()
 
     with ThreadPoolExecutor(3) as pool:
-        return sorted(pool.map(one, sorted(stems, key=lambda s: -(folder / f"{s}_desktop.mkv").stat().st_size)))
+        order = sorted(stems, key=lambda s: -(folder / f"{s}_desktop.mkv").stat().st_size)
+        said = dict(zip(order, pool.map(one, order), strict=True))
+    return [said[s] for s in stems]
 
 
 def record(take: T.Take) -> Recording:
@@ -330,12 +421,33 @@ def facts(folder: Path, take: int) -> dict[str, str]:
     }  # fmt: skip
 
 
+def unlike(d: dict[str, Any]) -> str:
+    """공개한 보고서의 표가 영상이 읽은 결과와 같은지. 같으면 빈 글."""
+    sys.path[:0] = [p for p in (str(ROOT), str(ROOT / "backend")) if p not in sys.path]
+    from demo.benchmark import xl_report as X  # noqa: PLC0415, N812
+
+    if X.markdown(d, "###") in X.DOC.read_text("utf-8"):
+        return ""
+    return f"{X.DOC.name}의 표가 영상이 읽은 결과와 다릅니다. excel-benchmark.ps1 -Report -Real -Publish 로 보고서를 다시 만들어 주세요."
+
+
 def uneven(d: dict[str, Any]) -> str:
     """세 모델의 조건 가운데 하나 다른 것. 보고서와 같은 말을 쓰고 과제는 이름으로 부른다."""
     from demo.benchmark import xl_report  # noqa: PLC0415 (길은 facts 가 열어 둔다)
 
     said = xl_report.length({"runs": d["sets"]["E"]["runs"]})
     return re.sub(r" (E\d[AB]?)\b", lambda m: f" '{NAMES[m[1]]}'", said).rstrip(".")
+
+
+def room(v: Versus) -> dict[str, str]:
+    """모델마다 호출 하나에 담을 수 있는 입력의 길이. 시험에 쓴 앱의 설정에서 읽는다."""
+    from app.core.config import Config  # noqa: PLC0415 (길은 facts 가 열어 둔다)
+
+    paid, free = (Config.model_fields[k].default for k in ("max_input_tokens", "exaone_max_input_tokens"))
+    each = {r.id: paid if r.id.startswith("claude") else free for r in v.rivals}
+    mine = dict.fromkeys(("Claude" if r.id.startswith("claude") else bare(r.name), each[r.id]) for r in v.rivals)
+    big = ", ".join(f"{k} {f'{n // 10_000}만' if n % 10_000 == 0 else f'{n:,}'}" for k, n in mine)
+    return {f"{k}.input": f"{n:,}토큰" for k, n in each.items()} | {"inputs": ", ".join(f"{k} {n:,}토큰" for k, n in mine), "inputs.big": f"{big} 토큰"}
 
 
 def told(v: Any) -> str:
@@ -365,7 +477,8 @@ def load(source: dict[str, Any], base: Path) -> Material:
     notes = {p.stem: json.loads(p.read_text("utf-8")) for p in folder.glob("film_E*_take*.json")}
     films = {n["task"]: stem for stem, n in notes.items()}
     T.use(folder)
-    takes, stems = {}, []
+    code = "".join(map(inspect.getsource, (Desktop.__init__, Desktop.setup, unseen, record))) + repr((WIDE, START))
+    takes, veils = {}, {}
     for run in d["sets"]["E"]["runs"]:
         if run["take"] != take or run["state"] not in ("통과", "실패"):
             continue
@@ -376,11 +489,13 @@ def load(source: dict[str, Any], base: Path) -> Material:
         E.SRC = tuple(notes[stem]["size"])
         T.EDGE = E.SRC[0]  # 한글 촬영과 달리 화면을 통째로 쓴다
         try:
-            takes[key] = named(record(T.Take(stem)), run)
+            rec = named(record(T.Take(stem)), run)
         except SystemExit:  # 비서의 것이 아닌 창이 찍힌 촬영은 쓰지 않는다
             v.absent[key] = "다른 창이 찍혀 화면을 쓰지 않습니다"
             continue
-        stems.append(stem)
+        # 녹화마다 제 지문을 갖는다. 녹화가 늘거나 문구를 고쳐도 가림 검사와 3D 프레임을 다시 하지 않는다
+        veils[stem] = hashlib.sha256((A.stamp(folder, [stem]) + code).encode()).hexdigest()
+        takes[key] = replace(rec, seal=veils[stem])
     if not takes:
         raise LookupError(f"{take}회차의 녹화가 하나도 없습니다: {source['folder']}")
     first: dict[str, Recording] = {}
@@ -388,10 +503,11 @@ def load(source: dict[str, Any], base: Path) -> Material:
         name = f"any.{key.rsplit('.', 1)[1]}"
         if name not in first or rec.passed and not first[name].passed:
             first[name] = rec
-    h = hashlib.sha256(A.stamp(folder, stems).encode() + told_.read_bytes() + Path(__file__).read_bytes())
-    # 문구만 고쳤을 때 가림 검사와 3D 프레임을 다시 하지 않게, 화면을 바꾸는 코드의 지문을 따로 둔다
-    seal = hashlib.sha256(A.stamp(folder, stems).encode() + "".join(map(inspect.getsource, (Desktop.__init__, Desktop.setup, unseen))).encode() + repr((WIDE, START)).encode())
-    return Material(takes=takes | first, fields=fields(d, v, take) | facts(files, take) | {"uneven": uneven(d)}, stamp=h.hexdigest(), seal=seal.hexdigest(), versus=v, papers=papers(files, source["sheets"]), check=lambda: veiled(folder, stems))  # fmt: skip
+    replies: dict[str, list[float]] = {}
+    for run in finished(d, take).values():
+        if run["task"] in films:
+            replies.setdefault(run["model"], []).extend(c["latency_ms"] / 1000 for c in notes[films[run["task"]]]["calls"] if c["latency_ms"])
+    return Material(takes=takes | first, fields=fields(d, v, take, replies) | facts(files, take) | {"uneven": uneven(d)} | room(v), stamp="", veils=veils, versus=v, papers=papers(files, source["sheets"]), check=lambda names: veiled(folder, names), unlike=lambda: unlike(d))  # fmt: skip
 
 
 if __name__ == "__main__":  # veiled 가 부른다

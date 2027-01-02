@@ -197,6 +197,7 @@ class SceneBase(Strict):
     say: list[
         str | tuple[float, str]
     ] = []  # 해설 문장. 자막 파일과 대본이 된다. [초, 문장] 이면 장면의 그때부터 읽는다
+    spill: Annotated[float, Field(ge=0, le=4)] = 0  # 해설의 끝이 다음 장면으로 이만큼(초) 넘어가도 된다. 짧은 장면을 이어 붙일 때 쓴다
     step: str = ""
     chapter: str = ""
 
@@ -381,6 +382,7 @@ class Scene3D(SceneBase):
     take: str = ""  # 물체의 화면에 보일 녹화
     pick: Pick | None = None
     speed: Annotated[float, Field(ge=0.25, le=16)] | None = None
+    drawn: Second | None = None  # 3D 를 그려 두는 길이. 장면은 그 앞부분만 쓴다. 해설에 맞춰 seconds 를 줄여도 다시 그리지 않는다
     leave: bool = False  # enter 를 거꾸로. 화면에서 빠져나온다
     about: dict[str, About] = {}  # models
     cards: Annotated[list[DataCard], Field(max_length=4)] = []  # unfold
@@ -399,6 +401,8 @@ class Scene3D(SceneBase):
             raise ValueError(f"{self.scene} 장면에는 {need} 가 있어야 합니다")
         if self.scene in ("laptop", "unfold", "flow", "enter", "grader") and not (self.take and self.pick):
             raise ValueError(f"{self.scene} 장면에는 화면에 보일 take 와 pick 이 있어야 합니다")
+        if self.drawn and self.drawn < self.seconds:
+            raise ValueError(f"그려 두는 길이(drawn {self.drawn:g}초)가 장면(seconds {self.seconds:g}초)보다 짧습니다")
         return self
 
 
@@ -441,6 +445,24 @@ class Thumb(Strict):
     box: Box4  # 문구가 놓이는 자리. 1920×1080 으로 잰다
 
 
+class CoverPane(Strict):
+    """썸네일에 넣는 실제 화면. 영상과 같은, 이미 가린 녹화에서 꺼낸다."""
+
+    take: str
+    at: Annotated[float, Field(ge=0)]  # 요청하고 몇 초 뒤의 화면
+    box: Box4  # 원본에서 잘라 낼 자리. 칸의 비율에 맞게 가운데를 쓴다
+    name: bool = True  # 모델 이름을 적는다
+
+
+class Cover(Strict):
+    """실제 화면과 큰 글자로 만드는 썸네일(1280×720)."""
+
+    file: Annotated[str, Field(pattern=r"^[A-Za-z0-9_]+$")]
+    words: Annotated[list[str], Field(min_length=1, max_length=3)]  # 한 줄씩. [[ ]] 로 감싼 곳이 노란색이다
+    place: Literal["top", "left"] = "top"  # 글이 놓이는 쪽
+    panes: Annotated[list[CoverPane], Field(min_length=1, max_length=2)]
+
+
 class Tech(Strict):
     name: str
     by: str
@@ -460,6 +482,9 @@ class Episode(Strict):
     output: Annotated[str, Field(pattern=r"^[A-Za-z0-9_]+$")]
     version: Annotated[str, Field(pattern=r"^v\d+$")]
     out: str
+    store: str = ""  # 판이 바뀌어도 다시 쓰는 것(3D 프레임, 음성, 검사 결과)을 두는 곳. 비우면 out 에 둔다
+    template: str = ""  # 여러 편이 함께 쓰는 설정. 여기에 적은 것이 그 위에 얹힌다(shared)
+    words: dict[str, str] = {}  # 공통 문구의 {이름} 에 넣을 이 편의 말. 예: app
     adapter: str
     source: dict[str, Any]
     project: str
@@ -473,6 +498,7 @@ class Episode(Strict):
     aloud: dict[str, str] = {}  # 소리 내어 읽을 때만 바꾸는 말. 화면의 자막은 그대로다
     films: dict[Literal["preview", "shorts", "demo", "portfolio"], Film]
     thumbs: Annotated[list[Thumb], Field(max_length=6)] = []
+    covers: Annotated[list[Cover], Field(max_length=6)] = []
 
 
 # ── 읽기 ─────────────────────────────────────────────────────
@@ -494,16 +520,41 @@ def _once(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return dict(pairs)
 
 
-def _read(path: Path, shape: type[BaseModel]) -> Any:
+def _json(path: Path) -> Any:
     if not path.exists():
         near = sorted(p.stem for p in path.parent.glob("*.json"))
         raise Bad(f"설정 파일이 없습니다: {path.name} (있는 것: {', '.join(near) or '없음'})")
     try:
-        return shape.model_validate(json.loads(path.read_text("utf-8"), object_pairs_hook=_once))
+        return json.loads(path.read_text("utf-8"), object_pairs_hook=_once)
     except Bad as e:
         raise Bad(f"{path.name}: {e}") from None
     except json.JSONDecodeError as e:
         raise Bad(f"{path.name} {e.lineno}번째 줄: JSON 문법이 틀렸습니다.") from None
+
+
+def shared(path: Path, d: dict[str, Any]) -> dict[str, Any]:
+    """공통 템플릿 위에 이 편의 설정을 얹는다. {"use": 이름} 인 장면은 공통 장면에서 적은 항목만 바꾼 것이다."""
+    if not d.get("template"):
+        return d
+    base = _json((path.parent / d["template"]).resolve())
+    scenes, films = base.pop("scenes", {}), {}
+    for name, film in d.get("films", {}).items():
+        rows = []
+        for s in film.get("scenes", []):
+            if "use" in s:
+                if s["use"] not in scenes:
+                    raise Bad(f"{path.name} films.{name}: 공통 템플릿에 없는 장면입니다: {s['use']} (있는 것: {', '.join(scenes)})")
+                s = {"id": s["use"]} | scenes[s["use"]] | {k: v for k, v in s.items() if k != "use"}
+            rows.append(s)
+        films[name] = film | {"scenes": rows}
+    both = {k: base[k] | d[k] for k in base.keys() & d.keys() if isinstance(base[k], dict) and isinstance(d[k], dict)}
+    return base | d | both | {"films": films}
+
+
+def _read(path: Path, shape: type[BaseModel]) -> Any:
+    d = _json(path)
+    try:
+        return shape.model_validate(shared(path, d) if shape is Episode else d)
     except ValidationError as e:
         rows = []
         for x in e.errors():
@@ -554,19 +605,19 @@ class Show:
         self.episode: Episode = _read(self.path, Episode)
         self.rehearse = rehearse
         if rehearse:
-            changed = {"source": self.episode.source | {"rehearse": True}, "out": f"../layout-test/{self.path.stem}"}
+            changed = {"source": self.episode.source | {"rehearse": True}, "out": f"../layout-test/{self.path.stem}", "store": ""}
             self.episode = self.episode.model_copy(update=changed)
         self.theme: Theme = _read(HOME / "templates/themes" / f"{style or self.episode.theme}.json", Theme)
         self.layouts: dict[str, Layout] = {
             k: _read(HOME / "templates/layouts" / f"{f.layout or k}.json", Layout) for k, f in self.episode.films.items()
         }
-        for what in map(str, (self.episode.out, self.episode.adapter, *self.episode.source.values())):
+        for what in map(str, (self.episode.out, self.episode.store, self.episode.template, self.episode.adapter, *self.episode.source.values())):
             if re.match(r"^([A-Za-z]:|[\\/~])", what):
                 raise Bad(
                     f"{self.path.name}: 이 PC 에만 있는 절대 경로는 적지 않습니다. 설정 파일에서 잰 경로로 적어 주세요. ({what})"
                 )
         for name, film in self.episode.films.items():
-            for s in [*texts(film.scenes), *film.intro, film.title]:
+            for s in [*texts(film.scenes), *film.intro, film.title, *self.episode.words.values()]:
                 if m := MEASURED.search(FIELD.sub("", s)):
                     raise Bad(
                         f"{self.path.name} films.{name}: 측정값을 직접 적지 말고 필드로 적어 주세요. ‘{m[0]}’ (문구: {s})"
@@ -575,6 +626,7 @@ class Show:
                 if lost := set(getattr(scene, "tech", [])) - set(self.episode.tech):
                     raise Bad(f"{self.path.name} {scene.id}: tech 에 없는 기술입니다: {', '.join(lost)}")
         self.out = (self.path.parent / self.episode.out).resolve()
+        self.store = (self.path.parent / self.episode.store).resolve() if self.episode.store else self.out
         self.material: Material = self._load()
 
     def _load(self) -> Material:
@@ -592,7 +644,8 @@ class Show:
         if self.rehearse and not m.mark:
             raise Bad(f"{self.path.name}: 이 에피소드의 어댑터는 가상 자료를 만들지 못합니다.")
         e = self.episode
-        m.fields = {"model": e.model, "project": e.project, "brand": e.brand} | m.fields
+        own = {"model": e.model, "project": e.project, "brand": e.brand} | e.words
+        m.fields = {k: fill(v, m.fields) for k, v in own.items()} | m.fields  # 이 편의 말에도 기록의 값을 끼울 수 있다
         return m
 
     def length(self, target: str) -> tuple[float, float]:

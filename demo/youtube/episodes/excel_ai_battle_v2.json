@@ -1,0 +1,1298 @@
+{
+ "name": "엑사원과 Claude 엑셀 대결",
+ "output": "CAVLET_Excel_AI_Battle_3D",
+ "version": "v2",
+ "out": "../excel-ai-battle/v2",
+ "store": "../excel-ai-battle/store",
+ "template": "../templates/battle.json",
+ "adapter": "../excel/duel.py",
+ "source": {
+  "folder": "../exaone-vs-claude/raw/excel-3",
+  "results": "../../benchmark/logs/excel-3/report/results.json",
+  "files": "../../benchmark/logs/excel-3/base/본시험_1회차",
+  "sheets": {
+   "매출원장": "매출원본.xlsx",
+   "상품정보": "매출원본.xlsx",
+   "담당자정보": "매출원본.xlsx",
+   "월별목표": "매출원본.xlsx",
+   "정리데이터": "매출_계산.xlsx",
+   "분석": "매출_분석.xlsx"
+  },
+  "take": 1
+ },
+ "words": {
+  "app": "Excel",
+  "app.ko": "엑셀",
+  "what": "표의 내용",
+  "job": "매출 {data.clean}건을 엑셀로 처리하게 했습니다",
+  "next": "파워포인트"
+ },
+ "aloud": {
+  "1,200건": "천이백 건",
+  "1,270줄": "천이백칠십 줄"
+ },
+ "films": {
+  "demo": {
+   "title": "같은 엑셀 업무를 엑사원과 Claude에게 맡겨 봤습니다 | 직접 만든 Computer Use 2편",
+   "suffix": "Demo",
+   "final": "CAVLET_Excel_AI_Battle_3D_Demo",
+   "length": [
+    240,
+    360
+   ],
+   "steps": [
+    "조건",
+    "정리",
+    "분석",
+    "수정",
+    "결과"
+   ],
+   "intro": [
+    "지난 편에서는 국산 AI 엑사원으로 한글 문서를 만들었습니다.",
+    "이번에는 {data.clean}건의 매출 자료를 주고, 정리부터 오류 복구까지 엑셀 과제 여덟 개를 똑같이 맡겼습니다.",
+    "시험한 모델: {rivals}"
+   ],
+   "tags": [
+    "ComputerUse",
+    "AI에이전트",
+    "엑사원",
+    "Claude",
+    "엑셀",
+    "Excel",
+    "Windows"
+   ],
+   "scenes": [
+    {
+     "id": "hook",
+     "component": "ScreenDemo",
+     "take": "claude-sonnet-5-6.E2B",
+     "pick": {
+      "event": "asked",
+      "from": 41.0,
+      "to": 46.4
+     },
+     "seconds": 1.8,
+     "views": [
+      {
+       "aim": "caret",
+       "width": 760
+      }
+     ],
+     "title": "직접 만든 [[Computer Use]]",
+     "note": "AI가 실제 Windows의 Excel을 조작하는 녹화입니다",
+     "tech": [
+      "model",
+      "input"
+     ],
+     "say": [
+      "이 컴퓨터 유스는, 제가 직접 만들었습니다."
+     ],
+     "hold": 0,
+     "spill": 1.8,
+     "chapter": "AI가 직접 쓰는 엑셀",
+     "preview": true
+    },
+    {
+     "id": "hook_chart",
+     "component": "ScreenDemo",
+     "take": "claude-haiku-5-5.E3B",
+     "pick": {
+      "event": "asked",
+      "from": 44.5,
+      "to": 55.3
+     },
+     "seconds": 1.8,
+     "views": [
+      {
+       "aim": [
+        0,
+        850,
+        1500,
+        667
+       ]
+      }
+     ],
+     "title": "직접 만든 [[Computer Use]]",
+     "note": "AI가 실제 Windows의 Excel을 조작하는 녹화입니다",
+     "tech": [
+      "model",
+      "input"
+     ],
+     "say": [],
+     "hold": 0,
+     "preview": true
+    },
+    {
+     "id": "hook_fix",
+     "component": "ScreenDemo",
+     "take": "claude-haiku-5-5.E4B",
+     "pick": {
+      "event": "asked",
+      "from": 54.9,
+      "to": 62.9
+     },
+     "seconds": 4.3,
+     "views": [
+      {
+       "aim": "caret",
+       "width": 900
+      }
+     ],
+     "title": "틀린 식을 [[스스로 고치는]] AI",
+     "note": "상품명 자리에 넣은 상품분류를, 표를 다시 읽고 고치는 장면입니다",
+     "aside": "모델이 보낸 식",
+     "tech": [
+      "model",
+      "input"
+     ],
+     "say": [
+      "국산 AI 엑사원과, 미국 AI 클로드를 연결했습니다."
+     ],
+     "hold": 0.9,
+     "preview": true
+    },
+    {
+     "use": "models"
+    },
+    {
+     "use": "flow",
+     "take": "any.E2A",
+     "pick": {
+      "tool": "excel_write"
+     }
+    },
+    {
+     "id": "data",
+     "component": "Scene3D",
+     "scene": "unfold",
+     "seconds": 8.0,
+     "step": "조건",
+     "take": "any.E2A",
+     "pick": {
+      "tool": "excel_write"
+     },
+     "title": "정상 [[{data.clean}건]]과 오류 [[{data.bad}건]]",
+     "note": "고객, 담당자, 상품은 모두 시험용으로 지어냈습니다",
+     "cards": [
+      {
+       "label": "매출 원장",
+       "value": "{data.raw}줄",
+       "text": "정상 거래 {data.clean}건과 잘못된 줄 {data.bad}개",
+       "tone": "accent"
+      },
+      {
+       "label": "상품과 담당자",
+       "value": "{data.products}개, {data.people}명",
+       "text": "원가와 담당 지역은 다른 시트에",
+       "tone": "planning"
+      },
+      {
+       "label": "고장 난 보고서",
+       "value": "{data.flaws}군데",
+       "text": "몇 군데인지는 알려 주지 않음",
+       "tone": "wait"
+      }
+     ],
+     "say": [
+      "정상 거래 {data.clean}건에 잘못된 줄 {data.bad}개를 섞어, 모두 {data.raw}줄입니다."
+     ],
+     "chapter": "실험 조건"
+    },
+    {
+     "use": "rules"
+    },
+    {
+     "id": "tasks",
+     "component": "FeatureList",
+     "columns": 2,
+     "seconds": 6.5,
+     "step": "조건",
+     "title": "과제는 모두 [[여덟 가지]]",
+     "note": "정리에서 시작해 망가진 보고서를 고치는 일까지 이어집니다",
+     "items": [
+      {
+       "title": "데이터 정리",
+       "text": "잘못된 줄을 골라내고 까닭을 적기"
+      },
+      {
+       "title": "계산 열",
+       "text": "원가, 이익, 이익률을 수식으로"
+      },
+      {
+       "title": "분석 표",
+       "text": "월, 지역, 담당자, 상품별 표 다섯 개"
+      },
+      {
+       "title": "대시보드",
+       "text": "핵심 지표 여덟 개와 순위표"
+      },
+      {
+       "title": "차트",
+       "text": "실제 Excel 차트 네 개"
+      },
+      {
+       "title": "자료 추가",
+       "text": "새 거래 {data.added}건과 새 목표 반영"
+      },
+      {
+       "title": "감소 상품",
+       "text": "마지막 분기에 매출이 가장 줄어든 상품"
+      },
+      {
+       "title": "오류 복구",
+       "text": "망가진 보고서의 원인 고치기"
+      }
+     ],
+     "say": [
+      "과제는 여덟 가지입니다. 자료 정리부터 대시보드, 오류 복구까지 이어집니다."
+     ]
+    },
+    {
+     "id": "enter",
+     "component": "Scene3D",
+     "scene": "enter",
+     "seconds": 4.0,
+     "step": "정리",
+     "chapter": "첫 번째 대결: 정리와 수식",
+     "take": "any.E2A",
+     "pick": {
+      "tool": "excel_write"
+     },
+     "say": [
+      "첫 번째는 정리와 수식입니다."
+     ]
+    },
+    {
+     "id": "clean",
+     "component": "ScreenDemo",
+     "take": "claude-sonnet-5-6.E1",
+     "title": "잘못된 줄에 [[까닭]] 적기",
+     "seconds": 12.5,
+     "step": "정리",
+     "pick": {
+      "tool": "excel_write"
+     },
+     "hold": 0.7,
+     "views": [
+      {
+       "aim": "caret",
+       "width": 1000
+      }
+     ],
+     "note": "{data.raw}줄 가운데 정상 거래만 남기는 과제입니다",
+     "aside": "모델이 보낸 식",
+     "tech": [
+      "model",
+      "input"
+     ],
+     "say": [
+      "중복과 빈 값, 없는 상품코드를 골라내는 일입니다.",
+      [
+       5.0,
+       "이 화면의 Claude Sonnet은 줄마다 까닭을 적는 식을 만들어 넣었습니다."
+      ]
+     ]
+    },
+    {
+     "id": "race1",
+     "component": "SplitScreen",
+     "seconds": 16.5,
+     "case": "E1",
+     "step": "정리",
+     "hold": 0.9,
+     "views": [
+      {
+       "aim": "caret",
+       "width": 1100
+      }
+     ],
+     "title": "{data.raw}줄에서 [[정상 거래]]만 골라내기",
+     "note": "모든 칸이 같은 배속입니다. 시계는 실제로 지난 시간입니다",
+     "say": [
+      "같은 과제를 나란히 돌려 보겠습니다. 모든 칸이 같은 배속입니다.",
+      [
+       7.0,
+       "멈춰 있는 동안은 모델이 다음에 할 일을 정하고 있거나, 서버의 답을 기다리는 때입니다."
+      ]
+     ]
+    },
+    {
+     "id": "formula",
+     "component": "ScreenDemo",
+     "seconds": 12.5,
+     "take": "claude-sonnet-5-6.E2A",
+     "step": "정리",
+     "pick": {
+      "event": "asked",
+      "from": 22.75,
+      "to": 35.25
+     },
+     "plan": 0,
+     "hold": 0,
+     "views": [
+      {
+       "aim": "caret",
+       "width": 1000
+      }
+     ],
+     "title": "매출, 원가, 이익을 [[수식으로]]",
+     "note": "원가는 다른 시트에서 찾아와 {data.clean}줄에 채웁니다",
+     "aside": "모델이 보낸 식",
+     "tech": [
+      "model",
+      "input"
+     ],
+     "say": [
+      "매출에서 원가를 빼 이익을 구하고, 원가는 다른 시트에서 찾아오는 식입니다.",
+      [
+       7.4,
+       "숫자가 아니라 수식이어야 통과합니다."
+      ]
+     ]
+    },
+    {
+     "id": "first",
+     "component": "ScreenDemo",
+     "take": "k-exaone.E2A",
+     "title": "엑사원의 [[첫 수식]]",
+     "seconds": 12.0,
+     "step": "정리",
+     "pick": {
+      "tool": "excel_write"
+     },
+     "plan": 0.9,
+     "hold": 1.0,
+     "views": [
+      {
+       "aim": "caret",
+       "width": 1000
+      }
+     ],
+     "note": "오른쪽의 시계는 요청한 뒤 실제로 지난 시간입니다",
+     "aside": "모델이 보낸 식",
+     "tech": [
+      "model",
+      "input"
+     ],
+     "say": [
+      "엑사원은 같은 과제에서 첫 식을 넣기까지 훨씬 오래 걸렸습니다.",
+      [
+       7.0,
+       "여섯 열에 들어갈 식은 한 번에 보냈습니다."
+      ]
+     ]
+    },
+    {
+     "id": "round1",
+     "component": "ModelTable",
+     "seconds": 10.0,
+     "rows": [
+      "E1.core",
+      "E2A.core",
+      "one.time"
+     ],
+     "step": "정리",
+     "title": "첫 번째 [[결과]]",
+     "note": "뒤의 숫자는 맞은 핵심 항목 수입니다",
+     "small": "핵심 항목이 하나라도 틀리면 실패입니다",
+     "say": [
+      "{say.one}."
+     ]
+    },
+    {
+     "id": "report",
+     "component": "ScreenDemo",
+     "take": "claude-sonnet-5-6.E2B",
+     "title": "분석 표 다섯 개를 [[수식으로]]",
+     "seconds": 12.5,
+     "step": "분석",
+     "chapter": "두 번째 대결: 분석과 대시보드",
+     "pick": {
+      "tool": "excel_write",
+      "nth": 1
+     },
+     "hold": 1.9,
+     "views": [
+      {
+       "aim": "caret",
+       "width": 1000
+      }
+     ],
+     "note": "월, 지역, 담당자, 상품, 상품분류별 표입니다",
+     "aside": "모델이 보낸 식",
+     "tech": [
+      "model",
+      "input"
+     ],
+     "say": [
+      "두 번째는 분석과 대시보드입니다.",
+      [
+       3.0,
+       "월별, 지역별, 담당자별 표를 모두 수식으로 채웁니다. 자료가 바뀌면 표도 따라 바뀌어야 합니다."
+      ]
+     ]
+    },
+    {
+     "id": "insert",
+     "component": "ScreenDemo",
+     "take": "k-exaone.E3B",
+     "title": "그림이 아닌 [[실제 차트]] 네 개",
+     "seconds": 12.5,
+     "step": "분석",
+     "pick": {
+      "tool": "excel_chart"
+     },
+     "plan": 0.6,
+     "hold": 0.7,
+     "views": [
+      {
+       "aim": "window"
+      }
+     ],
+     "note": "엑사원이 차트를 넣는 화면입니다",
+     "tech": [
+      "model",
+      "input"
+     ],
+     "say": [
+      "차트도 그림을 붙이는 게 아니라, 엑셀 차트를 직접 넣어야 합니다.",
+      [
+       7.0,
+       "차트가 어느 칸의 자료를 쓰는지까지 채점합니다."
+      ]
+     ]
+    },
+    {
+     "id": "chart",
+     "component": "SplitScreen",
+     "seconds": 9.5,
+     "case": "E3B",
+     "step": "분석",
+     "pick": {
+      "tool": "excel_chart",
+      "nth": 1
+     },
+     "hold": 0.5,
+     "views": [
+      {
+       "aim": "window"
+      }
+     ],
+     "title": "누르고 입력하는 [[손은 같습니다]]",
+     "note": "판단만 모델이 하고, 조작은 모두 CAVLET이 합니다",
+     "say": [
+      "누르고 입력하는 손은 같은 CAVLET이라 속도가 비슷합니다.",
+      [
+       5.5,
+       "차이는 다음 일을 정하는 시간에서 납니다."
+      ]
+     ]
+    },
+    {
+     "id": "round2",
+     "component": "ModelTable",
+     "seconds": 10.2,
+     "rows": [
+      "E2B.core",
+      "E3A.core",
+      "E3B.core",
+      "two.time"
+     ],
+     "step": "분석",
+     "title": "두 번째 [[결과]]",
+     "note": "뒤의 숫자는 맞은 핵심 항목 수입니다",
+     "small": "핵심 항목이 하나라도 틀리면 실패입니다",
+     "say": [
+      "이번에는 {say.two}."
+     ]
+    },
+    {
+     "id": "append",
+     "component": "ScreenDemo",
+     "take": "claude-haiku-5-5.E4A",
+     "title": "거래 [[{data.added}건]]이 새로 들어오면",
+     "seconds": 13.5,
+     "step": "수정",
+     "chapter": "세 번째 대결: 수정과 복구",
+     "pick": {
+      "tool": "excel_write"
+     },
+     "plan": 0.5,
+     "hold": 1.0,
+     "views": [
+      {
+       "aim": "caret",
+       "width": 1000
+      }
+     ],
+     "note": "남이 만든 보고서를 이어받는 과제입니다",
+     "aside": "모델이 보낸 식",
+     "tech": [
+      "model",
+      "input"
+     ],
+     "say": [
+      "세 번째는 남이 만든 보고서를 고치는 일입니다.",
+      [
+       4.2,
+       "새 거래 {data.added}건을 이어 붙이고, 수식의 범위까지 늘려야 합니다."
+      ]
+     ]
+    },
+    {
+     "id": "drop",
+     "component": "ScreenDemo",
+     "take": "claude-haiku-5-5.E4B",
+     "title": "틀린 것을 [[스스로 고친]] 장면",
+     "seconds": 13.5,
+     "step": "수정",
+     "pick": {
+      "event": "asked",
+      "from": 45.9,
+      "to": 62.9
+     },
+     "plan": 0.4,
+     "hold": 0.7,
+     "views": [
+      {
+       "aim": "caret",
+       "width": 900
+      }
+     ],
+     "note": "매출이 가장 많이 줄어든 상품을 식으로 찾는 과제입니다",
+     "aside": "모델이 보낸 식",
+     "tech": [
+      "model",
+      "input"
+     ],
+     "say": [
+      "매출이 가장 많이 줄어든 상품을 찾는 일입니다.",
+      [
+       4.4,
+       "Claude Haiku는 상품명 자리에 상품분류를 넣었다가, 돌려받은 표를 보고 스스로 고쳤습니다."
+      ]
+     ]
+    },
+    {
+     "id": "repair",
+     "component": "ScreenDemo",
+     "seconds": 10.5,
+     "take": "claude-haiku-5-5.E5",
+     "step": "수정",
+     "pick": {
+      "tool": "excel_write"
+     },
+     "plan": 1.0,
+     "hold": 2.0,
+     "views": [
+      {
+       "aim": "caret",
+       "width": 1000
+      }
+     ],
+     "title": "[[{data.flaws}군데]]가 망가진 보고서",
+     "note": "모델에게는 몇 군데인지 알려 주지 않았습니다",
+     "aside": "모델이 보낸 식",
+     "tech": [
+      "model",
+      "input"
+     ],
+     "say": [
+      "마지막 과제는 {data.flaws}군데가 망가진 보고서입니다.",
+      [
+       4.4,
+       "오류가 보이는 칸도 있지만, 멀쩡해 보이는데 값이 틀린 칸도 있습니다."
+      ]
+     ]
+    },
+    {
+     "id": "round3",
+     "component": "ModelTable",
+     "seconds": 11.0,
+     "rows": [
+      "E4A.core",
+      "E4B.core",
+      "E5.core",
+      "three.time"
+     ],
+     "step": "수정",
+     "title": "세 번째 [[결과]]",
+     "note": "뒤의 숫자는 맞은 핵심 항목 수입니다",
+     "small": "핵심 항목이 하나라도 틀리면 실패입니다",
+     "say": [
+      "{say.three}."
+     ]
+    },
+    {
+     "id": "save",
+     "component": "ScreenDemo",
+     "take": "claude-sonnet-5-6.E2B",
+     "pick": {
+      "tool": "excel_save"
+     },
+     "seconds": 6.0,
+     "step": "결과",
+     "hold": 0.8,
+     "views": [
+      {
+       "aim": [
+        560,
+        430,
+        900,
+        400
+       ]
+      },
+      {
+       "at": 3.4,
+       "aim": [
+        0,
+        0,
+        900,
+        400
+       ],
+       "cut": true
+      }
+     ],
+     "chapter": "저장된 파일 자동 채점",
+     "title": "새 파일로 [[저장]]",
+     "note": "원본은 그대로 두고 다른 이름으로 저장합니다",
+     "tech": [
+      "input",
+      "grade"
+     ],
+     "say": [
+      "일을 마치면 원본은 두고, 새 파일로 저장합니다."
+     ]
+    },
+    {
+     "use": "grader",
+     "take": "any.E3B",
+     "pick": {
+      "event": "end",
+      "from": -15.5,
+      "to": -2.5
+     },
+     "chapter": ""
+    },
+    {
+     "use": "pass"
+    },
+    {
+     "use": "score"
+    },
+    {
+     "use": "time"
+    },
+    {
+     "id": "wait",
+     "component": "ModelChart",
+     "metrics": [
+      "wait",
+      "hands"
+     ],
+     "seconds": 16.0,
+     "step": "결과",
+     "title": "[[기다린 시간]]과 움직인 시간",
+     "note": "기다린 시간에는 서버를 기다린 시간도 들어 있습니다",
+     "small": "엑사원의 답 {k-exaone.calls} 가운데 {k-exaone.quick}은 {quick.under} 안에 왔습니다",
+     "say": [
+      "엑사원이 엑셀을 직접 움직인 시간은 {k-exaone.hands.about}이었습니다.",
+      "하지만 AI의 답변을 기다리는 데 {k-exaone.wait.about}이 걸렸습니다.",
+      "{slow.over} 넘게 걸린 답 {k-exaone.slow}이, 기다린 시간의 {k-exaone.slow.share}를 차지했습니다."
+     ]
+    },
+    {
+     "use": "cost"
+    },
+    {
+     "use": "why"
+    },
+    {
+     "use": "same"
+    },
+    {
+     "id": "end",
+     "component": "SplitScreen",
+     "seconds": 20.0,
+     "case": "E3B",
+     "step": "결과",
+     "chapter": "정리",
+     "pick": {
+      "tool": "excel_chart",
+      "nth": 3
+     },
+     "hold": 0.6,
+     "views": [
+      {
+       "aim": "window"
+      }
+     ],
+     "title": "연결한 AI에 따라 [[달라졌습니다]]",
+     "note": "PC 한 대에서 한 번씩만 한 결과입니다",
+     "say": [
+      "한 번씩만 한 시험이라, 어느 모델이 늘 더 좋다고 말할 수는 없습니다.",
+      "이번에는 제가 직접 만든 컴퓨터 유스로, AI가 실제 엑셀 업무를 어디까지 할 수 있는지 확인했습니다.",
+      "같은 프로그램을 쓰더라도, 연결한 AI에 따라 정확도와 속도, 비용이 달라졌습니다."
+     ]
+    },
+    {
+     "use": "outro"
+    }
+   ]
+  },
+  "shorts": {
+   "title": "같은 엑셀 업무, 엑사원과 Claude에게 맡겼습니다 #shorts",
+   "suffix": "Shorts",
+   "final": "CAVLET_Excel_AI_Battle_3D_Shorts",
+   "length": [
+    50,
+    59.5
+   ],
+   "intro": [
+    "직접 만든 Computer Use에 모델만 바꿔 끼우고 같은 엑셀 과제 여덟 개를 맡겼습니다.",
+    "시험한 모델: {rivals}"
+   ],
+   "tags": [
+    "ComputerUse",
+    "AI에이전트",
+    "엑사원",
+    "Claude",
+    "엑셀",
+    "shorts"
+   ],
+   "scenes": [
+    {
+     "id": "hook",
+     "component": "ScreenDemo",
+     "take": "claude-sonnet-5-6.E2B",
+     "pick": {
+      "event": "asked",
+      "from": 41.0,
+      "to": 50.0
+     },
+     "seconds": 3.2,
+     "views": [
+      {
+       "aim": "caret",
+       "width": 560
+      }
+     ],
+     "title": "AI가 엑셀을\n[[직접]] 조작합니다",
+     "note": "실제 Windows에서 움직이는 녹화입니다",
+     "aside": "모델이 보낸 식",
+     "tech": [
+      "model",
+      "input"
+     ],
+     "say": [
+      "AI가 지금 엑셀을 직접 쓰고 있습니다."
+     ],
+     "hold": 0,
+     "preview": true
+    },
+    {
+     "id": "made",
+     "component": "ScreenDemo",
+     "take": "claude-haiku-5-5.E3B",
+     "pick": {
+      "event": "asked",
+      "from": 45.15,
+      "to": 55.3
+     },
+     "seconds": 3.4,
+     "views": [
+      {
+       "aim": [
+        0,
+        930,
+        780,
+        586
+       ]
+      }
+     ],
+     "title": "제가 직접 만든\n[[Computer Use]]",
+     "note": "마우스와 키보드로 차트를 넣는 장면입니다",
+     "tech": [
+      "model",
+      "input"
+     ],
+     "say": [
+      "이 컴퓨터 유스는, 제가 직접 만들었습니다."
+     ],
+     "hold": 0,
+     "speed": 3,
+     "preview": true
+    },
+    {
+     "id": "models",
+     "component": "Scene3D",
+     "scene": "models",
+     "seconds": 5.5,
+     "title": "판단하는 AI만\n[[바꿨습니다]]",
+     "about": {
+      "k-exaone": {
+       "by": "LG AI연구원",
+       "text": "지난 편에 쓴 국산 모델"
+      },
+      "claude-haiku-5-5": {
+       "by": "Anthropic",
+       "text": "작고 값이 싼 Claude"
+      },
+      "claude-sonnet-5-6": {
+       "by": "Anthropic",
+       "text": "더 크고 더 비싼 Claude"
+      }
+     },
+     "say": [
+      "국산 AI 엑사원과, 미국 AI 클로드를 연결했습니다."
+     ],
+     "drawn": 6.5
+    },
+    {
+     "id": "formula",
+     "component": "ScreenDemo",
+     "take": "claude-sonnet-5-6.E2A",
+     "pick": {
+      "tool": "excel_write"
+     },
+     "seconds": 6.0,
+     "views": [
+      {
+       "aim": "caret",
+       "width": 560
+      }
+     ],
+     "title": "매출과 이익을\n[[수식으로]]",
+     "note": "{data.clean}줄에 같은 식을 채웁니다",
+     "aside": "모델이 보낸 식",
+     "tech": [
+      "model",
+      "input"
+     ],
+     "say": [
+      "매출과 원가, 이익을 수식으로 채웁니다."
+     ],
+     "hold": 0,
+     "plan": 0.4
+    },
+    {
+     "id": "drop",
+     "component": "ScreenDemo",
+     "seconds": 8.0,
+     "take": "claude-haiku-5-5.E4B",
+     "pick": {
+      "event": "asked",
+      "from": 45.9,
+      "to": 62.9
+     },
+     "plan": 0.4,
+     "hold": 0.5,
+     "views": [
+      {
+       "aim": "caret",
+       "width": 600
+      }
+     ],
+     "title": "틀린 것을\n[[스스로 고친]] 장면",
+     "note": "Claude Haiku 5.5의 실제 화면입니다",
+     "say": [
+      "Claude Haiku는 잘못 넣은 식을, 표를 다시 읽고 스스로 고쳤습니다."
+     ],
+     "aside": "모델이 보낸 식"
+    },
+    {
+     "id": "race",
+     "component": "SplitScreen",
+     "seconds": 9.5,
+     "case": "E3B",
+     "hold": 1.5,
+     "views": [
+      {
+       "aim": "window"
+      }
+     ],
+     "title": "대시보드에\n[[차트 네 개]]",
+     "note": "모두 같은 배속입니다",
+     "say": [
+      "대시보드에 진짜 엑셀 차트 네 개를 넣는 과제입니다.",
+      [
+       5.5,
+       "모두 같은 배속입니다."
+      ]
+     ]
+    },
+    {
+     "id": "pass",
+     "component": "Scene3D",
+     "scene": "bars",
+     "metric": "pass",
+     "seconds": 10.0,
+     "title": "여덟 과제 중\n[[통과]]",
+     "small": "{few}",
+     "say": [
+      "과제 여덟 개 가운데, 엑사원은 {k-exaone.pass.said}.",
+      "Claude Haiku는 {claude-haiku-5-5.pass.n}, Claude Sonnet은 {claude-sonnet-5-6.pass.said}."
+     ]
+    },
+    {
+     "id": "time",
+     "component": "ModelChart",
+     "metrics": [
+      "time",
+      "cost"
+     ],
+     "seconds": 7.5,
+     "title": "[[시간]]과 비용",
+     "small": "앱 장부 기준의 측정 비용입니다. 엑사원은 지금 무료 이용 조건입니다",
+     "say": [
+      "걸린 시간은 엑사원이 {k-exaone.time.about}, Claude Haiku가 {claude-haiku-5-5.time.about}입니다."
+     ]
+    },
+    {
+     "id": "outro",
+     "component": "Scene3D",
+     "scene": "logo",
+     "seconds": 4.0,
+     "title": "자세한 과정은\n[[본편]]에서",
+     "small": "각 모델 회사의 공식 영상이 아닙니다",
+     "say": [
+      "전체 과정은 본편에 있습니다."
+     ],
+     "drawn": 5.0
+    }
+   ]
+  },
+  "portfolio": {
+   "title": "CAVLET | Excel을 직접 조작하는 Windows AI 에이전트와 자동 채점",
+   "suffix": "Portfolio",
+   "final": "CAVLET_Excel_AI_Battle_3D_Portfolio",
+   "length": [
+    75,
+    100
+   ],
+   "steps": [
+    "구조",
+    "비교",
+    "채점",
+    "결과"
+   ],
+   "intro": [
+    "CAVLET은 Windows 프로그램을 마우스와 키보드로 조작하는 AI 에이전트입니다. 모델을 바꿔 끼우는 구조와 Excel 과제 여덟 개, 저장된 파일을 다시 계산해 보는 자동 채점기까지 직접 개발했습니다.",
+    "판단에는 외부 모델({rivals})을 활용했습니다."
+   ],
+   "tags": [
+    "ComputerUse",
+    "AIAgent",
+    "Benchmark",
+    "Excel",
+    "Windows",
+    "포트폴리오"
+   ],
+   "scenes": [
+    {
+     "id": "title",
+     "component": "Scene3D",
+     "scene": "laptop",
+     "seconds": 6.0,
+     "take": "any.E2A",
+     "pick": {
+      "tool": "excel_write"
+     },
+     "title": "말로 맡기면 Windows를 [[직접 조작]]",
+     "note": "화면 속 영상은 실제 녹화입니다",
+     "say": [
+      "말로 맡기면, AI가 실제 윈도우 프로그램을 조작해 업무를 끝내는 시스템입니다."
+     ]
+    },
+    {
+     "id": "flow",
+     "component": "Scene3D",
+     "scene": "flow",
+     "seconds": 14.0,
+     "step": "구조",
+     "take": "any.E2A",
+     "pick": {
+      "tool": "excel_write"
+     },
+     "title": "판단과 실행을 [[나눈]] 구조",
+     "note": "창은 Windows UI Automation으로, 표는 글로 읽습니다",
+     "steps": [
+      {
+       "at": 0.8,
+       "what": "model",
+       "text": "다음 행동 판단"
+      },
+      {
+       "at": 3.6,
+       "what": "hub",
+       "text": "마우스와 키보드"
+      },
+      {
+       "at": 7.0,
+       "what": "app",
+       "text": "Excel"
+      },
+      {
+       "at": 10.0,
+       "what": "check",
+       "text": "결과를 글로 읽기"
+      }
+     ],
+     "say": [
+      "판단은 외부 모델이 하고,",
+      [
+       3.2,
+       "조작과 위험 판정, 비용 한도는 직접 개발했습니다."
+      ],
+      [
+       8.0,
+       "바뀐 표를 글로 읽어 다음 판단에 넘깁니다."
+      ]
+     ]
+    },
+    {
+     "id": "formula",
+     "component": "ScreenDemo",
+     "seconds": 10.0,
+     "take": "claude-sonnet-5-6.E2A",
+     "step": "구조",
+     "pick": {
+      "event": "asked",
+      "from": 22.75,
+      "to": 32.75
+     },
+     "plan": 0,
+     "hold": 0,
+     "views": [
+      {
+       "aim": "caret",
+       "width": 1000
+      }
+     ],
+     "title": "{data.clean}줄에 [[수식]]을 채웁니다",
+     "note": "실제로 누르고 입력한 화면입니다",
+     "aside": "모델이 보낸 식",
+     "tech": [
+      "model",
+      "input"
+     ],
+     "say": [
+      "모델이 식을 정하면, 셀을 고르고 입력하는 일은 CAVLET이 합니다."
+     ]
+    },
+    {
+     "id": "recover",
+     "component": "ScreenDemo",
+     "seconds": 9.5,
+     "take": "claude-haiku-5-5.E4B",
+     "pick": {
+      "event": "asked",
+      "from": 45.9,
+      "to": 62.9
+     },
+     "plan": 0.4,
+     "hold": 0.5,
+     "step": "구조",
+     "views": [
+      {
+       "aim": [
+        0,
+        250,
+        1150,
+        718
+       ]
+      }
+     ],
+     "title": "바뀐 표를 읽고 [[스스로 고침]]",
+     "note": "상품명 자리에 상품분류를 넣었다가 다음 행동에서 고친 실제 화면입니다",
+     "aside": "모델이 보낸 식",
+     "tech": [
+      "model",
+      "input"
+     ],
+     "say": [
+      "바뀐 표를 매번 다시 읽기 때문에, 잘못 넣은 식을 모델이 스스로 고칠 수 있습니다."
+     ]
+    },
+    {
+     "id": "race",
+     "component": "SplitScreen",
+     "seconds": 12.0,
+     "case": "E3B",
+     "step": "비교",
+     "hold": 1.5,
+     "views": [
+      {
+       "aim": "window"
+      }
+     ],
+     "title": "조건은 같게, 다른 점은 [[공개]]",
+     "note": "입력 한도: {inputs}",
+     "say": [
+      "모델만 바꿔 같은 과제 여덟 개를 맡겼습니다.",
+      [
+       4.2,
+       "요청과 파일, 도구, 호출 한도는 같게 맞추고, 입력 한도처럼 다른 조건은 따로 밝혔습니다."
+      ]
+     ]
+    },
+    {
+     "id": "grader",
+     "component": "Scene3D",
+     "scene": "grader",
+     "seconds": 12.0,
+     "step": "채점",
+     "take": "any.E3B",
+     "pick": {
+      "event": "end",
+      "from": -15.5,
+      "to": -2.5
+     },
+     "title": "저장된 파일을 [[자동 채점]]",
+     "note": "자료를 바꿔 다시 계산해 봅니다",
+     "items": [
+      "값과 수식",
+      "정리한 거래",
+      "차트의 범위",
+      "원본 보존",
+      "자료를 바꿔 다시 계산"
+     ],
+     "say": [
+      "저장된 파일의 값과 수식을 확인하고, 자료를 바꿨을 때 표와 차트가 따라 바뀌는지까지 채점합니다."
+     ]
+    },
+    {
+     "id": "pass",
+     "component": "Scene3D",
+     "scene": "bars",
+     "metric": "pass",
+     "seconds": 9.0,
+     "step": "결과",
+     "title": "여덟 과제 가운데 [[통과]]",
+     "note": "{fact.time}",
+     "small": "{few}",
+     "say": [
+      "결과와 시간, 비용은 과제마다 기록으로 남깁니다."
+     ]
+    },
+    {
+     "id": "score",
+     "component": "ModelChart",
+     "metrics": [
+      "core",
+      "wait"
+     ],
+     "seconds": 8.5,
+     "step": "결과",
+     "title": "성공과 실패를 [[숫자로]] 기록",
+     "note": "실패한 까닭도 한도, 답, 프로그램으로 나눠 적습니다",
+     "small": "{few}",
+     "say": [
+      "맞은 항목과 기다린 시간, 실패한 까닭까지 나눠 기록합니다."
+     ]
+    },
+    {
+     "use": "built"
+    },
+    {
+     "id": "outro",
+     "component": "Scene3D",
+     "scene": "logo",
+     "seconds": 5.0,
+     "title": "같은 조건으로 [[다시 시험]]할 수 있게",
+     "small": "각 모델 회사의 공식 영상이 아닙니다",
+     "say": [
+      "시험 방법과 한계까지 기록해, 같은 조건으로 다시 돌릴 수 있습니다."
+     ]
+    }
+   ]
+  }
+ },
+ "covers": [
+  {
+   "file": "EP02_Thumbnail_A",
+   "words": [
+    "국산 AI vs 클로드",
+    "[[엑셀 실력 대결]]"
+   ],
+   "panes": [
+    {
+     "take": "k-exaone.E3B",
+     "at": 138,
+     "box": [
+      40,
+      765,
+      1150,
+      660
+     ]
+    },
+    {
+     "take": "claude-haiku-5-5.E3B",
+     "at": 94.5,
+     "box": [
+      40,
+      658,
+      1150,
+      660
+     ]
+    }
+   ]
+  },
+  {
+   "file": "EP02_Thumbnail_B",
+   "words": [
+    "[[Computer Use]]",
+    "직접 만들었습니다",
+    "이번엔 [[엑셀]]"
+   ],
+   "place": "left",
+   "panes": [
+    {
+     "take": "claude-haiku-5-5.E3B",
+     "at": 50,
+     "box": [
+      44,
+      325,
+      760,
+      1180
+     ],
+     "name": false
+    }
+   ]
+  },
+  {
+   "file": "EP02_Thumbnail_C",
+   "words": [
+    "엑셀 [[{data.clean}건]]",
+    "AI에게 맡겨봤습니다"
+   ],
+   "panes": [
+    {
+     "take": "claude-sonnet-5-6.E1",
+     "at": 60,
+     "box": [
+      0,
+      330,
+      1500,
+      460
+     ],
+     "name": false
+    }
+   ]
+  }
+ ],
+ "notices": [
+  "Computer Use 기능은 직접 개발한 CAVLET이 맡습니다. 모델({rivals})은 무엇을 할지 판단합니다. 이 모델들에 들어 있는 컴퓨터 조작 기능을 쓴 것이 아닙니다.",
+  "모든 모델에 같은 요청, 같은 파일, 같은 도구, 같은 한도(모델 호출 {limit})를 주었습니다. 화면 그림은 보내지 않았고, 표의 내용을 글로 읽게 했습니다.",
+  "{uneven}.",
+  "값을 쓰고 서식을 맞추고 차트를 만들고 저장하는 일은 마우스와 키보드로 했습니다. 표를 읽는 데에는 Excel이 제공하는 자동화 기능을 썼습니다.",
+  "3D 장면은 편집하며 만든 설명 그림입니다. 3D 물체의 화면에 나오는 영상과 카드에 담긴 화면은 실제 녹화입니다.",
+  "{few}. 환경 문제로 무효가 된 시험은 빼고, 실패한 시험은 그대로 넣었습니다.",
+  "매출 자료의 고객, 담당자, 상품은 모두 시험용으로 지어낸 것입니다.",
+  "걸린 시간에는 서버를 기다린 시간이 들어 있습니다. 배속과 건너뛴 시간은 화면에 적었습니다.",
+  "API 비용은 CAVLET 장부에 적힌 잠정 값입니다. K-EXAONE의 $0은 지금의 무료 API 이용 조건에서 나온 값입니다. 컴퓨터를 쓰고 개발하는 데 든 돈은 들어 있지 않습니다.",
+  "Excel 리본에 보이는 GPT와 Claude 추가 기능은 이 PC에 깔려 있던 것이며 시험에는 쓰지 않았습니다.",
+  "계정 이름과 폴더 목록처럼 개인정보가 보일 수 있는 곳은 가렸습니다.",
+  "개인이 만든 비상업 실험이며 LG AI연구원, Anthropic, Microsoft의 공식 영상이 아닙니다."
+ ]
+}

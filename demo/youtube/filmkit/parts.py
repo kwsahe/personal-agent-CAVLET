@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw
 
 from .board import FPS, Run, Sheet, Shot
 from .pen import Pen, biggest, ease, mix
-from .record import STATES, Action, Grid, Reader, Recording, changed, find_table
+from .record import STATES, Action, Grid, Reader, Recording, changed, find_table, reading
 from .settings import Bad, RowTag, Show, View
 
 # ── 덧그림 ───────────────────────────────────────────────────
@@ -393,7 +393,8 @@ class Footage(Stage):
         name, at = self.on
         if not self.reader or name != take or t < at or t - at > 4:
             self.close()
-            self.reader = self.takes[take].open(t)
+            ahead = [x for r in self.shot.runs if r.take == take for x in map(r.at, range(r.frames)) if x >= t]
+            self.reader = reading(self.takes[take], [t, *ahead])
         self.on = (take, t)
         return self.reader.at(t)
 
@@ -519,6 +520,8 @@ class ScreenDemo(Footage):
 
     def screen_box(self) -> tuple[int, int, int, int]:
         x, y, w, h = self.pen.layout.screen
+        if self.aside and self.pen.layout.tall:
+            return x, y, w, h - 264
         return (x, y, round(w * 0.59), h) if self.aside else (x, y, w, h)
 
     @property
@@ -554,14 +557,25 @@ class ScreenDemo(Footage):
             self.beside(im, self.takes[run.take], t)
 
     def beside(self, im: Image.Image, rec: Recording, t: float) -> None:
-        """모델이 보낸 값을 옆에 크게. 이미 누른 글자까지 강조색이 된다."""
+        """모델이 보낸 값을 옆에(세로 영상은 아래에) 크게. 이미 누른 글자까지 강조색이 된다."""
         pen, c, (x, y, w, h) = self.pen, self.pen.c, self.area
-        left, wide = x + w + 24, self.pen.layout.screen[2] - w - 24
-        pen.put(im, pen.shape(wide, h, pen.theme.frame.radius, c.panel, c.line, 2), (left, y))
-        pen.text(im, (left + 48, y + 76), self.aside, 36, 700)
         act = rec.last_sent(t) if rec.state(t) != "COMPLETED" else None
         run, _ = self.run_at(0)
-        if not act or (run.kind == "plan" and act.at < self.shot.runs[1].a - 0.01):
+        if run.kind == "plan" and act and act.at < self.shot.runs[1].a - 0.01:
+            act = None
+        if pen.layout.tall:
+            top = y + h + 24
+            pen.put(im, pen.shape(w, 240, pen.theme.frame.radius, c.panel, c.line, 2), (x, top))
+            pen.text(im, (x + 32, top + 38), self.aside, 30, 500, c.muted)
+            if act:
+                self.typed(im, (x + 32, top + 92), act, t, 40, w - 64, 3)
+            else:
+                pen.text(im, (x + 32, top + 110), "아직 정하는 중", 44, 500, c.muted)
+            return
+        left, wide = x + w + 24, pen.layout.screen[2] - w - 24
+        pen.put(im, pen.shape(wide, h, pen.theme.frame.radius, c.panel, c.line, 2), (left, y))
+        pen.text(im, (left + 48, y + 76), self.aside, 36, 700)
+        if not act:
             pen.text(im, (left + 48, y + 160), "아직 정하는 중", 48, 500, c.muted)
             return
         n = self.typed(im, (left + 48, y + 168), act, t, 62, wide - 96, 6)

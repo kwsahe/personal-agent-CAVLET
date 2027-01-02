@@ -261,11 +261,16 @@ class ModelChart(Rivals):
 
     def pips(self, im: Image.Image, x: float, mid: float, room: float, bar: int, s: Score, color: str, a: float) -> int:
         """'5개 가운데 4개'는 칸으로 보인다. 몇 번 하지 않았다는 것이 그대로 드러난다."""
-        gap = 8 if s.whole <= 12 else 0
+        if s.whole > 12:  # 칸이 눈에 셀 수 없이 많으면 이어진 막대로 그린다
+            self.pen.put(im, self.pen.shape(round(room), bar, 6, self.pen.c.background), (x, mid - bar / 2))
+            if (done := round(room * (s.value or 0) / s.whole * a)) >= 8:
+                self.pen.put(im, self.pen.shape(done, bar, 6, color), (x, mid - bar / 2))
+            return round(room)
+        gap = 8
         each = min(92.0, (room - gap * (s.whole - 1)) / s.whole)
         for n in range(s.whole):
             on = n < (s.value or 0) and a > n / s.whole
-            patch = self.pen.shape(max(2, round(each)), bar, 6 if gap else 1, color if on else self.pen.c.background, color if gap else "", 2 if gap else 0)  # fmt: skip
+            patch = self.pen.shape(max(2, round(each)), bar, 6, color if on else self.pen.c.background, color, 2)  # fmt: skip
             self.pen.put(im, patch, (x + n * (each + gap), mid - bar / 2))
         return round(s.whole * (each + gap) - gap)
 

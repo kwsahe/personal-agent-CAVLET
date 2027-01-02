@@ -215,15 +215,16 @@ def load(source: dict[str, Any], base: Path) -> Material:
     if lost := [k for k in source["takes"].values() if k not in found]:
         raise LookupError(f"끝까지 마친 촬영이 없습니다: {', '.join(lost)}")
     stems = {name: found[k] for name, k in source["takes"].items()}
-    takes = {name: T.Take(s) for name, s in stems.items()}
+    takes, veils = {name: T.Take(s) for name, s in stems.items()}, {s: stamp(folder, [s]) for s in stems.values()}
     p = folder / "grade.json"
     marks = json.loads(p.read_text("utf-8")) if p.exists() else {}
     grades = {k: (sum(ok for _, ok, _ in v), len(v), [n for n, ok, _ in v if not ok]) for k, v in marks.items()}
     seen = lambda take, size: T.Desktop(take, take.start, size)  # noqa: E731
     return Material(
-        takes={name: record(t) for name, t in takes.items()},
+        takes={name: replace(record(t), seal=veils[stems[name]]) for name, t in takes.items()},
         fields=fields(takes, marks),
         stamp=stamp(folder, list(stems.values())),
         grades=grades,
-        check=lambda: [T.C.check(s, seen) for s in stems.values()],
+        veils=veils,
+        check=lambda names: [T.C.check(s, seen) for s in names],
     )

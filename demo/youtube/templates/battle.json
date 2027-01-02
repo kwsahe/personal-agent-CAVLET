@@ -1,0 +1,359 @@
+{
+ "project": "CAVLET",
+ "brand": "Computer Use",
+ "model": "{rivals}",
+ "theme": "cavalier",
+ "sounds": true,
+ "tech": {
+  "screen": {
+   "name": "창과 표를 글로 읽기",
+   "by": "직접 개발",
+   "own": true
+  },
+  "input": {
+   "name": "마우스와 키보드 입력",
+   "by": "직접 개발",
+   "own": true
+  },
+  "guard": {
+   "name": "위험 판정과 비용 한도",
+   "by": "직접 개발",
+   "own": true
+  },
+  "grade": {
+   "name": "결과 파일 자동 채점",
+   "by": "직접 개발",
+   "own": true
+  },
+  "model": {
+   "name": "다음 행동의 판단",
+   "by": "외부 AI 모델",
+   "own": false
+  }
+ },
+ "voices": {
+  "내목소리": {
+   "notice": "해설은 제 목소리를 본떠 만든 AI 음성입니다."
+  }
+ },
+ "aloud": {
+  "CAVLET": "캐블릿",
+  "K-EXAONE": "엑사원",
+  "EXAONE": "엑사원",
+  "Claude": "클로드",
+  "Haiku": "하이쿠",
+  "Sonnet": "소넷",
+  "Computer Use": "컴퓨터 유스",
+  "Excel": "엑셀",
+  "API": "에이피아이",
+  "AI": "에이아이"
+ },
+ "notices": [
+  "Computer Use 기능은 직접 개발한 CAVLET이 맡습니다. 모델({rivals})은 무엇을 할지 판단합니다. 이 모델들에 들어 있는 컴퓨터 조작 기능을 쓴 것이 아닙니다.",
+  "모든 모델에 같은 요청, 같은 파일, 같은 도구, 같은 한도(모델 호출 {limit})를 주었습니다. 화면 그림은 보내지 않았고, 표의 내용을 글로 읽게 했습니다.",
+  "{uneven}.",
+  "3D 장면은 편집하며 만든 설명 그림입니다. 3D 물체의 화면에 나오는 영상과 카드에 담긴 화면은 실제 녹화입니다.",
+  "{few}. 환경 문제로 무효가 된 시험은 빼고, 실패한 시험은 그대로 넣었습니다.",
+  "걸린 시간에는 서버를 기다린 시간이 들어 있습니다. 배속과 건너뛴 시간은 화면에 적었습니다.",
+  "API 비용은 CAVLET 장부에 적힌 잠정 값입니다. K-EXAONE의 $0은 지금의 무료 API 이용 조건에서 나온 값입니다. 컴퓨터를 쓰고 개발하는 데 든 돈은 들어 있지 않습니다.",
+  "계정 이름과 폴더 목록처럼 개인정보가 보일 수 있는 곳은 가렸습니다.",
+  "개인이 만든 비상업 실험이며 LG AI연구원, Anthropic, Microsoft의 공식 영상이 아닙니다."
+ ],
+ "scenes": {
+  "models": {
+   "component": "Scene3D",
+   "scene": "models",
+   "seconds": 8.0,
+   "title": "직접 만든 [[CAVLET]]에 연결한 {count} 모델",
+   "note": "실제로 시험한 모델만 나옵니다",
+   "about": {
+    "k-exaone": {
+     "by": "LG AI연구원",
+     "text": "지난 편에 쓴 국산 모델"
+    },
+    "claude-haiku-5-5": {
+     "by": "Anthropic",
+     "text": "작고 값이 싼 Claude"
+    },
+    "claude-sonnet-5-6": {
+     "by": "Anthropic",
+     "text": "더 크고 더 비싼 Claude"
+    }
+   },
+   "say": [
+    "실제 윈도우에서 {job}.",
+    "어떤 AI가 일을 가장 잘했을까요?"
+   ],
+   "drawn": 12.0
+  },
+  "flow": {
+   "component": "Scene3D",
+   "scene": "flow",
+   "seconds": 20.5,
+   "drawn": 22.0,
+   "chapter": "직접 만든 Computer Use",
+   "title": "판단은 AI가, 조작은 [[CAVLET]]이",
+   "note": "화면 그림은 보내지 않고, 창과 표를 글로 읽습니다",
+   "steps": [
+    {
+     "at": 0.8,
+     "what": "model",
+     "text": "다음 행동 판단"
+    },
+    {
+     "at": 4.6,
+     "what": "hub",
+     "text": "안전 확인 뒤 조작"
+    },
+    {
+     "at": 9.0,
+     "what": "app",
+     "text": "{app}"
+    },
+    {
+     "at": 11.5,
+     "what": "check",
+     "text": "결과를 글로 읽기"
+    }
+   ],
+   "say": [
+    "AI가 다음에 무엇을 해야 할지 판단하면,",
+    [
+     4.4,
+     "제가 만든 CAVLET이 안전한지 확인하고, 실제 마우스와 키보드로 실행합니다."
+    ],
+    [
+     11.3,
+     "그리고 바뀐 {what}을 글로 읽어 AI에게 돌려주고, 다음 행동을 정하게 합니다."
+    ],
+    "모델이 화면 그림을 보는 방식은 아닙니다."
+   ]
+  },
+  "rules": {
+   "component": "FeatureList",
+   "columns": 2,
+   "seconds": 12.5,
+   "step": "조건",
+   "title": "같은 조건과 [[다른 조건]]",
+   "note": "시험에 쓴 설정을 그대로 적었습니다",
+   "items": [
+    {
+     "title": "같은 파일과 지시문",
+     "text": "과제마다 원본과 요청이 똑같습니다"
+    },
+    {
+     "title": "같은 조작 도구",
+     "text": "누르고 입력하는 일은 모두 CAVLET이 합니다"
+    },
+    {
+     "title": "모델 호출은 과제마다 최대 {limit}",
+     "text": "한도에 닿으면 거기에서 끝납니다"
+    },
+    {
+     "title": "과제 {tasks}개를 한 번씩",
+     "text": "{done}"
+    },
+    {
+     "title": "입력 한도는 {inputs.big}",
+     "text": "다른 조건입니다. 호출 하나에 담을 수 있는 길이입니다",
+     "own": true
+    },
+    {
+     "title": "과제마다 새 파일로 시작",
+     "text": "앞을 못해도 다음 과제는 할 수 있습니다"
+    }
+   ],
+   "say": [
+    "같은 {app.ko} 파일과 지시문, 같은 조작 도구를 사용했습니다.",
+    "과제마다 AI는 최대 {limit}까지 호출할 수 있습니다.",
+    "다만 모델별 입력량 제한에는 차이가 있습니다."
+   ]
+  },
+  "grader": {
+   "component": "Scene3D",
+   "scene": "grader",
+   "seconds": 13.5,
+   "step": "결과",
+   "chapter": "저장된 파일 자동 채점",
+   "title": "[[저장된 파일]]을 직접 채점합니다",
+   "note": "같은 프로그램이 모든 모델의 파일을 채점했습니다",
+   "items": [
+    "값과 수식",
+    "정리한 거래",
+    "차트의 범위",
+    "원본 보존",
+    "자료를 바꿔 다시 계산"
+   ],
+   "say": [
+    "모델이 다 했다고 말해도 그대로 믿지 않습니다.",
+    [
+     4.0,
+     "저장된 파일의 값과 수식을 확인하고, 자료를 바꿨을 때 표와 차트가 따라 바뀌는지도 봤습니다."
+    ]
+   ]
+  },
+  "pass": {
+   "component": "Scene3D",
+   "scene": "bars",
+   "metric": "pass",
+   "seconds": 14.0,
+   "step": "결과",
+   "chapter": "최종 결과",
+   "title": "여덟 과제 가운데 [[통과]]",
+   "note": "핵심 항목이 하나라도 틀리면 통과가 아닙니다",
+   "small": "{few}",
+   "say": [
+    "모두 더하면 이렇습니다.",
+    [
+     2.5,
+     "{say.pass}."
+    ]
+   ]
+  },
+  "score": {
+   "component": "ModelChart",
+   "metrics": [
+    "core"
+   ],
+   "seconds": 8.5,
+   "step": "결과",
+   "title": "[[세부 항목]]으로 보면",
+   "note": "값, 수식, 서식, 차트, 저장을 나눠 채점한 핵심 항목 {core.all}입니다",
+   "small": "{few}",
+   "say": [
+    "핵심 항목 {core.all} 가운데 {say.core}."
+   ]
+  },
+  "time": {
+   "component": "Scene3D",
+   "scene": "bars",
+   "metric": "time",
+   "seconds": 11.5,
+   "step": "결과",
+   "title": "여덟 과제에 [[걸린 시간]]",
+   "note": "서버를 기다린 시간도 들어 있습니다",
+   "small": "{few}",
+   "say": [
+    "걸린 시간을 모두 더했습니다.",
+    [
+     2.5,
+     "여덟 과제에 {say.time}."
+    ]
+   ]
+  },
+  "cost": {
+   "component": "ModelChart",
+   "metrics": [
+    "calls",
+    "cost"
+   ],
+   "seconds": 10.7,
+   "step": "결과",
+   "title": "모델 [[호출]]과 [[API 비용]]",
+   "note": "여덟 과제를 모두 더한 값입니다",
+   "small": "앱 장부 기준의 측정 비용입니다. 엑사원은 지금 무료 API 이용 조건입니다",
+   "say": [
+    "API 비용입니다. {say.cost}.",
+    "엑사원이 0달러인 건 지금의 무료 이용 조건 때문입니다."
+   ]
+  },
+  "why": {
+   "component": "ModelTable",
+   "rows": [
+    "why.limit",
+    "why.wrong",
+    "why.tool"
+   ],
+   "seconds": 12.5,
+   "step": "결과",
+   "title": "실패한 [[까닭]]을 나눠 보면",
+   "note": "한도에 걸린 것은 모델의 능력만으로 설명할 수 없습니다",
+   "small": "가장 큰 까닭 하나만 세었습니다. {causes}",
+   "say": [
+    "{say.why}.",
+    "한도가 더 넉넉했다면 결과가 달랐을 수도 있습니다."
+   ]
+  },
+  "same": {
+   "component": "ModelTable",
+   "seconds": 11.5,
+   "rows": [
+    "same.pass",
+    "same.core",
+    "same.time",
+    "same.calls",
+    "same.cost"
+   ],
+   "step": "결과",
+   "title": "모두가 한 과제 [[{same}개]]만",
+   "note": "시험한 모델이 빠짐없이 한 과제만 더했습니다",
+   "small": "한 번씩만 한 결과이고, 호출 하나의 입력 길이 한도는 Claude가 더 짧습니다",
+   "say": [
+    "{count} 모델이 모두 한 과제 {same}개만 모아 보면, {say.same}."
+   ]
+  },
+  "outro": {
+   "component": "Scene3D",
+   "scene": "logo",
+   "seconds": 5.5,
+   "title": "다음 편은 [[{next}]]입니다",
+   "small": "개인이 만든 비상업 실험이며 각 회사의 공식 영상이 아닙니다",
+   "say": [
+    "다음에는 {next}를 직접 조작하게 해 보겠습니다."
+   ],
+   "drawn": 9.0
+  },
+  "built": {
+   "component": "FeatureList",
+   "columns": 2,
+   "seconds": 11.0,
+   "step": "결과",
+   "title": "직접 설계하고 [[구현한 것]]",
+   "items": [
+    {
+     "title": "멀티 모델 어댑터",
+     "text": "K-EXAONE과 Claude를 같은 모양으로 부름"
+    },
+    {
+     "title": "Computer Use 실행 엔진",
+     "text": "칸과 단추를 찾아 마우스와 키보드로 실행"
+    },
+    {
+     "title": "Windows UI Automation",
+     "text": "창과 단추를 그림이 아니라 글로 읽음"
+    },
+    {
+     "title": "안전 정책과 승인",
+     "text": "위험을 판정하고, 되돌릴 수 없으면 먼저 물음"
+    },
+    {
+     "title": "비용 한도와 장부",
+     "text": "부르기 전에 금액을 잡고, 넘으면 멈춤"
+    },
+    {
+     "title": "오류 감지와 복구",
+     "text": "실패를 모델에 알리고, 끊긴 일은 이어서 함"
+    },
+    {
+     "title": "결과를 읽고 다시 판단",
+     "text": "바뀐 내용을 돌려주고 다음 행동을 정하게 함"
+    },
+    {
+     "title": "결과 파일 자동 채점",
+     "text": "다시 계산하고 자료를 바꿔 확인"
+    },
+    {
+     "title": "재현 가능한 벤치마크",
+     "text": "같은 파일과 명령으로 다시 시험"
+    },
+    {
+     "title": "녹화와 영상 제작 자동화",
+     "text": "이 영상도 기록과 설정 파일로 만듦"
+    }
+   ],
+   "say": [
+    "모델 연결부터 실행 엔진, 안전 정책, 비용 장부, 자동 채점, 그리고 영상 제작까지 직접 설계하고 구현했습니다."
+   ]
+  }
+ }
+}
