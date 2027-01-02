@@ -66,6 +66,7 @@ class _Focus(Structure):
 
 
 _gui = _f(user32, "GetGUIThreadInfo", BOOL, DWORD, POINTER(_Focus))
+_clips = _f(user32, "GetClipboardSequenceNumber", DWORD)
 _owner = _f(user32, "GetWindow", HWND, HWND, UINT)
 _style = _f(user32, "GetWindowLongPtrW", ctypes.c_ssize_t, HWND, INT)
 _set_style = _f(user32, "SetWindowLongPtrW", ctypes.c_ssize_t, HWND, INT, ctypes.c_ssize_t)
@@ -278,6 +279,11 @@ def owner(hwnd: int) -> int:
 
 def foreground() -> int:
     return int(_foreground() or 0)
+
+
+def copied() -> int:
+    """클립보드가 바뀔 때마다 커지는 수. 무엇이 들었는지는 보지 않는다."""
+    return int(_clips())
 
 
 def focused(hwnd: int) -> int:

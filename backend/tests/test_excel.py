@@ -45,8 +45,8 @@ async def judge(ctx, tool, **a):  # noqa: F811
 @pytest.mark.parametrize(
     ("tool", "bad"),
     [
-        ("excel_read", {"parts": [{"range": "A1:Z100"}]}),  # 2,600칸
-        ("excel_read", {"parts": [{"range": "A1:J21", "show": "shown"}]}),
+        ("excel_read", {"parts": [{"range": "A1:ZZ3"}]}),  # 한 줄이 702칸이라 앞부분도 줄 수 없다
+        ("excel_read", {"parts": [{"range": "A1:GS1", "show": "shown"}]}),
         ("excel_read", {"parts": [{"range": "매출"}]}),
         ("excel_write", {"blocks": [{"at": "A1", "values": [["a", "b"], ["c"]]}]}),
         ("excel_write", {"blocks": [{"at": "A1:B2", "values": [["a"]]}]}),

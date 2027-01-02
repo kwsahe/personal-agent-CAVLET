@@ -412,7 +412,15 @@ async def _assess_window(a: "WindowArgs", c: ToolContext) -> Decision:
 
 
 def _public(state: dict[str, Any]) -> dict[str, Any]:
-    return {k: v for k, v in state.items() if k != "signature"}
+    """모델에 보일 화면. 지금 창은 active_window 에 다 적혀 있어 창 목록에서는 번호만 적는다."""
+    out = {k: v for k, v in state.items() if k != "signature"}
+    front = out.get("active_window") or {}
+    if "windows" in out:
+        out["windows"] = [
+            {k: v for k, v in w.items() if not (w.get("active") and k in front and front[k] == v)}
+            for w in out["windows"]
+        ]
+    return out
 
 
 def _evidence(state: dict[str, Any]) -> list[dict[str, Any]]:
@@ -560,9 +568,8 @@ async def _launch(a: LaunchArgs, c: ToolContext, d: UiDriver) -> ToolResult:
 
 async def _active(_a: Empty, c: ToolContext, d: UiDriver) -> ToolResult:
     s = await d.state(c.turn)
-    return ToolResult(
-        True, {k: s[k] for k in ("active_window", "windows")}, _evidence(s), signature=f"active:{s['signature']}"
-    )
+    shown = _public({k: s[k] for k in ("active_window", "windows")})
+    return ToolResult(True, shown, _evidence(s), signature=f"active:{s['signature']}")
 
 
 async def _tree(a: TreeArgs, c: ToolContext, d: UiDriver) -> ToolResult:

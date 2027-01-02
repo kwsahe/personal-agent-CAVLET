@@ -62,13 +62,23 @@ async def _always(_a: Any, _c: ToolContext) -> Decision:
 
 
 def _plain(schema: Any, defs: dict[str, Any]) -> Any:
-    """안쪽 모양을 가리키는 $ref 를 그 자리에 풀어 적는다. 모델마다 $ref 를 다르게 읽는다."""
+    """안쪽 모양을 가리키는 $ref 를 그 자리에 풀어 적는다. 모델마다 $ref 를 다르게 읽는다.
+
+    비워도 되는 칸은 required 에 없는 것으로 알린다. 칸마다 null 을 적으면 도구 정의가 1할쯤 길어진다.
+    null 로 보내도 그대로 받는다.
+    """
     if isinstance(schema, list):
         return [_plain(x, defs) for x in schema]
     if not isinstance(schema, dict):
         return schema
     if "$ref" in schema:
         return _plain(defs[schema["$ref"].rpartition("/")[2]], defs)
+    if {"type": "null"} in (many := schema.get("anyOf", [])):
+        kinds = [x for x in many if x != {"type": "null"}]
+        schema = {
+            **(kinds[0] if len(kinds) == 1 else {"anyOf": kinds}),
+            **{k: v for k, v in schema.items() if k != "anyOf" and (k, v) != ("default", None)},
+        }
     return {k: _plain(v, defs) for k, v in schema.items() if k != "$defs" and not (k == "title" and isinstance(v, str))}
 
 
@@ -89,9 +99,7 @@ class Tool:
     def input_schema(self) -> dict[str, Any]:
         schema = self.args.model_json_schema()
         schema.pop("title", None)
-        for prop in schema.get("properties", {}).values():
-            prop.pop("title", None)
-        return _plain(schema, schema["$defs"]) if "$defs" in schema else schema
+        return _plain(schema, schema.get("$defs", {}))  # type: ignore[no-any-return]
 
     def definition(self) -> dict[str, Any]:
         return {"name": self.name, "description": self.description, "input_schema": self.input_schema}

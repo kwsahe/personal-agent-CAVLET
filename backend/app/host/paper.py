@@ -35,14 +35,15 @@ class Paper:
         return not path or (self.ui.folder is not None and self.ui.folder in Path(path).resolve().parents)
 
     def _wait(self, ready: Callable[[], Any], seconds: float) -> Any:
-        end = time.monotonic() + seconds
+        end, nap = time.monotonic() + seconds, 0.02  # 대개 금방 된다. 처음에는 자주 보고 차츰 뜸하게 본다
         while True:
             self.hand.guard.gate()
             if found := ready():
                 return found
             if time.monotonic() > end:
                 return None
-            time.sleep(0.1)
+            time.sleep(nap)
+            nap = min(0.1, nap * 1.5)
 
     def _still(self, hwnd: int, menu: bool = False) -> None:
         """글자가 다른 창으로 들어가지 않게, 문서가 아직 앞에 있는지 본다. menu 면 펼친 리본 메뉴도 된다."""
@@ -66,10 +67,14 @@ class Paper:
     def _keys_to(self, dialog: int, key: str) -> None:
         if win32.foreground() == dialog:
             self.hand.press(key)
-            time.sleep(0.3)
+            self._left_front(dialog)
+
+    def _left_front(self, dialog: int) -> None:
+        """대화상자가 닫히거나 다른 창에 자리를 내줄 때까지. 그대로면 0.3초만 기다린다."""
+        self._wait(lambda: win32.foreground() != dialog, 0.3)
 
     def _dialog(self, hwnd: int, title: str) -> int:
-        """프로그램이 띄운 대화상자가 그려질 때까지 기다린다."""
+        """프로그램이 띄운 대화상자가 키보드를 받을 때까지 기다린다. 그 전에 치면 첫 글자들이 사라진다."""
 
         def there() -> int:
             return next((h for h, _ in self.ui.windows() if h not in self.ui.mine and win32.title(h) == title), 0)
@@ -77,7 +82,8 @@ class Paper:
         found = self._wait(there, 5)
         if not found:
             raise Fail("NO_DIALOG", f"{self.name}의 ‘{title}’ 창이 뜨지 않았습니다.")
-        time.sleep(0.3)
+        if self._wait(lambda: win32.foreground() == found and win32.root(win32.focused(found)) == found, 0.3):
+            time.sleep(0.05)
         return int(found)
 
     def _save_as(self, hwnd: int, path: str) -> None:

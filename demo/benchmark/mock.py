@@ -336,8 +336,7 @@ def main(home: Path, port: int) -> None:
     cases = {c.goal: c for c in reversed(built)}  # 같은 글이면 번호가 앞선 문제
 
     def place(request: Any) -> str:
-        names = {t.get("name") for t in request.tools}
-        return "windows" if "desktop_arrange_window" in names else "docker"
+        return "windows" if "- 이 PC: " in request.system else "docker"  # 도구는 일에 따라 다르게 준다
 
     actors = {k: Actor(k, cases, place) for k in ("claude", "exaone")}
 

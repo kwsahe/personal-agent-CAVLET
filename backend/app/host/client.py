@@ -41,6 +41,7 @@ class HostClient:
         self.resumed = False  # 상태 표시창의 ‘이어서 하기’를 눌렀다. 일꾼이 보고 지운다
         self._stop_heard = False  # 지금 제어 프로세스가 비상 정지를 알렸다
         self._stop_unsaved = False  # 비상 정지를 아직 DB 에 적지 못했다. 적기 전에는 움직이지 않는다
+        self.looking = 0  # 지금까지 화면을 읽는 데 쓴 시간(1000분의 1초)
         self.hand = [0, 0]  # 지금까지 마우스와 키보드를 누른 횟수. 하네스가 작업마다 나눠 적는다
         self.proxy: EgressProxy | None = None  # 시험용 Chrome 이 지나는 관문
         self._p: asyncio.subprocess.Process | None = None
@@ -125,6 +126,7 @@ class HostClient:
         assert p.stdout
         while line := await p.stdout.readline():
             out = json.loads(line)
+            self.looking += out.pop("looked", 0)
             self.hand = [a + b for a, b in zip(self.hand, out.pop("hand", [0, 0]), strict=True)]
             if "event" in out:
                 self._event(out["event"], out["why"])

@@ -1,5 +1,6 @@
 """고정 지시문. 날짜·기억처럼 바뀌는 내용은 사용자 메시지 쪽에 넣는다."""
 
+from collections.abc import Collection
 from datetime import datetime
 
 from app.core.config import get_config
@@ -29,12 +30,18 @@ _VISION = """\
 승인을 받는다. 막히면 화면을 다시 보고 적힌 이유에 맞게 고친다. 글은 칸에 커서를 둔 뒤 입력하고, 열린 메뉴의 항목은 \
 키 대신 마우스로 누른다."""
 
+# 쓸 도구가 없으면 빼는 말(work)
+_FIND = " 안 보이면 desktop_find_element 로 찾는다."
+_SUM = "- 계산은 계산기로 하고, 화면에 나온 값을 답에 그대로 적는다.\n"
+_BUTTONS = """ 계산기는 desktop_enter_keys 에 누를 단추를 차례대로 \
+한 번에 적는다. 56+9 라면 56+9= 다. 하나씩 누르면 한도에 걸려 끝내지 못한다. \
+계산 결과는 화면의 display 로 확인하고, 계산기로 구하지 않은 수를 구했다고 말하지 않는다."""
+
 # 순서를 알려 주지 않는다. 무엇이 사실인지와 지킬 규칙만 적고, 다음 행동은 모델이 화면 상태를 보고 정한다.
-_BY_TEXT = """\
+_BY_TEXT = f"""\
 - %(where)s화면 그림은 볼 수 없다. 대신 지금 창의 요소 목록을 글로 받는다. \
 매번 그 목록을 보고 다음 행동을 스스로 정한다.
-- 요소 번호(s3-12 모양)는 가장 최근에 받은 목록의 것만 쓴다. 목록에 없는 요소를 지어내지 않는다. 안 보이면 \
-desktop_find_element 로 찾는다.
+- 요소 번호(s3-12 모양)는 가장 최근에 받은 목록의 것만 쓴다. 목록에 없는 요소를 지어내지 않는다.{_FIND}
 - 행동하면 바뀐 화면 상태가 함께 온다. 실패했거나 changed 가 false 면 상태를 다시 보고 다른 방법을 쓴다.
 - 지금 목록만으로 정할 수 있는 이어지는 행동은 한 번에 함께 요청한다 \
 (칸에 쓰고 Return 누르기, 본문을 쓰고 저장 창 띄우기). 새로 열릴 창의 요소는 번호를 모르므로 다음 차례에 한다.
@@ -44,8 +51,7 @@ desktop_find_element 로 찾는다.
 - 프로그램이 꺼졌으면 저장하지 않은 글도 사라진 것이다. 다시 연 뒤 본문부터 확인한다.
 %(rules)s
 - 문서의 일부만 고칠 때는 나머지 글이 바뀌지 않게 한다.
-- 계산은 계산기로 하고, 화면에 나온 값을 답에 그대로 적는다.
-- 그림, 색, 직접 그린 화면처럼 요소 목록에 나오지 않는 것은 알 수 없다. 추측하지 말고 할 수 없다고 말한다."""
+{_SUM}- 그림, 색, 직접 그린 화면처럼 요소 목록에 나오지 않는 것은 알 수 없다. 추측하지 말고 할 수 없다고 말한다."""
 
 _ACCESSIBILITY = _BY_TEXT % {
     "where": "가상 데스크톱: ",
@@ -58,13 +64,11 @@ _ACCESSIBILITY = _BY_TEXT % {
 
 _WINDOWS = _BY_TEXT % {
     "where": "이 PC: 사용자가 지금 쓰는 실제 Windows PC다. 네가 연 창만 보이고, 사용자가 열어 둔 창은 쓸 수 없다. ",
-    "rules": """\
-- 파일은 시험 폴더 {folder} 안에서만 다룬다. 저장 창과 열기 창의 파일 이름 칸에는 전체 경로를 통째로 쓴다. \
+    "rules": f"""\
+- 파일은 시험 폴더 {{folder}} 안에서만 다룬다. 저장 창과 열기 창의 파일 이름 칸에는 전체 경로를 통째로 쓴다. \
 이미 있는 파일은 덮어쓸 수 없으니 새 이름을 쓴다. 네가 만든 파일을 고쳐 저장하면 프로그램이 사용자에게 승인을 받는다.
 - 저장하라는 말이 없으면 글을 창에 써 두는 것으로 끝낸다.
-- 행동은 모두 {actions}번까지다. 글은 칸에 한 번에 쓴다. 계산기는 desktop_enter_keys 에 누를 단추를 차례대로 \
-한 번에 적는다. 56+9 라면 56+9= 다. 하나씩 누르면 한도에 걸려 끝내지 못한다. \
-계산 결과는 화면의 display 로 확인하고, 계산기로 구하지 않은 수를 구했다고 말하지 않는다.
+- 행동은 모두 {{actions}}번까지다. 글은 칸에 한 번에 쓴다.{_BUTTONS}
 - 통합 문서(Excel) 안의 계산은 계산기로 하지 않고 칸에 식을 넣어 Excel 이 셈하게 한다.
 - 시험용 브라우저는 읽기만 한다. 주소 칸에 https:// 로 시작하는 주소를 통째로 쓰고 Return 을 누른다. \
 사이트 주소를 짐작해서 열지 않는다. 이름이 비슷한 가짜 사이트일 수 있다. 사용자가 주소를 적어 주지 않았으면 먼저 \
@@ -90,7 +94,14 @@ WORK = _WORK % _VISION
 WORK_ACCESSIBILITY = _WORK % _ACCESSIBILITY
 
 
-def work(desktop_mode: str | None, environment: str = "docker", calls: int = 12, task_id: str = "") -> str:
+def work(
+    desktop_mode: str | None,
+    environment: str = "docker",
+    calls: int = 12,
+    task_id: str = "",
+    tools: Collection[str] | None = None,
+) -> str:
+    """tools 는 이 작업에 준 도구의 이름. 주지 않은 도구의 쓰는 법은 적지 않는다."""
     text = WORK_ACCESSIBILITY if desktop_mode == "accessibility" else WORK
     if environment == "windows":
         from app.tools.windows import folder
@@ -100,6 +111,10 @@ def work(desktop_mode: str | None, environment: str = "docker", calls: int = 12,
         text = text.replace("{folder}", str(folder(task_id))).replace(
             "{actions}", str(get_config().max_windows_actions)
         )
+        if tools is not None and "desktop_enter_keys" not in tools:
+            text = text.replace(_BUTTONS, "").replace(_SUM, "")
+        if tools is not None and "desktop_find_element" not in tools:
+            text = text.replace(_FIND, "")
     return text.replace("최대 12번", f"최대 {calls}번")
 
 

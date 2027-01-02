@@ -107,12 +107,13 @@ class Service:
         while q := self.requests.get():
             number, op = q.pop("id"), q.pop("op")
             try:
-                self.say(id=number, ok=self.do(op, q), hand=self.hand.take())
+                self.say(id=number, ok=self.do(op, q), hand=self.hand.take(), looked=self.ui.looked())
             except Halt as e:
                 state = None
                 if isinstance(e, Fail) and op not in ("look", "launch"):
                     state = self.ui.state(q.get("turn", 0))
-                self.say(id=number, error=e.code, message=e.message, state=state, hand=self.hand.take())
+                done = {"hand": self.hand.take(), "looked": self.ui.looked()}
+                self.say(id=number, error=e.code, message=e.message, state=state, **done)
             except Exception as e:  # 하나가 잘못돼도 비상 정지를 듣는 이 프로세스는 살아 있어야 한다
                 self.say(id=number, error="HOST_ERROR", message=f"제어 프로그램 오류: {type(e).__name__}: {e}")
         self.hand.release()

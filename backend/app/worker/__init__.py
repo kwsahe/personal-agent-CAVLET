@@ -11,6 +11,7 @@ from typing import Any
 
 from sqlalchemy import or_, select, update
 
+from app.agents import timing
 from app.agents.backend import ExecutionBackend, Runtime, get_backend
 from app.agents.harness import TERMINAL, Runner, delete_screens, set_status
 from app.budget import guard
@@ -176,6 +177,8 @@ class Worker:
                 await rt.host.rest(
                     f"{asks}{'' if here else ' 비서 화면에서 답해 주세요.'}" if waiting else "", resume=here
                 )
+            if t.status in TERMINAL:
+                timing.record(task.id)
             rt.idle_since = now_iso()
             await self._tidy()
 
