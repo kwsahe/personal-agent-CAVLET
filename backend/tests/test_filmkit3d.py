@@ -421,6 +421,19 @@ def test_the_last_formula_stays_while_the_model_reads_the_sheet_again(kit):
     assert [rec.last_sent(t).args for t in (1.5, 2.5, 4)] == ["=B2"] * 3
 
 
+def test_the_camera_stays_with_the_cell_not_the_end_of_a_long_formula(kit):
+    """수식을 치는 동안 글자 커서는 오른쪽으로 멀리 간다. 그 끝을 쫓으면 화면이 칸마다 좌우로 오간다."""
+    carets = [
+        (0, (100, 400, 34)),
+        (1, (700, 400, 34)),
+        (2, (1500, 400, 34)),
+        (3, (220, 400, 34)),
+        (4, (900, 400, 34)),
+        (5, (950, 440, 34)),
+    ]
+    assert [c[0] for _, c in kit.duel.cells(carets)] == [100, 100, 100, 220, 220, 950]
+
+
 def test_a_cost_that_grows_keeps_one_size_that_always_fits(kit):
     """끝의 0 을 적지 않아 마지막 비용이 도중의 비용보다 짧을 때가 있다. 그 크기로 적으면 도중에 넘친다."""
     pen = types.SimpleNamespace(font=lambda z, _: types.SimpleNamespace(getlength=lambda s: 0.5 * z * len(s)))

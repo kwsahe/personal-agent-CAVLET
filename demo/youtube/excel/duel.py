@@ -362,6 +362,28 @@ def veiled(folder: Path, stems: list[str]) -> list[str]:
     return [said[s] for s in stems]
 
 
+def followed(take: T.Take, rec: Recording) -> Recording:
+    """카메라가 따라갈 것만 바꾼다. 가림과는 상관이 없어서 record 에 넣지 않는다. 거기에 넣으면 지문이 바뀌어 가림 확인과 3D 를 모두 다시 한다."""
+    take.typed = cells(take.typed)
+
+    def window(t: float) -> Any:
+        front = rec.window(t)  # 대화상자는 기록에 excel.exe 로 남는다. 같은 프로그램의 창이다
+        return ("excel", front[1]) if front and front[0] == "excel.exe" else front
+
+    return replace(rec, window=window)
+
+
+def cells(carets: list[tuple[float, Any]]) -> list[tuple[float, Any]]:
+    """글자 커서의 자리를 그 칸에서 글을 시작한 자리로 바꾼다. 긴 수식의 끝을 쫓으면 카메라가 좌우로 오간다."""
+    out: list[tuple[float, Any]] = []
+    was: Any = None
+    for t, c in carets:
+        new = not was or c[1] != was[1] or c[0] < was[0]  # 다른 줄이거나 왼쪽으로 돌아왔으면 새로 쓰는 칸이다
+        out.append((t, c if new else out[-1][1]))
+        was = c
+    return out
+
+
 def record(take: T.Take) -> Recording:
     """한글의 기록과 같은 모양이라 그쪽 것을 쓰고, 글자 커서와 도구의 말만 Excel 의 것으로 바꾼다."""
     take.typed = [(r[0], r[4]) for r in take.track if r[4] and r[3] and r[3][0] == "excel"]
@@ -491,7 +513,7 @@ def load(source: dict[str, Any], base: Path) -> Material:
         E.SRC = tuple(notes[stem]["size"])
         T.EDGE = E.SRC[0]  # 한글 촬영과 달리 화면을 통째로 쓴다
         try:
-            rec = named(record(T.Take(stem)), run)
+            rec = named(followed(shot := T.Take(stem), record(shot)), run)
         except SystemExit:  # 비서의 것이 아닌 창이 찍힌 촬영은 쓰지 않는다
             v.absent[key] = "다른 창이 찍혀 화면을 쓰지 않습니다"
             continue

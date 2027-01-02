@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+import types
 from array import array
 from pathlib import Path
 
@@ -340,6 +341,34 @@ def test_what_was_masked_stays_masked_when_zoomed(kit, episode, filmed):
         red = [c for _, c in one.picture(i).getcolors(1 << 20) if c[0] > 200 and c[1] < 60]
         assert not red
     one.close()
+
+
+@pytest.mark.parametrize("aim", ["caret", "window"])
+def test_the_camera_does_not_chase_a_dialog_that_flashes_by(kit, episode, aim):
+    """Excel 은 칸으로 갈 때마다 작은 창을 잠깐 띄운다. 그때마다 카메라가 튀면 볼 수가 없다. 오래 떠 있는 창은 따라간다."""
+    show = kit.settings.Show(episode())
+    spec = kit.settings.ScreenDemo(
+        id="x",
+        component="ScreenDemo",
+        seconds=6,
+        take="t",
+        pick={"event": "start", "from": 0, "to": 6},
+        views=[{"aim": aim}],
+    )
+    shot = kit.board.Shot(
+        "x", "ScreenDemo", spec, 0, 180, [kit.board.Run("t", 0.0, 1, 90, "act"), kit.board.Run("t", 3.0, 1, 90, "act")]
+    )
+
+    def path(a: float, b: float) -> list:
+        big, small = ("excel", (0, 0, 2560, 1550)), ("excel", (1053, 493, 453, 508))
+        show.material.takes["t"] = types.SimpleNamespace(
+            size=(2560, 1600), page=None, frozen=lambda t: False, typing=lambda t: (300, 400, 34), window=lambda t: small if a <= t < b else big
+        )  # fmt: skip
+        return kit.parts.FocusZoom(show, shot, (1000, 500)).rects
+
+    calm = path(9, 9)
+    assert path(0, 0.3) == path(1, 1.3) == path(2.9, 3.2) == path(5.8, 9) == calm  # 처음, 가운데, 두 구간에 걸쳐, 끝
+    assert path(1, 4) != calm
 
 
 def test_a_scene_that_starts_while_the_picture_waits_shows_the_last_picture(filmed):
