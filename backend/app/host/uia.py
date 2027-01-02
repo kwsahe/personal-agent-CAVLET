@@ -138,6 +138,9 @@ def codes(rows: list[tuple[Any, dict[str, Any]]]) -> list[str]:
     return [n if n in only else next(spare) for n in names]
 
 
+Screen = tuple[list[tuple[int, str]], Node | None, list[tuple[Node, dict[str, Any]]], str]
+
+
 class Uia:
     """작업 스레드 하나에서만 쓴다."""
 
@@ -151,6 +154,7 @@ class Uia:
         self.mine: dict[int, str] = {}  # 비서가 연 창 → 프로그램
         self.seen: deque[Seen] = deque(maxlen=KEEP)
         self.count = 0
+        self.spent = 0.0  # 화면을 읽는 데 쓴 시간(초)
         self.led = False  # 이번에 비서 창이 앞에 있었는지
         self.panel = 0  # 상태 표시창
         self.folder: Path | None = None  # 탐색기로 볼 수 있는 폴더
@@ -356,8 +360,21 @@ class Uia:
                 cells[k.name] = text[:MAX_NAME]
         return cells
 
-    def observe(self) -> tuple[list[tuple[int, str]], Node | None, list[tuple[Node, dict[str, Any]]], str]:
-        """지금 화면: 창 목록, 앞 창의 나무, 보여 줄 요소, 지문."""
+    def observe(self) -> Screen:
+        """지금 화면을 읽고 걸린 시간을 센다."""
+        began = time.perf_counter()
+        try:
+            return self._observe()
+        finally:
+            self.spent += time.perf_counter() - began
+
+    def looked(self) -> int:
+        """지난번에 물은 뒤로 화면을 읽는 데 쓴 시간(1000분의 1초)."""
+        spent, self.spent = self.spent, 0.0
+        return round(spent * 1000)
+
+    def _observe(self) -> Screen:
+        """창 목록, 앞 창의 나무, 보여 줄 요소, 지문."""
         found = self.windows()
         root = self.tree(found[0][0]) if found else None
         if root and found[0][1] == "files" and found[0][0] in self.mine and not self.place(found[0][0]):

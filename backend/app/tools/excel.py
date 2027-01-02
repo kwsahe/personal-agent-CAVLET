@@ -12,7 +12,7 @@ from typing import Annotated, Any, Literal
 from pydantic import AfterValidator, BeforeValidator, Field, field_validator, model_validator
 
 from app.core.policy import Decision
-from app.host.cells import BAD_SHEET, ROWS, Area, areas
+from app.host.cells import BAD_SHEET, ROWS, Area, areas, quoted
 from app.tools import desktop, windows, xlsx
 from app.tools.base import Args, Tool, ToolContext, ToolResult, fail
 from app.tools.papers import Kind
@@ -87,15 +87,31 @@ class ReadArgs(Args):
     parts: list[Part] = Field(
         default=[],
         max_length=12,
-        description=f"비우면 시트와 차트의 목록. 한 번에 모두 더해 {READ_CELLS}칸(shown 은 {SHOWN_CELLS}칸)까지",
+        description=f"비우면 시트와 차트의 목록. 한 번에 모두 더해 {READ_CELLS}칸(shown 은 {SHOWN_CELLS}칸)까지. "
+        "넘으면 앞에서부터 읽고 나머지는 not_read 로 알린다",
     )
 
     @model_validator(mode="after")
     def _size(self) -> "ReadArgs":
-        sizes = [(Area.parse(p.range).size, p.show) for p in self.parts]
-        if sum(n for n, _ in sizes) > READ_CELLS or sum(n for n, s in sizes if s == "shown") > SHOWN_CELLS:
-            raise ValueError(f"한 번에 {READ_CELLS}칸(shown 은 {SHOWN_CELLS}칸)까지 읽습니다. 범위를 나누세요.")
+        if self.parts and not fit([p.model_dump() for p in self.parts])[0]:
+            raise ValueError(f"한 번에 {READ_CELLS}칸(shown 은 {SHOWN_CELLS}칸)까지 읽습니다. 열을 나누세요.")
         return self
+
+
+def fit(parts: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """한도 안에서 앞에서부터 읽을 자리와 남는 자리. 통째로 거절하면 모델은 호출만 쓰고 아무것도 알지 못한다."""
+    now, rest, room, seen = [], [], READ_CELLS, SHOWN_CELLS
+    for p in parts:
+        area = Area.parse(p["range"])
+        rows = min(area.rows, (min(room, seen) if p["show"] == "shown" else room) // area.columns)
+        if rows:
+            now.append({**p, "range": area.grown(rows, area.columns).address})
+            room -= rows * area.columns
+            seen -= rows * area.columns * (p["show"] == "shown")
+        if rows < area.rows:
+            left = Area(area.top + rows, area.left, area.bottom, area.right)
+            rest.append({**p, "range": left.address})
+    return now, rest
 
 
 class Block(Args):
@@ -354,6 +370,18 @@ def _tool(do: str) -> Any:
     return desktop._tool(run)
 
 
+async def _read(a: ReadArgs, c: ToolContext, d: Any) -> ToolResult:
+    KIND.known(c)
+    now, rest = fit([p.model_dump() for p in a.parts])
+    out = await d.excel(c.turn, "read", parts=now)
+    if rest:
+        out["not_read"] = [f"{quoted(p['sheet'])}!{p['range']}" if p["sheet"] else p["range"] for p in rest]
+        out["hint"] = (
+            f"한 번에 {READ_CELLS}칸(shown 은 {SHOWN_CELLS}칸)까지만 읽었습니다. not_read 는 아직 읽지 않았습니다."
+        )
+    return desktop._result(out, c, "read", a.model_dump())
+
+
 async def _chart(a: ChartArgs, c: ToolContext, d: Any) -> ToolResult:
     KIND.known(c)
     c.memo["resume"] = CUT
@@ -390,7 +418,7 @@ TOOLS = [
         "열어 둔 통합 문서를 읽는다. 처음에는 parts 를 비워 시트와 쓰인 범위를 본다. 줄 번호와 열 글자가 붙는다. "
         '따옴표로 묶인 것("1200", "2026-01-05")은 수나 날짜가 아니라 글로 들어 있는 값이다.',
         ReadArgs,
-        _tool("read"),
+        desktop._tool(_read),
         "gui",
     ),
     _make(
@@ -436,5 +464,12 @@ TOOLS = [
         desktop._tool(_save),
         _assess_save,
     ),
-    _make("excel_open", "시험 폴더에 있는 통합 문서를 Excel 에서 연다.", NameArgs, desktop._tool(_open), _assess_open),
+    _make(
+        "excel_open",
+        "시험 폴더에 있는 통합 문서를 연다. 이름만 적으면 되고 Excel 이 꺼져 있으면 함께 켠다. "
+        "그런 이름이 없으면 있는 문서를 알려 준다.",
+        NameArgs,
+        desktop._tool(_open),
+        _assess_open,
+    ),
 ]

@@ -40,7 +40,7 @@ class FakePC:
         self.resumed = False
         self.apps, self.expr, self.shown, self.done = [], "", "0", False
         self.text, self.path, self.dirty, self.saving, self.name = "", None, False, False, ""
-        self.n, self.shots, self.log, self.hand = 0, [], [], [0, 0]
+        self.n, self.shots, self.log, self.hand, self.looking = 0, [], [], [0, 0], 0
         self.on_act = lambda: None
 
     def begin(self, *, visible, folder):

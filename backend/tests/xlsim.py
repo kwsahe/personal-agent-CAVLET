@@ -776,6 +776,9 @@ def install(monkeypatch, sim, folder):
         alive=lambda h: h == FRAME or sim.dialog is not None,
         show=lambda h, state: sim.log.append(("show", state)),
         at_point=lambda x, y: FRAME,
+        focused=lambda h: h,
+        root=lambda h: h,
+        copied=lambda: len(sim.log),
     )
     for module in (excel, paper):
         monkeypatch.setattr(module, "win32", win)

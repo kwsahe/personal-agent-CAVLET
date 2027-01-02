@@ -313,7 +313,7 @@ class Runner:
             "practice": None,  # 연습 모드로 시작한 작업인지. 도중에 바뀌지 않는다
             "refused": 0,  # 공급자에게 거절당한 횟수
             "private": self._private_conversation(),  # 로그인한 사이트의 내용이 섞였는지
-            "cut": 0,  # 바로 앞의 답이 잇달아 잘린 횟수
+            "cuts": 0,  # 답이 잘린 횟수
             "schema_fails": 0,
         }
         if self.host:
@@ -442,7 +442,9 @@ class Runner:
             model=route.model,
             system=prompts.CHAT
             if self.task.kind == "chat"
-            else prompts.work(self.cp.get("desktop_mode"), self.task.environment, self.max_calls, self.task.id),
+            else prompts.work(
+                self.cp.get("desktop_mode"), self.task.environment, self.max_calls, self.task.id, self.tools
+            ),
             messages=self._hydrate(self.cp["messages"]),
             tools=registry.definitions(self.tools),
             max_tokens=cfg.exaone_max_output_tokens if route.provider.restricted else self._output_room(),
@@ -506,7 +508,7 @@ class Runner:
 
         uses = r.tool_uses
         cut = r.stop_reason not in ("end_turn", "stop_sequence", "tool_use")
-        self.cp["cut"] = self.cp.get("cut", 0) + 1 if r.stop_reason == "max_tokens" else 0
+        self.cp["cuts"] = self.cp.get("cuts", 0) + (r.stop_reason == "max_tokens")
         if r.content:
             self.cp["messages"].append({"role": "assistant", "content": r.content})
         if uses:
@@ -530,9 +532,12 @@ class Runner:
         self._save()
 
     def _output_room(self) -> int:
-        """생각도 출력 한도에 들어간다. 처음부터 크게 잡지 않고, 답이 잘린 뒤에만 두 배씩 늘린다."""
+        """생각도 출력 한도에 들어간다. 처음부터 크게 잡지 않고, 답이 잘릴 때마다 두 배씩 늘린다.
+
+        늘린 것은 그 작업이 끝날 때까지 둔다. 도로 줄이면 비슷한 길이의 생각이 또 잘려 호출을 버린다.
+        """
         cfg = get_config()
-        steps = int(self.cp.get("cut", 0)) + (self.task.effort == "high")
+        steps = int(self.cp.get("cuts", 0)) + (self.task.effort == "high")
         return min(cfg.max_output_tokens << steps, max(cfg.max_output_tokens, cfg.max_output_tokens_retry))
 
     def _pick(self) -> Route:
@@ -636,6 +641,7 @@ class Runner:
 
         result: ToolResult | None = None
         parsed: Any = None
+        looked = self.host.looking if self.host else 0
         if block.get("_cut"):
             result = fail("TRUNCATED", "요청이 길어 잘렸습니다. 실행하지 않았습니다. 더 짧게 나눠 다시 요청하세요.")
         elif block.get("_broken"):
@@ -672,6 +678,8 @@ class Runner:
             except Exception as e:  # 실행 전 판정에서 난 오류. 실행 중 오류는 안에서 따로 다룬다
                 result = fail("TOOL_ERROR", f"도구를 준비하다 오류가 났습니다: {type(e).__name__}: {str(e)[:200]}")
         assert result is not None
+        if self.host:
+            self.cp["looked_ms"] = self.cp.get("looked_ms", 0) + self.host.looking - looked
         if tool and tool.capability == "gui" and result.image:  # 모델이 본 그림이 실제로 어떤 창이었는지 남긴다
             result.evidence += await desktop.seen(await self.runtime.desktop())
         self._record(block, tool, result)
@@ -841,7 +849,8 @@ class Runner:
             elif r.image is None:
                 content.append({"type": "text", "text": json.dumps(r.data) if r.data else "OK"})
         else:
-            body = json.dumps({"ok": r.ok, "error_code": r.error_code, **r.data}, ensure_ascii=False)
+            code = {"error_code": r.error_code} if r.error_code else {}
+            body = json.dumps({"ok": r.ok, **code, **r.data}, ensure_ascii=False)
             content.append({"type": "text", "text": redact(body)})
         if r.image:
             content.append(self._store_screen(base64.b64decode(r.image[0]), "png", r.image[1:]))

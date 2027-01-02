@@ -524,11 +524,21 @@ class KeyArgs(desktop.KeyArgs):
         return SYMBOLS.get(v.strip(), v)
 
 
+def _papers(place: Path) -> list[str]:
+    """그 프로그램의 자리에 있는 문서. 이름을 알면 탐색기를 열지 않고 바로 연다. 많으면 최근 것만."""
+    there = [p for p in place.glob("*.*") if p.suffix in (".hwpx", ".xlsx") and not p.name.startswith("~$")]
+    return [p.name for p in sorted(there, key=lambda p: p.stat().st_mtime, reverse=True)[:20]]
+
+
 async def _list_apps(_a: Any, c: ToolContext, d: Any) -> ToolResult:
     s = await d.state(c.turn)
     opened = {w["application"] for w in s["windows"]}
-    apps = [{"application": k, "about": a.about, "open": a.name in opened} for k, a in APPS.items()]
-    data = {"applications": apps, "windows": s["windows"], "test_folder": str(folder(c.task_id))}
+    root = folder(c.task_id)
+    apps = [  # 쓰임새는 desktop_launch_application 의 설명에 있다
+        {"application": k, "open": a.name in opened} | ({"documents": _papers(root / k)} if k in PAPERS else {})
+        for k, a in APPS.items()
+    ]
+    data = {"applications": apps, "windows": s["windows"], "test_folder": str(root)}
     return ToolResult(True, data, signature=f"apps:{s['signature']}")
 
 

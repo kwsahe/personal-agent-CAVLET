@@ -578,7 +578,7 @@ class Excel(Paper):
         d = self._dialog(hwnd, "색")
         if not (tab := self._part(d, "tab", "사용자 지정")).p["selected"]:
             self.ui.press(tab)
-            time.sleep(0.2)
+            self._wait(lambda: self.ui.again(tab).p["selected"], 0.3)
         # Alt+R, Alt+G 로 칸을 옮기면 다른 프로그램의 전역 단축키가 가로챌 수 있어(Gemini 앱에서 겪음) 칸을 누른다
         self.ui.press(self._part(d, "text", "16진수"))
         self._ask(hwnd, "색", Key("ctrl+a"), want)
@@ -662,8 +662,9 @@ class Excel(Paper):
         if spot.size == 1:
             spot = spot.grown(area.rows, area.columns)
         self._go(hwnd, book, there, [area])
+        before = win32.copied()
         self._keys(hwnd, "ctrl+c")
-        time.sleep(0.3)
+        self._wait(lambda: win32.copied() != before, 0.3)
         self._go(hwnd, book, here, [spot], keep=True)
         if what == "formats":
             self._keys(hwnd, "ctrl+alt+v")
@@ -698,18 +699,21 @@ class Excel(Paper):
             d = self._dialog(hwnd, "정렬")
             if (head := self._part(d, "check box", "내 데이터에 머리글")).p["checked"] == 1:
                 self.ui.press(head)
-                time.sleep(0.3)
+                self._wait(partial(self._unticked, head), 0.3)
             self._choose(d, 0, column - area.left, f"열 {letters(column)}")
             self._choose(d, 2, int(k["descending"]), "내림차순" if k["descending"] else "오름차순")
             self.ui.press(self._part(d, "button", "확인"))
             line = Area(area.top, column, area.bottom, column)
-            time.sleep(0.3)
+            self._left_front(d)
 
             def done(line: Area = line, down: bool = k["descending"]) -> bool:
                 return self._in_order(book.values(name, line), down)
 
             self._until(hwnd, done, 10, "NOT_SORTED", f"{k['column']}열로 정렬하지 못했습니다.")
         return {"sorted": area.address, "sheet": name, "rows": self._sample(book, name, area)}
+
+    def _unticked(self, box: Node) -> bool:
+        return bool(self.ui.again(box).p["checked"] != 1)
 
     @staticmethod
     def _in_order(column: list[list[xl.Value]], descending: bool) -> bool:
@@ -741,7 +745,7 @@ class Excel(Paper):
         at = Area.parse(f"{column}1").left
         self._go(hwnd, book, name, [Area(area.top, at, area.top, at)])
         self._in_menu(hwnd, "alt+down")
-        time.sleep(0.4)
+        self._wait(lambda: self._is_menu(win32.foreground()), 0.4)
         self._in_menu(hwnd, "e")
         self._type(hwnd, contains, menu=True)
         time.sleep(0.5)  # 목록이 걸러질 때까지
@@ -849,7 +853,7 @@ class Excel(Paper):
             self.ui.press(self._part(d, "button", "행/열 전환"))
         self.ui.press(self._part(d, "button", "범주 편집"))
         self._ask(hwnd, "축 레이블", self._where(source, [names]))
-        time.sleep(0.3)
+        self._wait(lambda: win32.foreground() == d, 0.3)
         self.ui.press(self._part(d, "button", "확인"))  # Enter 는 방금 누른 ‘범주 편집’을 다시 누른다
         tied = lambda: all(names in p[:-1] for p in parts())  # noqa: E731
         self._until(hwnd, tied, 5, "NOT_CHANGED", why)
