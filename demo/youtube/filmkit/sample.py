@@ -104,4 +104,5 @@ def load(source: dict[str, Any], base: Path) -> Material:
     a, b = (int(fields[f"{k}.total"]) for k in takes)
     fields["diff"] = f"{b - a:+}"
     stamp = hashlib.sha256(Path(__file__).read_bytes() + repr(source).encode()).hexdigest()
-    return Material(takes=takes, fields=fields, stamp=stamp, mark="레이아웃 테스트")
+    seen = lambda names: ["가릴 것이 없는 가상 기록" for _ in names]  # noqa: E731
+    return Material(takes=takes, fields=fields, stamp=stamp, mark="레이아웃 테스트", veils={"가상 기록": stamp}, check=seen)

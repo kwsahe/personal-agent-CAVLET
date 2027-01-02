@@ -106,6 +106,42 @@ def score_table(d: Row) -> R.Table:
     return head, body
 
 
+def clock(sec: float) -> str:
+    return f"{int(sec // 60)}분 {round(sec % 60)}초"
+
+
+def share(ok: float, every: float) -> str:
+    return f"{ok:g}/{every:g} ({ok / every:.1%})".replace(".0%", "%")
+
+
+def whole(d: Row) -> R.Table:
+    """본시험에서 모델마다 제가 한 과제 전부의 합계. 한 과제의 수가 다르면 모델끼리 견줄 수 없다."""
+    s = d["sets"]["E"]
+    cells: list[list[str]] = []
+    for m in s["models"]:
+        mine = [r for r in s["runs"] if r["model"] == m["id"] and r["state"] in ("통과", "실패")]
+        t, n = R.summary(mine), len(mine)
+        every = {k: R._sum(mine, k) for k in ("felt_s", "model_s", "ui_s")}
+        rest = None if None in every.values() else every["felt_s"] - every["model_s"] - every["ui_s"]  # type: ignore[operator]
+        each = R.NONE if t["cost_micro"] is None or not n else R.won(t["cost_micro"] / n)
+        win = "통과 없음" if not t["ok"] else R.NONE if t["cost_micro"] is None else R.won(t["cost_micro"] / t["ok"])
+        cells.append([
+            f"{len(xl_grade.TASKS)}개 중 {n}개", share(t["ok"], n) if n else "—",
+            share(t["core_ok"], t["core_all"]) if t["core_all"] else R.NONE,
+            *(R.NONE if v is None else clock(v) for v in (*every.values(), rest)),
+            R.num(t["calls"], "번"), R.num(t["tokens_sent"]), R.num(t["tokens_out"]), R.costs(t), each, win, R.num(t["healed"], "번"),
+            *(str(sum(r["cause"] == c for r in mine)) for c in (hangul.LIMIT, hangul.LONG, hangul.TIME)),
+        ])  # fmt: skip
+    rows = (
+        "마친 과제", "통과", "핵심 항목", "걸린 시간 합계", "모델의 답을 기다린 시간", "Excel을 움직인 시간", "그 밖의 시간", "API 호출", "보낸 입력 토큰", "출력 토큰", "비용",
+        "과제 하나의 평균 비용", "통과 하나에 든 비용", "막혔다가 스스로 고친 일", "호출 한도에 걸린 과제", "입력 길이 한도에 걸린 과제", "시간 제한에 걸린 과제",
+    )  # fmt: skip
+    return ["항목", *(m["label"] for m in s["models"])], [[name, *(c[i] for c in cells)] for i, name in enumerate(rows)]
+
+
+WHOLE = "모델마다 본시험에서 한 과제를 모두 더한 값입니다. 한 과제의 수가 다른 모델끼리는 이 표로 견주지 않습니다. 하지 않은 과제는 실패로 세지 않았습니다. ‘그 밖의 시간’은 준비와 저장 확인처럼 모델도 Excel도 아닌 시간입니다."
+
+
 def chain_table(d: Row) -> R.Table:
     return ["모델", "회차", "처음부터 잇달아 통과한 과제"], [[c["label"], f"{c['take']}회차", f"{c['of']}개 중 {c['steps']}개"] for c in d["chain"]]
 
@@ -174,10 +210,11 @@ def markdown(d: Row, level: str = "##") -> str:
             continue
         lines = [about, ""]
         if first == "E":
-            lines += [*R.md(score_table(d)), DESIGN, ""]
+            lines += [*R.md(score_table(d)), DESIGN, "", "**A. 모든 모델이 함께 한 과제로 견주기**", ""]
         if first == "F":
             lines += R.md(chain_table(d))
-        said.append((title, [*lines, R.few(s), "", *R.md(R.overall(s), "함께 마친 과제가 없습니다."), *R.md(R.by_case(s))]))
+        total = ["**B. 모델마다 한 과제 전부**", "", WHOLE, "", *R.md(whole(d))] if first == "E" else []
+        said.append((title, [*lines, R.few(s), "", *R.md(R.overall(s), "함께 마친 과제가 없습니다."), *total, *R.md(R.by_case(s))]))
     said += [("비용", [R.DRAFT, R.FREE, "", *R.md(R.spent(d))]), ("실패 원인", R.md(R.causes(d), "통과하지 못한 시험이 없습니다."))]
     said += [("스스로 고친 일", R.md(R.heals(d), "막혔다가 스스로 고친 일이 없습니다.")), ("시험 기록 전부", R.md(R.every(d)))]
     said += [(f"채점: {c['id']} {c['title']}", R.md(R.graded(s, c["id"]), "채점한 파일이 없습니다.")) for s in d["sets"].values() for c in s["cases"]]
@@ -231,6 +268,8 @@ def page(d: Row) -> str:
             body += f"<h3>과제마다의 결과</h3>{R.board(s)}<p>{e(R.few(s))}</p>{_charts(s)}"
             if s["together"]["models"]:
                 body += f"<h3>표로 보기</h3>{R.grid(R.overall(s))}"
+            if first == "E":
+                body += f"<h3>모델마다 한 과제 전부</h3><p>{e(WHOLE)}</p>{R.grid(whole(d))}"
             parts.append((name, body + f"<details><summary>과제와 모델마다의 평균</summary>{R.grid(R.by_case(s))}</details>"))
         parts += [("비용", f"<p>{e(R.DRAFT)}</p><p>{e(R.FREE)}</p>" + R.grid(R.spent(d)))]
         parts += [("통과하지 못한 까닭", R.grid(R.causes(d), "통과하지 못한 시험이 없습니다.")), ("막혔다가 스스로 고친 일", R.grid(R.heals(d), "막혔다가 스스로 고친 일이 없습니다."))]

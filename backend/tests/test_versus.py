@@ -144,6 +144,16 @@ def test_a_step_a_model_did_not_take_is_said_not_shown(show):
     assert sheet.shots[0].lost == {HAIKU: "이 단계를 하지 않았습니다"} and len(sheet.shots[0].runs) == 2
 
 
+def test_a_side_with_nothing_to_show_gives_its_room_to_the_others(kit, show, monkeypatch):
+    """보일 것이 없는 모델은 빈 칸 대신 까닭 한 줄로 적는다. 하나만 남으면 빈 칸을 그대로 둔다."""
+    s, sheet = show("race2")
+    seen = words(kit, monkeypatch, s, sheet)
+    assert "Claude Sonnet 5.6: 이 시험은 녹화하지 않았습니다" in seen and "Claude Sonnet 5.6" not in seen
+    s, sheet = show("race2", tamper=lambda m: m.takes.pop(f"{HAIKU}.K2"))
+    seen = words(kit, monkeypatch, s, sheet)
+    assert "Claude Sonnet 5.6" in seen and "Claude Haiku 5.5" in seen
+
+
 def test_a_race_with_no_film_at_all_is_refused(kit, show):
     with pytest.raises(kit.settings.Bad, match="녹화가 하나도 없습니다"):
         show("race1", tamper=lambda m: [m.takes.pop(k) for k in list(m.takes) if k.endswith("K1")])

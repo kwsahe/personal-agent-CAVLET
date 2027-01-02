@@ -8,6 +8,7 @@
 """
 
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -25,6 +26,7 @@ from PIL import Image, ImageChops  # noqa: E402
 from filmkit import board as B  # noqa: E402, N812
 from filmkit import make as M  # noqa: E402, N812
 from filmkit.settings import TARGETS, Bad, Show  # noqa: E402
+from filmkit.voice import picture  # noqa: E402
 
 Row = tuple[str, str, str]  # 결과(통과, 확인 필요, 미확인, 해당 없음), 항목, 본 것
 LOOK = 10  # 빈 화면과 멈춤을 볼 때 1초에 읽는 장 수
@@ -89,6 +91,8 @@ def quiet(p: Path, show: Show, shot: B.Shot, target: str) -> tuple[list[str], li
     """
     look = show.layouts[target]
     x, y, w, h = look.screen if shot.runs else look.body
+    if shot.component == "Scene3D":  # 화면을 꽉 채운다. 위아래의 글과 진행 막대만 뺀다
+        x, y, w, h = 0, round(look.size[1] * 0.13), look.size[0], round(look.size[1] * 0.58)
     wide = 480
     high = round(h * wide / w / 2) * 2
     start = shot.start / B.FPS
@@ -131,19 +135,74 @@ def leaks(texts: dict[str, str], look: dict[str, re.Pattern[str]]) -> list[str]:
     return [f"{name}: {what}" for name, s in texts.items() for what, rx in all_.items() if rx.search(s)]
 
 
+def eyes(show: Show, sheet: B.Sheet, look: dict[str, re.Pattern[str]]) -> tuple[int, list[dict]]:
+    """화면의 글자에서 개인정보를 찾는다. 장면의 조각마다 본 결과를 적어 두고, 새로 만든 조각만 다시 읽는다.
+
+    영상이 지금의 조각들을 이어 붙인 것이 아니면 앞서 본 결과를 믿지 않고 영상 전체를 읽는다.
+    """
+    p, files = M.names(show, sheet), M.pieces(show, sheet)
+    made = M._note(p.with_name(p.stem + "_조각.json"))
+    if made != {"film": hashlib.sha256(p.read_bytes()).hexdigest(), "pieces": [f.name for f in files]}:
+        return O.private(p, look)
+    words = hashlib.sha256(repr(sorted((k, r.pattern, r.flags) for k, r in look.items())).encode()).hexdigest()[:12]
+    where = show.store / "글자_확인.json"
+    book, key = M._note(where), lambda f: f"{f.stem}:{words}"
+    todo = [f for f in files if key(f) not in book and f.exists()]
+    with ThreadPoolExecutor(3) as pool:
+        for f, (n, hits) in zip(todo, pool.map(lambda f: O.private(f, look), todo), strict=True):
+            book[key(f)] = [n, [[h["at"], h["what"]] for h in hits]]
+            M._keep(where, book)  # 끊겨도 본 것까지는 남는다
+    seen = [(s, *book[key(f)]) for s, f in zip(sheet.shots, files, strict=True)]
+    hits = [{"video": p.name, "at": round(s.start / B.FPS + (at or 0), 3), "what": what} for s, _, hs in seen for at, what in hs]  # fmt: skip
+    return sum(n for _, n, _ in seen), hits
+
+
+def fresh(show: Show, sheet: B.Sheet) -> Row:
+    """지금의 결과와 설정으로 만든 영상인지. 그래프의 숫자만 바뀐 것도 조각의 지문이 달라서 안다."""
+    p, files = M.names(show, sheet), M.pieces(show, sheet)
+    made = M._note(p.with_name(p.stem + "_조각.json"))
+    old = [f.name for f in files if f.name not in made.get("pieces", [])]
+    if not old and made.get("film") != hashlib.sha256(p.read_bytes()).hexdigest():
+        old = ["영상 파일이 만든 뒤에 바뀌었습니다"]
+    return ok(not old), "지금의 결과로 만든 영상", f"낡은 장면: {', '.join(old)}" if old else f"장면 {len(files)}개가 모두 같음"
+
+
+def upload(show: Show, sheet: B.Sheet) -> list[Row]:
+    """올릴 완성본(final)이 방금 본 영상과 같은 화면이고, 자막이 지금의 해설과 같은지."""
+    if not (name := sheet.film.final):
+        return []
+    out = show.out / "final" / f"{name}.mp4"
+    if not out.exists():
+        return [("미확인", "올릴 완성본", "아직 내보내지 않았습니다. 해설을 얹으면 생깁니다.")]
+    rows = [(ok(picture(out) == picture(M.names(show, sheet))), "올릴 완성본의 화면", f"{out.name}, 검사한 영상과 견줌")]
+    if said := "".join(t for s in sheet.shots for _, _, t in s.lines):
+        srt = out.with_suffix(".srt")
+        told = re.sub(r"^\d+\n.*-->.*$", "", srt.read_text("utf-8"), flags=re.M) if srt.exists() else ""
+        bare = lambda s: re.sub(r"\s", "", s)  # noqa: E731
+        rows.append((ok(bare(told) == bare(said)), "올릴 자막과 지금의 해설", "글자를 모두 견줌"))
+    return rows
+
+
 def film(show: Show, sheet: B.Sheet, look: dict[str, re.Pattern[str]], ocr: bool = True) -> list[Row]:
     p = M.names(show, sheet)
     base = p.with_suffix("")
     side = {t: base.with_name(base.name + t) for t in (".srt", "_내레이션.md", "_타임라인.md", "_설명란.txt", "_편집표.json")}  # fmt: skip
+    words = B.srt(sheet, B.width(show, sheet))
+    if not words.strip():  # 해설이 없는 영상은 자막 파일을 만들지 않는다
+        side.pop(".srt")
     if lost := [q.name for q in (p, *side.values()) if not q.exists()]:
         raise Bad(f"아직 만들지 않은 파일이 있습니다: {', '.join(lost)}")
     texts = {t: q.read_text("utf-8") for t, q in side.items()}
     rows = spec(p, show, sheet)
     starts = {k: r.start for k, r in show.material.takes.items()}
-    now = texts[".srt"] == B.srt(sheet) and texts["_편집표.json"] == B.save(sheet, starts)
+    now = texts.get(".srt", words) == words and texts["_편집표.json"] == B.save(sheet, starts)
     rows.append(
         (ok(now), "지금 설정의 편집표로 만든 것", "같음" if now else "설정이 바뀌었습니다. 다시 만들어 주세요.")
     )
+    rows += [fresh(show, sheet), *upload(show, sheet)]
+    if show.material.unlike:
+        why = show.material.unlike()
+        rows.append((ok(not why), "공개한 보고서와 같은 결과", why or "같음"))
     if any(s.lines for s in sheet.shots):
         for name, good, seen in O.subtitles(side[".srt"], sheet.seconds):
             rows.append((ok(good), "자막" + name.split(":")[1], str(seen)))
@@ -158,7 +217,7 @@ def film(show: Show, sheet: B.Sheet, look: dict[str, re.Pattern[str]], ocr: bool
     bad = leaks(public, look)
     rows.append((ok(not bad), "설명란, 자막, 대본의 개인정보", ", ".join(bad) or "없음"))
     if ocr:
-        n, hits = O.private(p, look)
+        n, hits = eyes(show, sheet, look)
         rows.append(
             (
                 ok(not hits),
@@ -172,11 +231,11 @@ def film(show: Show, sheet: B.Sheet, look: dict[str, re.Pattern[str]], ocr: bool
 
 
 def masks(show: Show) -> Row:
-    f = show.out / "가림_확인.json"
-    d = json.loads(f.read_text("utf-8")) if f.exists() else {}
-    if d.get("stamp") != show.material.stamp:
-        return "미확인", "원본의 가림을 모든 프레임에서 확인", "지금의 원본과 가림 코드로는 아직 보지 않았습니다."
-    return "통과", "원본의 가림을 모든 프레임에서 확인", " / ".join(d["lines"]) or "가릴 것이 없는 자료"
+    what = "원본의 가림을 모든 프레임에서 확인"
+    if left := M.uncovered(show):
+        return "미확인", what, f"지금의 원본과 가림 코드로 아직 보지 않은 녹화가 {len(left)}개 있습니다."
+    d = M._note(M.masks(show))
+    return "통과", what, " / ".join(d[n]["line"] for n in show.material.veils) or "가릴 것이 없는 자료"
 
 
 def report(show: Show, sheet: B.Sheet, rows: list[Row]) -> str:

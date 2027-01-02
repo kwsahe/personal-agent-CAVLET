@@ -6,7 +6,7 @@
 
 import bisect
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Any, Protocol
 
 from PIL import Image
@@ -48,6 +48,14 @@ class Reader(Protocol):
     def close(self) -> None: ...
 
 
+def reading(rec: "Recording", times: list[float]) -> Reader:
+    """볼 시각을 아는 녹화를 연다. 건너뛰며 읽을 줄 아는 어댑터에는 미리 알려 준다."""
+    r = rec.open(times[0])
+    if only := getattr(r, "only", None):
+        only(times)
+    return r
+
+
 @dataclass
 class Recording:
     key: str
@@ -76,6 +84,12 @@ class Recording:
     veils: Callable[[float], list[Box]] = lambda t: []  # 개인정보라 가린 자리
     frozen: Callable[[float], bool] = lambda t: False  # 개인정보 때문에 직전 화면에 멈춰 둔 때
     open: Callable[[float], Reader] = lambda t: _missing()
+    seal: str = ""  # 녹화와, 그것을 읽고 가리는 코드의 지문. 적지 않으면 Material.stamp 를 쓴다
+
+    def looks(self) -> str:
+        """이 녹화를 보이는 장면의 그림을 바꿀 수 있는 모든 값. 장면의 지문에 들어간다."""
+        told = [(f.name, v) for f in fields(self) if not callable(v := getattr(self, f.name))]
+        return repr((told, [self.cost(t) for t in (self.end, *(a.at for a in self.actions))]))
 
     def state(self, t: float) -> str:
         if t >= self.end:
@@ -93,8 +107,9 @@ class Recording:
         """지금 하는 일. 판단하는 동안에는 없다."""
         return next((a for a in self.actions if a.at <= t < a.end), None)
 
-    def last_done(self, t: float) -> Action | None:
-        return next((a for a in reversed(self.actions) if a.at <= t), None)
+    def last_sent(self, t: float) -> Action | None:
+        """값을 보낸 마지막 일. 읽기처럼 보낸 값이 없는 일은 건너뛴다."""
+        return next((a for a in reversed(self.actions) if a.at <= t and a.args), None)
 
     def clicked(self, t: float, within: float) -> list[Click]:
         """바로 앞에 실제로 누른 것들. 오래된 것부터."""
@@ -152,6 +167,18 @@ class Score:
     whole: int = 0  # '몇 개 가운데 몇 개'인 지표면 전체의 수
 
 
+class Kept(dict[str, Any]):
+    """읽은 이름을 적어 두는 사전. 장면이 지문에 없는 자료를 읽는지 본다(make.watched)."""
+
+    def __init__(self, rows: dict[str, Any]) -> None:
+        super().__init__(rows)
+        self.read: set[str] = set()
+
+    def __getitem__(self, key: str) -> Any:
+        self.read.add(key)
+        return super().__getitem__(key)
+
+
 @dataclass
 class Versus:
     """모델마다의 실험 결과. 실제로 시험한 모델만 든다."""
@@ -172,11 +199,21 @@ class Material:
 
     takes: dict[str, Recording]
     fields: dict[str, str]  # 문구에 끼워 넣는 값. 모두 기록에서 읽는다
-    stamp: str  # 원본, 기록, 가림 코드가 하나라도 바뀌면 달라진다
+    stamp: str  # 제 지문(seal)이 없는 녹화가 대신 쓴다. 원본, 기록, 가림 코드가 하나라도 바뀌면 달라져야 한다
     grades: dict[str, tuple[int, int, list[str]]] = field(default_factory=dict)  # 저장된 파일을 따로 채점한 것
-    check: Callable[[], list[str]] = list  # 가림이 정말 되었는지 모든 프레임에서 본다
+    veils: dict[str, str] = field(default_factory=dict)  # 가림을 볼 녹화의 이름 → 지문. 지문이 그대로면 다시 보지 않는다
+    check: Callable[[list[str]], list[str]] = lambda names: []  # 그 녹화들의 모든 프레임에서 가림을 보고 한 줄씩 적는다
     versus: Versus | None = None  # 여러 모델을 견준 자료면 그 결과
+    unlike: Callable[[], str] | None = None  # 공개한 보고서의 값이 이 자료와 다르면 그 까닭. 같으면 빈 글
     mark: str = ""  # 비어 있지 않으면 모든 장면에 적는다. 가상 자료에 쓴다
+    papers: dict[str, list[list[str]]] = field(default_factory=dict)  # 이름 → 실제 파일에서 읽은 시트의 앞부분
+
+    def __post_init__(self) -> None:
+        for r in self.takes.values():
+            r.seal = r.seal or self.stamp
+        self.takes, self.grades = Kept(self.takes), Kept(self.grades)
+        if self.versus:
+            self.versus.metrics = Kept(self.versus.metrics)
 
 
 def _missing() -> Reader:

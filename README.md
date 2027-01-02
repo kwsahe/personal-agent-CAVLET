@@ -76,7 +76,7 @@ AI 모델 키가 없으면 **연습 모드**로 움직입니다. 연습 모드�
 
 세 모델이 모두 한 세 과제만 보면 통과는 0, 1, 3개입니다. 한 번씩뿐이라 늘 이렇다고 말할 수 없습니다. 조건이 하나 달랐던 점과 과제마다의 결과는 [결과 보고서](docs/EXCEL_BENCHMARK_REPORT.md)에, 과제마다 걸린 시간은 [기록](docs/PROGRESS.md#2027-01-02-excel-본시험-첫-회차)에 있습니다.
 
-지금까지 쓴 돈은 $0.580126입니다(앱 장부 기준. 첫 호출만 Console과 맞춰 봄). 자동 시험은 1,651개입니다. 2027-01-02에 창이 뜨는 시험과 가상 데스크톱 시험까지 모두 돌려 모두 통과했습니다([기록](docs/PROGRESS.md#마지막-전체-검사)).
+지금까지 쓴 돈은 $0.580126입니다(앱 장부 기준. 첫 호출만 Console과 맞춰 봄). 자동 시험은 1,682개입니다. 2027-01-02에 창이 뜨는 시험과 가상 데스크톱 시험까지 한 번씩 돌려 모두 통과했습니다([기록](docs/PROGRESS.md#마지막-전체-검사)).
 
 숫자를 읽을 때 구분할 것이 있습니다.
 
@@ -90,6 +90,9 @@ AI 모델 키가 없으면 **연습 모드**로 움직입니다. 연습 모드�
 
 **최근에 한 일**
 
+- 2027-01-02: 2편의 두 번째 판(v2) 세 편을 만들고 검사함. 엑셀 화면이 좌우로 튀던 것과 자막의 때를 고침. 사람이 끝까지 본 확인은 아직 없음. [검수](docs/YOUTUBE_EP02_FINAL_QA.md), [게시 자료](docs/YOUTUBE_EP02_UPLOAD_PACKAGE.md)
+- 2027-01-02: 2편을 만드는 데 10시간 49분이 걸린 까닭을 기록으로 재고, 영상 도구가 바뀐 장면만 다시 만들게 고침. 결과 숫자 하나를 바꾸면 33장면 가운데 4~6장면만 다시 만듦. 모델은 부르지 않음 ([원인 분석](docs/PHASE_5_4_PERFORMANCE_ANALYSIS.md), [재사용 구조](docs/FILMKIT3D_OPTIMIZATION.md))
+- 2027-01-02: 그 녹화와 결과로 유튜브 2편(본편, 쇼츠, 포트폴리오)을 만듦. 3D 설명 장면을 이 PC의 Blender로 그리고, 숫자는 시험 결과 파일에서만 읽음. 새 시험이나 모델 호출은 하지 않음. 해설은 사용자의 목소리를 본뜬 AI 음성. 사람이 끝까지 보고 듣는 확인은 아직이고 올리지 않음 ([안내](docs/YOUTUBE_EP02_GUIDE.md), [검수 기록](docs/YOUTUBE_EP02_QA.md), [3D 도구](docs/FILMKIT_3D.md))
 - 2027-01-02: 이 PC의 Excel로 K-EXAONE, Haiku 5.5, Sonnet 5.6에게 같은 매출 업무를 실제로 맡기고 화면을 녹화함. Sonnet은 하루 한도 때문에 여덟 과제 가운데 셋까지. 첫 시험에서 나온 도구의 문제 일곱 가지를 고침 ([결과](docs/EXCEL_BENCHMARK_REPORT.md), [걸린 시간과 고친 것](docs/PROGRESS.md#2027-01-02-excel-본시험-첫-회차))
 - 2027-01-01: Excel 비교 시험 도중 화면이 잠기면 모델의 실패로 적히던 것을 고침. 이제 멈춰서 기다리고, 이어 주지 않으면 무효로 적음. 창을 띄우는 자동 시험은 사용자가 PC를 쓰는 동안에는 창을 띄우지 않음. 실제 모델은 아직 부르지 않았음 ([기록](docs/PROGRESS.md#2027-01-01-엑사원-시험을-준비하며-나온-것))
 - 2026-12-31: Excel 비교의 채점기를 다시 검토해 고침. 달과 금액이 어긋난 차트, 답을 직접 적은 칸, 조건이 맞지 않는 색을 맞았다고 하던 것을 바로잡음. 입력을 바꿔 다시 셈하고 화면에 보이는 색으로 판단함. 성적마다 채점기의 판을 적어 다른 기준의 성적이 섞이지 않게 함. 실제 모델은 부르지 않음 ([기록](docs/PROGRESS.md#2026-12-31-excel-자동-채점을-다시-검토하며-나온-것), [채점 기준](docs/EXCEL_BENCHMARK.md#채점))
@@ -129,9 +132,10 @@ AI 모델 키가 없으면 **연습 모드**로 움직입니다. 연습 모드�
 1. 해설을 얹은 한글 시연 영상(v2)을 사람이 끝까지 보고 듣고 올리기 ([볼 것](docs/YOUTUBE_DEMO_GUIDE.md#공개하기-전에-사람이-볼-것))
 2. 실제 키보드로 `Ctrl+Alt+F10`을 눌러 비상 정지 확인하기
 3. Haiku와 Sonnet 시험에 든 돈이 Claude Console과 같은지 맞춰 보기 ([볼 값](docs/CLAUDE_LIVE_REPORT.md#excel-비교-시험))
-4. Sonnet 5.6의 남은 Excel 과제 다섯 개를 이어서 하고([방법](docs/PHASE_5_4_HANDOFF.md#sonnet의-남은-다섯-과제)), 녹화로 유튜브 2편 만들기
-5. Sonnet 5.6으로 가상 데스크톱 비교 시험 돌리기 (개발 시험은 모두 합쳐 $5까지)
-6. 예약 실행과 이메일·일정을 어디까지 만들지 정하기
+4. 유튜브 2편(v2)을 사람이 끝까지 보고 듣고 올리기 ([볼 것](docs/YOUTUBE_EP02_FINAL_QA.md#사람이-할-일))
+5. Sonnet 5.6의 남은 Excel 과제 다섯 개를 이어서 하기([방법](docs/PHASE_5_4_HANDOFF.md#sonnet의-남은-다섯-과제)). 결과가 바뀌면 2편도 다시 만들어야 함
+6. Sonnet 5.6으로 가상 데스크톱 비교 시험 돌리기 (개발 시험은 모두 합쳐 $5까지)
+7. 예약 실행과 이메일·일정을 어디까지 만들지 정하기
 
 실패한 시험과 고친 문제까지 모두 적은 기록은 [PROGRESS.md](docs/PROGRESS.md)에 있습니다.
 
@@ -303,5 +307,5 @@ powershell -ExecutionPolicy Bypass -File scripts\check.ps1
 - [모델 비교 시험](docs/MODEL_BENCHMARK.md), [모델 고르기 제안](docs/MODEL_ROUTING_PROPOSAL.md), [Claude 5.6으로 옮기기](docs/CLAUDE_5_6_MIGRATION.md)
 - [이 PC의 프로그램을 AI가 다루기](docs/WINDOWS_COMPUTER_USE.md), [완료 보고서](docs/WINDOWS_NATIVE_REPORT.md)
 - [Excel 다루기](docs/EXCEL_COMPUTER_USE.md), [Excel로 하는 모델 비교](docs/EXCEL_BENCHMARK.md), [돌리는 방법](docs/EXCEL_LOCAL_RUNBOOK.md)
-- [시연 영상 만들기](demo/youtube/templates/README.md), [영상 안내](docs/YOUTUBE_DEMO_GUIDE.md)
+- [시연 영상 만들기](demo/youtube/templates/README.md), [영상 안내](docs/YOUTUBE_DEMO_GUIDE.md), [유튜브 2편 안내](docs/YOUTUBE_EP02_GUIDE.md), [3D 장면](docs/FILMKIT_3D.md)
 - [개발 지시서](Personal_Agent_개발지시서_v0.2.md), [코드를 고치는 에이전트를 위한 규칙](AGENTS.md)

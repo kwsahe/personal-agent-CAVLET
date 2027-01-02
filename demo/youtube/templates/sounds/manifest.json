@@ -1,0 +1,94 @@
+{
+ "theme": null,
+ "format": "wav",
+ "formats": [
+  "wav"
+ ],
+ "sounds": [
+  {
+   "name": "change",
+   "file": "change.wav",
+   "files": [
+    "change.wav"
+   ],
+   "sound": "whoosh/sweep",
+   "dur_s": 0.422,
+   "lufs_max": -15.4,
+   "loop": false,
+   "ok": true,
+   "member": {
+    "n": 1,
+    "of": 1,
+    "recording": "recording 1 of 1"
+   }
+  },
+  {
+   "name": "click",
+   "file": "click.wav",
+   "files": [
+    "click.wav"
+   ],
+   "sound": "click/cursor",
+   "dur_s": 0.131,
+   "lufs_max": -21.8,
+   "loop": false,
+   "ok": true,
+   "member": {
+    "n": 1,
+    "of": 1,
+    "recording": "recording 1 of 1"
+   }
+  },
+  {
+   "name": "appear",
+   "file": "appear.wav",
+   "files": [
+    "appear.wav"
+   ],
+   "sound": "thump/door",
+   "dur_s": 0.205,
+   "lufs_max": -23.5,
+   "loop": false,
+   "ok": true,
+   "member": {
+    "n": 1,
+    "of": 2,
+    "recording": "recording 1 of 2"
+   }
+  },
+  {
+   "name": "result",
+   "file": "result.wav",
+   "files": [
+    "result.wav"
+   ],
+   "sound": "tick/key",
+   "dur_s": 0.07,
+   "lufs_max": -20.4,
+   "loop": false,
+   "ok": true,
+   "member": {
+    "n": 1,
+    "of": 2,
+    "recording": "recording 1 of 2"
+   }
+  },
+  {
+   "name": "logo",
+   "file": "logo.wav",
+   "files": [
+    "logo.wav"
+   ],
+   "sound": "logo/bag",
+   "dur_s": 0.501,
+   "lufs_max": -21.2,
+   "loop": false,
+   "ok": true,
+   "member": {
+    "n": 1,
+    "of": 1,
+    "recording": "recording 1 of 1"
+   }
+  }
+ ]
+}

@@ -8,14 +8,17 @@
 
 import re
 from collections.abc import Iterator
+from itertools import groupby, islice
 from typing import Any
 
 from PIL import Image, ImageDraw
 
 from .board import FPS, Run, Sheet, Shot
 from .pen import Pen, biggest, ease, mix
-from .record import STATES, Action, Grid, Reader, Recording, changed, find_table
+from .record import STATES, Action, Grid, Reader, Recording, changed, find_table, reading
 from .settings import Bad, RowTag, Show, View
+
+BLINK = 1.5  # 영상에서 이보다 짧게 떴다 사라지는 작은 창은 카메라가 따라가지 않는다(초)
 
 # ── 덧그림 ───────────────────────────────────────────────────
 
@@ -93,11 +96,12 @@ class CursorHighlight:
     REST = 0.9  # 멈춘 뒤 이만큼 남아 있는다(영상의 초)
 
     @classmethod
-    def draw(cls, pen: Pen, im: Image.Image, rec: Recording, t: float, speed: float, place: Any, k: float) -> None:
+    def draw(cls, pen: Pen, im: Image.Image, rec: Recording, t: float, speed: float, place: Any, k: float, later: float = 0.0) -> None:  # fmt: skip
+        """later 는 녹화가 끝나 화면이 멈춘 뒤 지난 시간(영상의 초)."""
         here = rec.cursor(t)
-        if not here:
+        if not here or later >= cls.REST:
             return
-        still = next((n * 0.1 for n in range(1, 10) if rec.cursor(t - n * 0.1 * speed) != here), cls.REST)
+        still = later + next((n * 0.1 for n in range(1, 10) if rec.cursor(t - n * 0.1 * speed) != here), cls.REST)
         if still >= cls.REST and not rec.clicked(t, cls.REST * speed):
             return
         r = max(22, min(48, round(26 * k)))  # 크게 확대해도 글자를 덮지 않게 한다
@@ -105,13 +109,25 @@ class CursorHighlight:
         pen.put(im, pen.disc(r, pen.c.accent, alpha=0.34), (x - r, y - r), min(1.0, (cls.REST - still) / 0.3 + 0.2))
 
 
+class CaretHighlight:
+    """글자를 넣고 있는 자리. 기록된 글자 커서 바로 앞의 글자에 밑줄을 긋는다."""
+
+    @staticmethod
+    def draw(pen: Pen, im: Image.Image, rec: Recording, t: float, place: Any, k: float) -> None:
+        act, at = rec.doing(t), rec.caret(t)
+        if not at or not act or act.state != "TYPING":
+            return
+        (x, y), long = place(at[0], at[1] + at[2]), at[2] * 2.6 * k
+        pen.put(im, pen.shape(round(long), max(5, round(4 * k)), 3, pen.c.accent), (x - long, y - 2 * k))
+
+
 class ClickRipple:
     """실제로 누른 자리에서 퍼지는 파동과, 누른 단추의 테두리."""
 
     @staticmethod
-    def draw(pen: Pen, im: Image.Image, rec: Recording, t: float, speed: float, place: Any, k: float) -> None:
+    def draw(pen: Pen, im: Image.Image, rec: Recording, t: float, speed: float, place: Any, k: float, later: float = 0.0) -> None:  # fmt: skip
         life = pen.theme.motion.ripple
-        shown = rec.clicked(t + 0.08 * speed, (life + 0.08) * speed)
+        shown = rec.clicked(t + 0.08 * speed, (life + 0.08) * speed) if later <= life else []
         shown = [c for c in shown if not rec.frozen(c.at)]
         if not shown:
             return
@@ -122,7 +138,7 @@ class ClickRipple:
             x, y = place(c.x, c.y)
             pen.put(im, pen.shape(bw, bh, max(6, round(6 * k)), pen.c.accent, pen.c.accent, max(3, round(2 * k)), 0.2), (x - bw / 2, y - bh / 2))  # fmt: skip
         for c in shown[-2:]:
-            age = (t - c.at) / speed / life
+            age = ((t - c.at) / speed + later) / life
             if 0 <= age <= 1:
                 r = round((12 + 46 * ease(age)) * max(1.0, k * 0.8))
                 x, y = place(c.x, c.y)
@@ -177,6 +193,8 @@ class FocusZoom:
             return x + w / 2, y - 6 + wide / ratio / 2, wide
         if view.aim == "caret" and (c := rec.typing(t)) and w > sw * 0.6:
             wide, mid = view.width or 1000, x + w / 2
+            if not rec.page:  # 표에는 가운데가 없다. 쓰는 칸이 왼쪽에 오게 둔다
+                return c[0] + wide * 0.2, c[1], wide
             # 넓게 볼 때는 문서 가운데를 지키고, 좁게 볼 때만 글 쓰는 자리를 따라간다
             return (mid if abs(c[0] - mid) < wide * 0.5 else c[0]), self._inside(rec, c[1], wide / ratio), wide
         return x + w / 2, y + h / 2, view.width or max(w * 1.05, h * ratio * 1.05)
@@ -188,7 +206,26 @@ class FocusZoom:
             return y
         return min(max(y, rec.page[1] + high / 2), rec.page[1] + rec.page[3] - high / 2)
 
+    def _steady(self) -> list[float]:
+        """프레임마다 카메라가 기준으로 삼을 때. 잠깐 떴다 사라지는 작은 창은 없던 것으로 친다. 따라가면 화면이 튄다."""
+        frames = [(r.take, r.at(i)) for r in self.shot.runs for i in range(r.frames)]
+
+        def kind(n: int) -> tuple[str, str, bool] | None:
+            take, t = frames[n]
+            front = self.takes[take].window(t)
+            return (take, front[0], front[1][2] <= self.takes[take].size[0] * 0.6) if front else None
+
+        kinds, out, n = [kind(i) for i in range(len(frames))], [t for _, t in frames], 0
+        for k, group in groupby(kinds):
+            many = len(list(group))
+            if k and k[2] and many < BLINK * FPS:
+                same = (i for i in (*range(n - 1, -1, -1), *range(n + many, len(frames))) if kinds[i] == (*k[:2], False))
+                out[n : n + many] = [frames[i][1] for i in islice(same, 1)] * many or out[n : n + many]
+            n += many
+        return out
+
     def _path(self) -> Any:
+        steady = iter(self._steady())
         ratio = self.size[0] / self.size[1]
         x = y = w = 0.0
         before, held, first, app = "", False, True, ""
@@ -201,7 +238,7 @@ class FocusZoom:
             base = 0 if getattr(self.shot.spec, "clips", None) else sum(r.frames for r in self.shot.runs[:n])
             fresh = first or run.take != before or bool(getattr(self.shot.spec, "clips", None))
             for i in range(run.frames):
-                t, sec = run.at(i), (base + i) / FPS
+                t, sec, calm = run.at(i), (base + i) / FPS, next(steady)
                 front = rec.window(t)
                 if front and front[0] != app:  # 다른 창이 앞에 왔다. 화면이 통째로 바뀌므로 카메라도 바로 옮긴다
                     held, app = held or bool(app), front[0]
@@ -215,7 +252,7 @@ class FocusZoom:
                     view = [v for v in views if v.at <= sec + 1e-6][-1:] or views[:1]
                     fresh = fresh or (view[0].cut and view[0] is not shown)
                     shown = view[0]
-                    if got := self.aim(view[0], rec, t):
+                    if got := self.aim(view[0], rec, t if view[0].aim == "cursor" else calm):
                         tx, ty, tw = got
                         tw = min(tw / self.clear, sw, sh * ratio)
                         tx += tw * (1 - self.clear) / 2
@@ -223,16 +260,38 @@ class FocusZoom:
                             x, y, w, fresh, held = tx, ty, tw, False, False
                         else:
                             w += (tw - w) * self.pull
-                            x += (tx - x) * self.pull
+                            if view[0].aim != "caret" or rec.page or abs(tx - x) > w * 0.3:  # 표에서는 옆 칸으로 갈 때마다 흔들지 않는다
+                                x += (tx - x) * self.pull
                             if view[0].aim != "caret" or abs(ty - y) > w / ratio * 0.16 or abs(tw - w) > 8:
                                 y += (ty - y) * self.pull
                     elif first:
                         x, y, w, fresh = sw / 2, sh / 2, min(sw, sh * ratio), False
                 first = False
                 h = w / ratio
-                left, top = min(max(x - w / 2, 0), sw - w), min(max(y - h / 2, 0), sh - h)
-                yield left, top, left + w, top + h
+                # 원본을 통째로 담을 때는 소수점 끝자리 때문에 원본보다 아주 조금 커질 수 있다
+                left, top = max(min(x - w / 2, sw - w), 0), max(min(y - h / 2, sh - h), 0)
+                yield left, top, min(left + w, sw), min(top + h, sh)
             before = run.take
+
+
+def laid(text: str, f: Any, room: float, most: int) -> list[str]:
+    """글자 단위로 줄을 나눈다. 수식은 어절이 없다. 줄이 넘치면 들어가는 만큼만 두고 줄임표로 끝낸다."""
+    wide = lambda s: sum(map(f.getlength, s))  # noqa: E731
+    out: list[str] = []
+    for part in text.split("\n"):
+        line = ""
+        for word in re.findall(r"\d+\D?|.", part):  # 숫자의 한가운데서는 줄을 나누지 않는다
+            if line and wide(line) + f.getlength(word) > room:
+                out.append(line)
+                line = ""
+            line += word
+        out.append(line)
+        if len(out) > most:
+            last = out[most - 1]
+            while last and wide(last + "…") > room:
+                last = last[:-1]
+            return [*out[: most - 1], last + "…"]
+    return out
 
 
 def grid_at(shot: Shot, t: float) -> Grid | None:
@@ -278,7 +337,7 @@ class Stage:
         if look.badge:
             x += self.pen.chip(im, x, y, self.show.theme.badge, look.size * 0.86, c.text, c.badge) + 18
         x += self.pen.text(im, (x, y), e.project, look.size, 800) + 14
-        self.pen.text(im, (x, y), e.brand, look.size, 500, c.muted)
+        self.named = x + self.pen.text(im, (x, y), e.brand, look.size, 500, c.muted)  # 이름이 끝나는 곳. 모델의 이름은 그 뒤에 적는다
 
     def canvas(self, i: int) -> Image.Image:
         """장면의 내용이 없는 바탕. 바뀌는 사이에 글이 여기로 사라졌다가 나타난다."""
@@ -323,6 +382,19 @@ class Footage(Stage):
         self.focus = FocusZoom(self.show, self.shot, (w, h), clear) if self.shot.runs else None
         self.reader: Reader | None = None
         self.on: tuple[str, float] = ("", 0)
+        if self.titled and self.shot.runs:
+            self.who(self.shot.runs[0].take)
+
+    def who(self, take: str) -> None:
+        """여러 모델을 견주는 영상이면 지금 보는 것이 누구의 화면인지 늘 적어 둔다."""
+        v, mine = self.show.material.versus, self.takes[take].key.rsplit(".", 1)[0]
+        if not v or self.pen.layout.tall:  # ponytail: 세로 영상은 나란히 놓는 장면만 쓰고, 그 장면은 칸마다 이름을 적는다
+            return
+        x, y = self.named + 56, self.pen.layout.brand.at[1] + 20
+        for r in v.rivals:
+            if r.id == mine:
+                self.pen.put(self.base, self.pen.disc(11, r.color, "#ffffff", 2), (x, y - 11))
+                self.pen.text(self.base, (x + 34, y), r.name, 34, 800)
 
     def screen_box(self) -> tuple[int, int, int, int]:
         return self.pen.layout.screen
@@ -346,11 +418,12 @@ class Footage(Stage):
         name, at = self.on
         if not self.reader or name != take or t < at or t - at > 4:
             self.close()
-            self.reader = self.takes[take].open(t)
+            ahead = [x for r in self.shot.runs if r.take == take for x in map(r.at, range(r.frames)) if x >= t]
+            self.reader = reading(self.takes[take], [t, *ahead])
         self.on = (take, t)
         return self.reader.at(t)
 
-    def picture(self, i: int) -> Image.Image:
+    def picture(self, i: int, later: float = 0.0) -> Image.Image:
         run, t = self.run_at(i)
         rec, (w, h) = self.takes[run.take], self.area[2:]
         rect = self.focus.rects[i]
@@ -366,8 +439,10 @@ class Footage(Stage):
             if run.kind == "hold" and (tags := getattr(self.spec, "tags", [])):
                 self.tagged(out, t, tags, (t - run.a), place, k)
             self.veiled(out, rec, t, rect, k)
-            CursorHighlight.draw(self.pen, out, rec, t, run.speed, place, k)
-            ClickRipple.draw(self.pen, out, rec, t, run.speed, place, k)
+            if self.show.material.versus:
+                CaretHighlight.draw(self.pen, out, rec, t, place, k)
+            CursorHighlight.draw(self.pen, out, rec, t, run.speed, place, k, later)
+            ClickRipple.draw(self.pen, out, rec, t, run.speed, place, k, later)
         return out
 
     def cells(self, out: Image.Image, t: float, place: Any, k: float) -> None:
@@ -457,6 +532,12 @@ class Footage(Stage):
             right -= self.pen.text(im, (right, mid), label, 26, 500, c.muted, "rm") + 28
 
 
+def steady(pen: Pen, costs: set[str], room: float) -> int:
+    """작업하는 동안 나온 비용이 모두 들어가는 크기. 끝의 0 은 적지 않으므로 마지막 비용이 가장 길지는 않다."""
+    sizes = (32, 30, 28, 26, 24)
+    return next((z for z in sizes if all(pen.font(z, 800).getlength(s) <= room for s in costs)), sizes[-1])
+
+
 class ScreenDemo(Footage):
     def setup(self) -> None:
         super().setup()
@@ -464,7 +545,14 @@ class ScreenDemo(Footage):
 
     def screen_box(self) -> tuple[int, int, int, int]:
         x, y, w, h = self.pen.layout.screen
-        return (x, y, round(w * 0.59), h) if self.spec.aside else (x, y, w, h)
+        if self.aside and self.pen.layout.tall:
+            return x, y, w, h - 264
+        return (x, y, round(w * 0.59), h) if self.aside else (x, y, w, h)
+
+    @property
+    def aside(self) -> str:
+        """보낸 값을 크게 적는 옆 칸의 제목. 고른 도구를 적는 칸이 따로 있는 편에서는 그 칸에 적는다."""
+        return "" if self.pen.layout.side else self.spec.aside
 
     def side_panel(self) -> Image.Image:
         """옆 칸의 바뀌지 않는 부분. 이 장면에서 실제로 쓰인 기술."""
@@ -490,18 +578,29 @@ class ScreenDemo(Footage):
         run, t = self.run_at(i)
         if self.panel:
             self.side(im, self.takes[run.take], t)
-        if self.spec.aside:
+        if self.aside:
             self.beside(im, self.takes[run.take], t)
 
     def beside(self, im: Image.Image, rec: Recording, t: float) -> None:
-        """모델이 보낸 값을 옆에 크게. 이미 누른 글자까지 강조색이 된다."""
+        """모델이 보낸 값을 옆에(세로 영상은 아래에) 크게. 이미 누른 글자까지 강조색이 된다."""
         pen, c, (x, y, w, h) = self.pen, self.pen.c, self.area
-        left, wide = x + w + 24, self.pen.layout.screen[2] - w - 24
-        pen.put(im, pen.shape(wide, h, pen.theme.frame.radius, c.panel, c.line, 2), (left, y))
-        pen.text(im, (left + 48, y + 76), self.spec.aside, 36, 700)
-        act = rec.doing(t) or (rec.last_done(t) if rec.state(t) != "COMPLETED" else None)
+        act = rec.last_sent(t) if rec.state(t) != "COMPLETED" else None
         run, _ = self.run_at(0)
-        if not act or (run.kind == "plan" and act.at < self.shot.runs[1].a - 0.01):
+        if run.kind == "plan" and act and act.at < self.shot.runs[1].a - 0.01:
+            act = None
+        if pen.layout.tall:
+            top = y + h + 24
+            pen.put(im, pen.shape(w, 240, pen.theme.frame.radius, c.panel, c.line, 2), (x, top))
+            pen.text(im, (x + 32, top + 38), self.aside, 30, 500, c.muted)
+            if act:
+                self.typed(im, (x + 32, top + 92), act, t, 40, w - 64, 3)
+            else:
+                pen.text(im, (x + 32, top + 110), "아직 정하는 중", 44, 500, c.muted)
+            return
+        left, wide = x + w + 24, pen.layout.screen[2] - w - 24
+        pen.put(im, pen.shape(wide, h, pen.theme.frame.radius, c.panel, c.line, 2), (left, y))
+        pen.text(im, (left + 48, y + 76), self.aside, 36, 700)
+        if not act:
             pen.text(im, (left + 48, y + 160), "아직 정하는 중", 48, 500, c.muted)
             return
         n = self.typed(im, (left + 48, y + 168), act, t, 62, wide - 96, 6)
@@ -509,25 +608,17 @@ class ScreenDemo(Footage):
             pen.text(im, (left + 48, y + 168 + n * 84 + 12), "노란 글자까지 단추를 눌렀습니다", 30, 500, c.muted)
 
     def typed(self, im: Image.Image, at: tuple[float, float], act: Action, t: float, size: int, room: float, most: int, color: str = "") -> int:  # fmt: skip
-        """글자 단위로 줄을 나눠 적는다. 수식은 어절이 없다."""
+        """보낸 값을 한 글자씩 적는다. 이미 누른 글자는 강조색이다."""
         pen, f = self.pen, self.pen.font(size, 700)
         done = sum(p <= t for p in act.pressed)
-        step, i, line = round(size * 1.35), 0, 0
-        x, y = at
-        d = ImageDraw.Draw(im)
-        for part in act.args.split("\n"):
-            words = re.findall(r"\d+\D?|.", part)  # 숫자의 한가운데서는 줄을 나누지 않는다
-            for ch, first in ((ch, not n and f.getlength(word)) for word in words for n, ch in enumerate(word)):
-                w = f.getlength(ch)
-                if x > at[0] and x + (first or w) > at[0] + room:
-                    x, line = at[0], line + 1
-                if line >= most:
-                    raise Bad(f"{self.shot.id}: 모델이 보낸 값이 너무 길어 옆 칸에 다 들어가지 않습니다.")
+        d, i, lines = ImageDraw.Draw(im), 0, laid(act.args, f, room, most)
+        for n, line in enumerate(lines):
+            x, y = at[0], at[1] + n * round(size * 1.35)
+            for ch in line:
                 lit = act.pressed and i < done
-                d.text((x, y + line * step), ch, font=f, fill=pen.c.accent if lit else color or pen.c.text, anchor="lm")
-                x, i = x + w, i + (not ch.isspace())
-            x, line = at[0], line + 1
-        return line
+                d.text((x, y), ch, font=f, fill=pen.c.accent if lit else color or pen.c.text, anchor="lm")
+                x, i = x + f.getlength(ch), i + (not ch.isspace())
+        return len(lines)
 
     def side(self, im: Image.Image, rec: Recording, t: float) -> None:
         x, y, w, h = self.pen.layout.side
@@ -540,13 +631,14 @@ class ScreenDemo(Footage):
         else:
             pen.text(im, (x + 28, y + 96), STATES.get(rec.state(t), ""), 32, 700, c.planning)
         at = x + 28
+        size = steady(pen, {rec.cost(s) for s in (rec.end, *(a.at for a in rec.actions))}, w - 28 * 2 - 304)
         for label, value in (
             ("요청 뒤", rec.elapsed(t)),
             ("모델 호출", f"{rec.called(t)}번"),
             ("API 비용", rec.cost(t)),
         ):
             pen.text(im, (at, y + h - 84), label, 24, 500, c.muted)
-            pen.text(im, (at, y + h - 46), value, 32, 800)
+            pen.text(im, (at, y + h - 46), value, size, 800, room=x + w - 28 - at)
             at += 152
 
 
@@ -1033,7 +1125,7 @@ COMPONENTS: dict[str, type[Stage]] = {
 
 
 def stage(pen: Pen, show: Show, sheet: Sheet, shot: Shot, blank: bool = False) -> Stage:
-    from . import versus  # noqa: F401, PLC0415  모델을 견주는 장면. 이 파일의 것을 쓰므로 여기서 부른다
+    from . import space, versus  # noqa: F401, PLC0415  3D 장면과 모델을 견주는 장면. 이 파일의 것을 쓰므로 여기서 부른다
 
     try:
         return COMPONENTS[shot.component](pen, show, sheet, shot, blank)
