@@ -247,6 +247,8 @@ def spoken(micro: float | None) -> str:
     if micro is None:
         return "재지 못했습니다"
     cents = micro / 1e4
+    if (whole := round(cents)) >= 100:
+        return f"약 {whole // 100}달러" + (f" {whole % 100}센트" if whole % 100 else "")
     return "0달러" if not micro else f"약 {cents:.0f}센트" if cents >= 2 else f"약 {cents:.1f}센트"
 
 

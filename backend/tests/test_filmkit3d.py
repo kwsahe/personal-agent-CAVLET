@@ -233,6 +233,14 @@ def test_practice_runs_never_become_a_film(kit, tmp_path):
         kit.duel.load({"folder": ".", "results": "r.json", "files": ".", "sheets": {}}, tmp_path)
 
 
+@pytest.mark.parametrize(
+    "micro,said",
+    [(0, "0달러"), (6_000, "약 0.6센트"), (76_938, "약 8센트"), (1_126_000, "약 1달러 13센트"), (999_600, "약 1달러")],
+)
+def test_money_is_read_aloud_the_way_people_say_it(kit, micro, said):
+    assert kit.duel.spoken(micro) == said
+
+
 @pytest.mark.parametrize("name,tail", [("excel_ai_battle", ""), ("excel_ai_battle_v2", "_v2")])
 def test_the_second_episode_keeps_to_the_rules(kit, name, tail):
     """실제 에피소드의 설정. 녹화가 없는 PC 에서도 볼 수 있는 것만 본다."""
