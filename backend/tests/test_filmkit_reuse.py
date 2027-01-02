@@ -144,7 +144,14 @@ def test_a_long_sentence_becomes_short_captions(kit):  # noqa: F811
     assert kit.board.captions(10.0, 20.0, said, 22, [near + 0.3])[0][1] == near + 0.3  # 쉬는 곳에 맞춘다
     assert kit.board.captions(0, 2, "짧은 문장입니다.", 22) == [(0, 2, "짧은 문장입니다.")]
     said = "Claude Haiku는 3개, Claude Sonnet은 3개만 시험했습니다."
-    assert [t for _, _, t in kit.board.captions(0, 6, said, 15)] == ["Claude Haiku는\n3개,", "Claude Sonnet은\n3개만 시험했습니다."]
+    assert [t for _, _, t in kit.board.captions(0, 6, said, 15)] == [
+        "Claude Haiku는\n3개,",
+        "Claude Sonnet은\n3개만 시험했습니다.",
+    ]
+    spoken = lambda t: t.replace("56분", "오십육 분").replace("13분", "십삼 분")  # noqa: E731
+    said = "걸린 시간은 엑사원이 약 56분, Claude Haiku가 약 13분입니다."
+    early, right = (kit.board.captions(0, 6, said, 15, (), f)[0][1] for f in (str, spoken))
+    assert right > early  # 숫자는 눈으로 보는 것보다 길게 읽는다
 
 
 # ── 가림 검사 ──

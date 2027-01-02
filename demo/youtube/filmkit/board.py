@@ -6,7 +6,7 @@
 
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from functools import lru_cache
 from operator import itemgetter
@@ -316,15 +316,15 @@ def _parts(words: list[str], many: int) -> list[list[str]]:
     return [words[: best[1]], *_parts(words[best[1] :], many - 1)]
 
 
-def captions(a: float, b: float, text: str, wide: int, rests: Iterable[float] = ()) -> list[tuple[float, float, str]]:
-    """한 문장을 두 줄이 넘지 않는 자막으로 나눈다. 나누는 때는 글자 수로 어림하고, 가까이에 말이 쉬는 곳(rests)이 있으면 맞춘다."""
+def captions(a: float, b: float, text: str, wide: int, rests: Iterable[float] = (), say: Callable[[str], str] = str) -> list[tuple[float, float, str]]:
+    """한 문장을 두 줄이 넘지 않는 자막으로 나눈다. 나누는 때는 읽는 말(say)의 글자 수로 어림하고, 가까이에 말이 쉬는 곳(rests)이 있으면 맞춘다."""
     words, many = re.split(r"(?<![A-Za-z]) +| +(?![A-Za-z])", text.strip()), 1  # Claude Haiku 같은 이름은 가르지 않는다
     while True:
         parts = [[" ".join(x) for x in _parts(p, 1 + (len(" ".join(p)) > wide))] for p in _parts(words, many)]
         if many >= len(words) or max(len(x) for p in parts for x in p) <= wide + 4:
             break
         many += 1
-    size = [sum(len(x.replace(" ", "")) for x in p) for p in parts]
+    size = [len(say(" ".join(p)).replace(" ", "")) for p in parts]
     out, t, done = [], a, 0
     for n, p in enumerate(parts):
         done += size[n]

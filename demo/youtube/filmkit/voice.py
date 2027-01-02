@@ -224,7 +224,7 @@ def build(show: Show, sheet: B.Sheet, voice: str) -> tuple[Path, list[tuple[str,
         M.keep(out)
     tmp.replace(out)
     wide = B.width(show, sheet)
-    said = [c for (a, b, k, t), stops in zip(rows, rests, strict=True) for c in B.captions(a, b, t, wide, [a + r / k for r in stops])]
+    said = [c for (a, b, k, t), stops in zip(rows, rests, strict=True) for c in B.captions(a, b, t, wide, [a + r / k for r in stops], lambda x: aloud(show, x))]
     out.with_suffix(".srt").write_text(B.numbered(said), "utf-8")
     about = B.description(show, sheet).replace(
         "알려 드립니다\n", f"알려 드립니다\n- {show.episode.voices[voice].notice}\n", 1
