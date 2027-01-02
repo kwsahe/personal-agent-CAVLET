@@ -5,6 +5,7 @@
 """
 
 import json
+import re
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from functools import lru_cache
@@ -317,7 +318,7 @@ def _parts(words: list[str], many: int) -> list[list[str]]:
 
 def captions(a: float, b: float, text: str, wide: int, rests: Iterable[float] = ()) -> list[tuple[float, float, str]]:
     """한 문장을 두 줄이 넘지 않는 자막으로 나눈다. 나누는 때는 글자 수로 어림하고, 가까이에 말이 쉬는 곳(rests)이 있으면 맞춘다."""
-    words, many = text.split(), 1
+    words, many = re.split(r"(?<![A-Za-z]) +| +(?![A-Za-z])", text.strip()), 1  # Claude Haiku 같은 이름은 가르지 않는다
     while True:
         parts = [[" ".join(x) for x in _parts(p, 1 + (len(" ".join(p)) > wide))] for p in _parts(words, many)]
         if many >= len(words) or max(len(x) for p in parts for x in p) <= wide + 4:
