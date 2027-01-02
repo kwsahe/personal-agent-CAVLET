@@ -1,5 +1,6 @@
 """영상 템플릿(demo/youtube/filmkit). 모델도, 마우스도, 실제 녹화도 쓰지 않는다. 화면은 도형으로 그린 가상 기록이다."""
 
+import base64
 import json
 import math
 import os
@@ -497,6 +498,21 @@ def test_a_small_film_is_made_and_checked_to_the_end(kit, episode, capsys):
     assert rows["지금 설정의 편집표로 만든 것"] == "확인 필요"
 
 
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg 가 없습니다")
+def test_a_film_with_no_words_is_checked_without_a_subtitle_file(kit, episode, capsys):
+    """미리 보기처럼 해설이 없는 영상은 자막 파일이 없다. 해설이 있는데 자막이 없으면 그대로 알린다."""
+    path = episode(only("shorts", "outro", seconds=2, say=[]))
+    kit.make.main([path])
+    show = kit.settings.Show(path)
+    sheet = kit.board.sheet(show, "shorts")
+    assert not list(show.out.glob("*.srt"))
+    rows = kit.check.film(show, sheet, {}, ocr=False)
+    assert [r for r in rows if r[0] == "확인 필요"] == [] and not any(r[1].startswith("자막") for r in rows)
+    spoken = kit.board.sheet(kit.settings.Show(episode(only("shorts", "outro", seconds=2, say=["말"]))), "shorts")
+    with pytest.raises(kit.settings.Bad, match="srt"):
+        kit.check.film(show, spoken, {}, ocr=False)
+
+
 def test_what_nobody_looked_at_is_not_called_passed(kit, episode):
     show = kit.settings.Show(episode())
     assert kit.check.masks(show)[0] == "미확인"
@@ -549,6 +565,12 @@ def test_a_breath_or_a_click_in_a_pause_is_silenced_and_words_are_kept(kit):
     assert kit.voice.hush(short, 48000) == [] and list(short) == before
 
 
+def test_a_long_gap_without_any_words_is_pointed_out(kit):
+    rows = [(0.2, 3.0, 1.0, "가"), (4.0, 6.0, 1.0, "나"), (14.0, 15.0, 1.0, "다")]
+    assert kit.voice.lulls(rows, 20) == [(6.0, 8.0)]
+    assert kit.voice.lulls(rows, 23) == [(6.0, 8.0), (15.0, 8.0)]  # 말이 끝나고 영상만 오래 남은 것도 본다
+
+
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg 가 없습니다")
 def test_the_voice_is_added_without_touching_the_picture(kit, episode):
     show = kit.settings.Show(episode(voiced))
@@ -562,7 +584,7 @@ def test_the_voice_is_added_without_touching_the_picture(kit, episode):
     for n in range(1, len(lines) + 1):  # 앞뒤 0.5초는 조용하다. 잘라 내고 재야 한다
         run("-f", "lavfi", "-i", "sine=f=300:d=1", "-af", "adelay=500,apad=pad_dur=0.5", where / f"audio/{n:02d}.wav")
     out, rows = kit.voice.build(show, sheet, "가상")
-    assert all(r[0] == "통과" for r in rows), rows
+    assert [r[1] for r in rows if r[0] != "통과"] == ["7초 넘게 말이 비는 곳"], rows  # 가상 자료는 해설이 두 문장뿐이다
     assert out.name.endswith("_가상.mp4") and film.exists()
     said = out.with_suffix(".srt").read_text("utf-8")
     assert said.count("-->") == len(lines) and "가상 음성입니다." in out.with_name(out.stem + "_설명란.txt").read_text(
@@ -640,3 +662,17 @@ def test_the_real_episode_keeps_to_the_rules():
         "가렸고",
     ):
         assert told in said
+
+
+def test_the_scenes_of_the_first_episode_still_look_the_same(kit):
+    """1편을 만든 코드(main 94179fe)로 그린 대표 그림의 작은 무늬와 견준다. 모양을 일부러 바꿨으면 film_look.json 을 새로 만든다."""
+    was = json.loads((Path(__file__).parent / "film_look.json").read_text("utf-8"))
+    show, now = kit.settings.Show("layout_test"), {}
+    for target in show.episode.films:
+        sheet = kit.board.sheet(show, target)
+        for n, s in enumerate(sheet.shots):
+            im = kit.parts.still(show, sheet, n, kit.make.best(s)).convert("L")
+            now[f"{target}.{s.id}"] = im.resize((32, 18), Image.Resampling.BOX).tobytes()
+    assert set(now) == set(was)
+    off = {k: max(abs(a - b) for a, b in zip(now[k], base64.b64decode(was[k]), strict=True)) for k in was}
+    assert max(off.values()) <= 4, off

@@ -11,7 +11,7 @@ from operator import itemgetter
 from typing import Any
 
 from .record import Grid, Recording, find_table
-from .settings import Bad, ComputerUseIntro, Film, Pick, ResultComparison, ScreenDemo, Show, SplitScreen
+from .settings import Bad, ComputerUseIntro, Film, Pick, ResultComparison, Scene3D, ScreenDemo, Show, SplitScreen
 
 FPS = 30
 SPEEDS = (1, 1.5, 2, 3, 4, 6, 8, 12, 16)
@@ -102,25 +102,29 @@ def pick(rec: Recording, p: Pick, where: str) -> tuple[float, float]:
 
 
 def spread(rec: Recording, s: ScreenDemo, where: str) -> list[Run]:
-    """[판단을 기다림] [하는 일] [결과를 읽을 시간]. 하는 일은 길이에 맞는 가장 느린 배속으로 보인다."""
+    """[판단을 기다림] [하는 일] [결과를 읽을 시간]. 하는 일은 길이에 맞는 가장 느린 배속으로 보인다.
+
+    hold 가 0 이면 남는 시간을 앞의 기다림에 준다. 끝나자마자 다음 일을 시작한 녹화에 쓴다.
+    """
     a, b = pick(rec, s.pick, where)
     total = round(s.seconds * FPS)
-    out = []
     lead = round(s.plan * FPS)
-    if lead:
-        before = max([x.end for x in rec.actions if x.end <= a + 0.01] + [rec.asked])
-        fits = [v for v in SPEEDS if v * lead / FPS <= a - before]
-        if not fits:
-            raise Bad(f"{where}: 앞의 판단 시간이 {a - before:.1f}초뿐이라 plan 을 줄여야 합니다.")
-        out.append(Run(s.take, a - fits[-1] * lead / FPS, fits[-1], lead, "plan"))
-    hold = round(s.hold * FPS)
-    left = total - lead - hold
+    left = total - lead - round(s.hold * FPS)
     need = (b - a) * FPS
     speed = s.speed or next((v for v in SPEEDS if need / v <= left), 0)
     if left <= 0 or not speed or need / speed > left + 0.5:
         least = (b - a) / (s.speed or SPEEDS[-1]) + s.plan + s.hold
         raise Bad(f"{where}: {s.seconds}초에 다 담기지 않습니다. 적어도 {least:.1f}초가 필요합니다.")
     act = max(1, round(need / speed))
+    if lead and not s.hold:
+        lead = total - act
+    out = []
+    if lead:
+        before = max([x.end for x in rec.actions if x.end <= a + 0.01] + [rec.asked])
+        fits = [v for v in SPEEDS if v * lead / FPS <= a - before]
+        if not fits:
+            raise Bad(f"{where}: 앞의 판단 시간이 {a - before:.1f}초뿐이라 plan 을 줄여야 합니다.")
+        out.append(Run(s.take, a - fits[-1] * lead / FPS, fits[-1], lead, "plan"))
     out.append(Run(s.take, a, speed, act, "act"))
     hold = total - lead - act
     if hold:
@@ -223,7 +227,7 @@ def sheet(show: Show, target: str) -> Sheet:
     at = 0
     for s in film.scenes:
         where = f"{show.path.name} {target}.{s.id}"
-        names = [getattr(s, k) for k in ("take", "before", "after") if hasattr(s, k)] + [
+        names = [getattr(s, k) for k in ("take", "before", "after") if getattr(s, k, "")] + [
             c.take for c in getattr(s, "clips", [])
         ]
         if lost := set(names) - set(takes):
@@ -257,6 +261,14 @@ def sheet(show: Show, target: str) -> Sheet:
             for name, p in ((s.before, s.before_at), (s.after, s.after_at)):
                 a, _ = pick(takes[name], p, where)
                 shot.runs.append(Run(name, a, 0, shot.frames, "still"))
+        elif isinstance(s, Scene3D) and s.take and s.pick:
+            a, b = pick(takes[s.take], s.pick, where)
+            speed = s.speed or next((v for v in SPEEDS if (b - a) / v <= s.seconds), SPEEDS[-1])
+            shot.runs.append(Run(s.take, a, speed, shot.frames, "act"))
+            if shot.runs[0].b > takes[s.take].last + 0.05:
+                raise Bad(
+                    f"{where}: 녹화가 {shot.runs[0].b - takes[s.take].last:.1f}초 모자랍니다. pick 을 앞당겨 주세요."
+                )
         elif isinstance(s, SplitScreen):
             shot.runs, shot.lost = side_by_side(show, s, where)
             if s.pick and any(v.aim in ("table", "changed") for v in s.views):

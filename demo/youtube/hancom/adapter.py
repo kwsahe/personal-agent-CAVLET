@@ -61,7 +61,7 @@ def args_of(row: dict) -> str:
     """모델이 실제로 보낸 인자. 화면에 들어가게 앞부분만 둔다."""
     raw = row["args"]
     got = json.loads(raw) if isinstance(raw, str) else raw
-    if "keys" in got:
+    if isinstance(got.get("keys"), str):  # Excel 의 정렬 기준도 keys 인데 그것은 목록이다
         return got["keys"].strip()
     for k in ("application", "name", "element_id"):
         if k in got:

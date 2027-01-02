@@ -12,6 +12,7 @@ import filecmp
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -23,6 +24,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent), str(HERE.parents[1] / "exaone")]
 import edit as E  # noqa: E402, N812  인코더와 이어 붙이기를 그대로 쓴다
+from filmkit3d import render as R  # noqa: E402, N812
 from PIL import Image, ImageDraw  # noqa: E402
 
 from filmkit import board as B  # noqa: E402, N812
@@ -30,7 +32,7 @@ from filmkit import parts as P  # noqa: E402, N812
 from filmkit.pen import Pen, _found  # noqa: E402
 from filmkit.settings import TARGETS, Bad, Show  # noqa: E402
 
-CODE = [HERE / f"{n}.py" for n in ("record", "settings", "board", "pen", "parts", "versus")] + [Path(E.__file__)]
+CODE = [HERE / f"{n}.py" for n in ("record", "settings", "board", "pen", "parts", "versus", "space")] + [Path(E.__file__)]
 SAMPLE = 10  # 쇼츠 샘플의 초
 
 
@@ -54,6 +56,8 @@ def marks(show: Show, sheet: B.Sheet) -> list[str]:
     for s in sheet.shots:
         look = s.spec.model_dump_json(exclude={"say", "chapter"})  # 해설과 챕터는 그림에 나오지 않는다
         mine = repr((s.start, s.frames, end, s.runs, round(s.skipped, 3), s.cells, s.tables)) + look
+        if s.component == "Scene3D":  # 3D 를 그리는 코드나 재료가 바뀌면 이름이 달라진다
+            mine += R.job(show, sheet.target, s).folder.name
         out.append(hashlib.sha256(h.digest() + before.encode() + mine.encode()).hexdigest()[:16])
         before = mine
     return out
@@ -147,6 +151,19 @@ def keep(p: Path) -> None:
         os.replace(p, old)
 
 
+def export(show: Show, sheet: B.Sheet, done: Path) -> Path | None:
+    """설정에 적은 이름(final)으로 완성본과 자막을 내보낸다. 해설이 있는 영상은 음성을 얹은 것만 내보낸다."""
+    if not (name := sheet.film.final):
+        return None
+    out = show.out / "final" / f"{name}.mp4"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    for a, b in ((done, out), (done.with_suffix(".srt"), out.with_suffix(".srt"))):
+        if a.exists() and not (b.exists() and filecmp.cmp(a, b, shallow=False)):
+            keep(b)
+            shutil.copyfile(a, b)
+    return out
+
+
 def write(show: Show, sheet: B.Sheet) -> None:
     """자막, 대본, 타임라인, 설명란, 편집표. 모두 같은 표에서 나온다."""
     base, starts = names(show, sheet).with_suffix(""), {k: r.start for k, r in show.material.takes.items()}
@@ -190,6 +207,8 @@ def finish(show: Show, sheet: B.Sheet, files: list[Path]) -> Path:
     for p in files[0].parent.glob("*.mp4"):  # 설정이 바뀌어 더 쓰이지 않는 조각
         if p not in files:
             p.unlink()
+    if not any(s.lines for s in sheet.shots):
+        export(show, sheet, out)
     return out
 
 
@@ -197,9 +216,9 @@ def covered(show: Show) -> None:
     """가림이 정말 되었는지 원본의 모든 프레임에서 본다. 원본과 가림 코드가 그대로면 앞서 본 결과를 쓴다."""
     f = show.out / "가림_확인.json"
     d = json.loads(f.read_text("utf-8")) if f.exists() else {}
-    if d.get("stamp") != show.material.stamp:
+    if d.get("stamp") != show.material.seal:
         print("가림을 원본의 모든 프레임에서 확인하는 중입니다.", flush=True)
-        d = {"stamp": show.material.stamp, "lines": show.material.check()}
+        d = {"stamp": show.material.seal, "lines": show.material.check()}
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(json.dumps(d, ensure_ascii=False, indent=1), "utf-8")
     for line in d["lines"]:
@@ -289,6 +308,7 @@ def main(argv: list[str]) -> None:
         preview(show, sheets, a.jobs, a.style)
         return
     covered(show)
+    R.ready(show, sheets)
     todo = {sh.target: pieces(show, sh) for sh in sheets}
     build(show, [(sh, n, p) for sh in sheets for n, p in enumerate(todo[sh.target])], a.jobs, a.resume, a.style)
     for sh in sheets:

@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from .record import Material
 
 HOME = Path(__file__).resolve().parents[1]
-TARGETS = ("shorts", "demo", "portfolio")
+TARGETS = ("preview", "shorts", "demo", "portfolio")
 # 문구에 측정값을 손으로 적으면 기록이 바뀌어도 옛 값이 남는다. {make.time} 처럼 필드로 적게 한다
 MEASURED = re.compile(r"\d[\d,.]*\s*(만\s*)?(원|번|회|분|초|명|%)|\d+/\d+")
 FIELD = re.compile(r"\{([^{}]+)\}")
@@ -356,9 +356,56 @@ class ModelTable(SceneBase):
     small: str = ""
 
 
+class DataCard(Strict):
+    """3D 로 펼쳐지는 값 하나. 값은 {필드} 로 적는다."""
+
+    label: str
+    value: str
+    text: str = ""
+    tone: Literal["accent", "planning", "good", "wait"] = "accent"
+
+
+class FlowStep(Strict):
+    """구조를 설명할 때 밝아지는 자리."""
+
+    at: Annotated[float, Field(ge=0)]  # 장면이 시작하고 몇 초 뒤에
+    what: Literal["ask", "model", "hub", "app", "check"]
+    text: str
+
+
+class Scene3D(SceneBase):
+    """filmkit3d 가 Blender 로 그리는 장면. 물체와 카메라의 움직임은 scene 이 정한다."""
+
+    component: Literal["Scene3D"]
+    scene: Literal["laptop", "unfold", "models", "flow", "enter", "tables", "grader", "bars", "logo"]
+    take: str = ""  # 물체의 화면에 보일 녹화
+    pick: Pick | None = None
+    speed: Annotated[float, Field(ge=0.25, le=16)] | None = None
+    leave: bool = False  # enter 를 거꾸로. 화면에서 빠져나온다
+    about: dict[str, About] = {}  # models
+    cards: Annotated[list[DataCard], Field(max_length=4)] = []  # unfold
+    steps: Annotated[list[FlowStep], Field(max_length=6)] = []  # flow
+    sheets: Annotated[list[str], Field(max_length=6)] = []  # tables
+    items: Annotated[list[str], Field(max_length=6)] = []  # grader
+    sweep: Annotated[float, Field(ge=0)] = 0  # grader 가 문서를 다 훑는 때(초). 0 이면 길이에 맞춘다
+    metric: str = ""  # bars
+    small: str = ""
+
+    @model_validator(mode="after")
+    def enough(self) -> "Scene3D":
+        """장면마다 꼭 있어야 하는 것."""
+        need = {"models": "about", "unfold": "cards", "tables": "sheets", "grader": "items", "bars": "metric"}.get(self.scene)
+        if need and not getattr(self, need):
+            raise ValueError(f"{self.scene} 장면에는 {need} 가 있어야 합니다")
+        if self.scene in ("laptop", "unfold", "flow", "enter", "grader") and not (self.take and self.pick):
+            raise ValueError(f"{self.scene} 장면에는 화면에 보일 take 와 pick 이 있어야 합니다")
+        return self
+
+
 Scene = Annotated[
     ScreenDemo | ComputerUseIntro | AgentArchitecture | RequestCard | ResultComparison | VerificationReport
-    | FeatureList | ExecutionMetrics | ComputerUseOutro | ModelCards | SplitScreen | ModelChart | ModelTable,
+    | FeatureList | ExecutionMetrics | ComputerUseOutro | ModelCards | SplitScreen | ModelChart | ModelTable
+    | Scene3D,
     Field(discriminator="component"),
 ]  # fmt: skip
 
@@ -366,6 +413,8 @@ Scene = Annotated[
 class Film(Strict):
     title: str  # 유튜브 제목
     suffix: str  # 파일 이름 뒤에 붙는 말
+    final: Annotated[str, Field(pattern=r"^[A-Za-z0-9_]*$")] = ""  # 내보낼 때의 파일 이름. 비우면 따로 내보내지 않는다
+    layout: str = ""  # 비우면 영상의 이름과 같은 레이아웃
     length: tuple[float, float] | None = None  # 목표 길이. 비우면 레이아웃의 것을 쓴다
     steps: list[str] = []
     scenes: Annotated[list[Scene], Field(min_length=1)]
@@ -380,6 +429,16 @@ class Film(Strict):
         if lost := {s.step for s in self.scenes if s.step} - set(self.steps):
             raise ValueError(f"steps 에 없는 단계입니다: {', '.join(sorted(lost))}")
         return self
+
+
+class Thumb(Strict):
+    """썸네일로 쓸 3D 그림. 문구가 없는 것과 있는 것을 함께 만든다."""
+
+    film: Literal["preview", "shorts", "demo", "portfolio"]
+    scene: str  # 그 영상에 있는 3D 장면의 id
+    at: Annotated[float, Field(ge=0)]  # 장면의 몇 초
+    words: str  # [[ ]] 로 감싼 곳이 강조된다
+    box: Box4  # 문구가 놓이는 자리. 1920×1080 으로 잰다
 
 
 class Tech(Strict):
@@ -410,8 +469,10 @@ class Episode(Strict):
     tech: dict[str, Tech] = {}
     notices: list[str] = []  # 설명란에 남기는 안내
     voices: dict[Annotated[str, Field(pattern=r"^\w+$")], Voice] = {}
+    sounds: bool = False  # 해설을 얹을 때 효과음도 넣는다
     aloud: dict[str, str] = {}  # 소리 내어 읽을 때만 바꾸는 말. 화면의 자막은 그대로다
-    films: dict[Literal["shorts", "demo", "portfolio"], Film]
+    films: dict[Literal["preview", "shorts", "demo", "portfolio"], Film]
+    thumbs: Annotated[list[Thumb], Field(max_length=6)] = []
 
 
 # ── 읽기 ─────────────────────────────────────────────────────
@@ -497,7 +558,7 @@ class Show:
             self.episode = self.episode.model_copy(update=changed)
         self.theme: Theme = _read(HOME / "templates/themes" / f"{style or self.episode.theme}.json", Theme)
         self.layouts: dict[str, Layout] = {
-            k: _read(HOME / "templates/layouts" / f"{k}.json", Layout) for k in self.episode.films
+            k: _read(HOME / "templates/layouts" / f"{f.layout or k}.json", Layout) for k, f in self.episode.films.items()
         }
         for what in map(str, (self.episode.out, self.episode.adapter, *self.episode.source.values())):
             if re.match(r"^([A-Za-z]:|[\\/~])", what):

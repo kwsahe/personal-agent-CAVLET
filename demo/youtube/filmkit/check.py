@@ -89,6 +89,8 @@ def quiet(p: Path, show: Show, shot: B.Shot, target: str) -> tuple[list[str], li
     """
     look = show.layouts[target]
     x, y, w, h = look.screen if shot.runs else look.body
+    if shot.component == "Scene3D":  # 화면을 꽉 채운다. 위아래의 글과 진행 막대만 뺀다
+        x, y, w, h = 0, round(look.size[1] * 0.13), look.size[0], round(look.size[1] * 0.58)
     wide = 480
     high = round(h * wide / w / 2) * 2
     start = shot.start / B.FPS
@@ -135,12 +137,15 @@ def film(show: Show, sheet: B.Sheet, look: dict[str, re.Pattern[str]], ocr: bool
     p = M.names(show, sheet)
     base = p.with_suffix("")
     side = {t: base.with_name(base.name + t) for t in (".srt", "_내레이션.md", "_타임라인.md", "_설명란.txt", "_편집표.json")}  # fmt: skip
+    words = B.srt(sheet)
+    if not words.strip():  # 해설이 없는 영상은 자막 파일을 만들지 않는다
+        side.pop(".srt")
     if lost := [q.name for q in (p, *side.values()) if not q.exists()]:
         raise Bad(f"아직 만들지 않은 파일이 있습니다: {', '.join(lost)}")
     texts = {t: q.read_text("utf-8") for t, q in side.items()}
     rows = spec(p, show, sheet)
     starts = {k: r.start for k, r in show.material.takes.items()}
-    now = texts[".srt"] == B.srt(sheet) and texts["_편집표.json"] == B.save(sheet, starts)
+    now = texts.get(".srt", words) == words and texts["_편집표.json"] == B.save(sheet, starts)
     rows.append(
         (ok(now), "지금 설정의 편집표로 만든 것", "같음" if now else "설정이 바뀌었습니다. 다시 만들어 주세요.")
     )
@@ -174,7 +179,7 @@ def film(show: Show, sheet: B.Sheet, look: dict[str, re.Pattern[str]], ocr: bool
 def masks(show: Show) -> Row:
     f = show.out / "가림_확인.json"
     d = json.loads(f.read_text("utf-8")) if f.exists() else {}
-    if d.get("stamp") != show.material.stamp:
+    if d.get("stamp") != show.material.seal:
         return "미확인", "원본의 가림을 모든 프레임에서 확인", "지금의 원본과 가림 코드로는 아직 보지 않았습니다."
     return "통과", "원본의 가림을 모든 프레임에서 확인", " / ".join(d["lines"]) or "가릴 것이 없는 자료"
 

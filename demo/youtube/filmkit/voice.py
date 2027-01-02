@@ -9,6 +9,7 @@ python voice.py exaone_hwp --target demo --voice 내목소리           영상�
 import argparse
 import filecmp
 import json
+import re
 import subprocess
 import sys
 import wave
@@ -19,14 +20,45 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from filmkit import board as B  # noqa: E402
 from filmkit import make as M  # noqa: E402
+from filmkit import sound as S  # noqa: E402
 from filmkit.settings import Bad, Show  # noqa: E402
+
+ONES, TENS = ("", "한", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉"), ("", "열", "스물")
+COUNT = "개|명|군데|번|가지|장|시간"  # 스물까지는 하나, 둘로 세는 말
+
+
+def sino(n: int) -> str:
+    """일, 이, 삼으로 읽기."""
+    if n >= 10_000:
+        return (sino(n // 10_000) if n >= 20_000 else "") + "만" + (" " + sino(n % 10_000) if n % 10_000 else "")
+    out = ""
+    for size, name in ((1000, "천"), (100, "백"), (10, "십"), (1, "")):
+        k, n = divmod(n, size)
+        out += ("" if k == 1 and name else "영일이삼사오육칠팔구"[k]) + name if k else ""
+    return out or "영"
+
+
+def numbers(text: str) -> str:
+    """남은 숫자를 한글로. 음성 도구가 숫자를 영어나 엉뚱한 단위로 읽는 일이 있다. 3D, E2A 같은 이름은 두어 둔다."""
+
+    def one(m: re.Match[str]) -> str:
+        n, low, unit = int(m[1].replace(",", "")), m[2], m[3] or ""
+        if low:
+            said = f"{sino(n)} 점 {''.join('영일이삼사오육칠팔구'[int(c)] for c in low)}"
+        elif re.fullmatch(COUNT, unit) and 0 < n <= 20:
+            said = "스무" if n == 20 else TENS[n // 10] + ONES[n % 10]
+        else:
+            said = sino(n)
+        return said + (unit if unit == "만" else f" {unit}" if unit else "")
+
+    return re.sub(rf"(?<![A-Za-z\d.])(\d[\d,]*)(?:\.(\d+))?(?![A-Za-z\d])\s?({COUNT}|줄|건|분|초|달러|센트|원|만)?", one, text)
 
 
 def aloud(show: Show, text: str) -> str:
-    """소리 내어 읽을 글. 긴 말부터 바꾼다."""
+    """소리 내어 읽을 글. 긴 말부터 바꾸고, 남은 숫자는 한글로 적는다."""
     for word in sorted(show.episode.aloud, key=len, reverse=True):
         text = text.replace(word, show.episode.aloud[word])
-    return text
+    return numbers(text)
 
 
 def folder(show: Show, target: str, voice: str) -> Path:
@@ -42,6 +74,8 @@ def write(show: Show, sheet: B.Sheet, voice: str) -> Path:
     rows = [{"id": f"{n:02d}", "text": aloud(show, t), "caption": t} for n, (_, _, t) in enumerate(lines, 1)]
     p = where / "script.json"
     p.write_text(json.dumps(show.episode.voices[voice].tool | {"lines": rows}, ensure_ascii=False, indent=1), "utf-8")
+    plain = [f"[{s.id}] {s.start / B.FPS:.1f}초부터 {s.frames / B.FPS:.1f}초\n" + "".join(f"{aloud(show, t)}\n" for _, _, t in s.lines) for s in sheet.shots if s.lines]  # fmt: skip
+    (where / "녹음용_대본.txt").write_text("\n".join(plain), "utf-8")  # 직접 읽어 녹음할 때. 읽는 소리대로 적혀 있다
     return p
 
 
@@ -148,10 +182,17 @@ def build(show: Show, sheet: B.Sheet, voice: str) -> tuple[Path, list[tuple[str,
         long.append(len(said) / rate)
     rows = place(sheet, long, show.episode.voices[voice].fastest)
     parts = [f"[{i}]atempo={k},adelay={round(a * 1000)}:all=1[a{i}]" for i, (a, _, k, _) in enumerate(rows)]
-    names = "".join(f"[a{i}]" for i in range(len(rows)))
-    graph = ";".join([*parts, f"{names}amix=inputs={len(rows)}:normalize=0,apad,atrim=end={sheet.seconds}"])
+    cues = S.cues(show, sheet) if show.episode.sounds else []
+    parts += [
+        f"[{i}]aresample=48000,volume={S.LEVEL[c[1]]}dB,adelay={round(S.start(c) * 1000)}:all=1[a{i}]"
+        for i, c in enumerate(cues, len(rows))
+    ]
+    many = len(rows) + len(cues)
+    names = "".join(f"[a{i}]" for i in range(many))
+    graph = ";".join([*parts, f"{names}amix=inputs={many}:normalize=0,apad,atrim=end={sheet.seconds}"])
     ff(
         *(x for n in range(1, len(rows) + 1) for x in ("-i", f"{n:02d}.wav")),
+        *(x for _, name in cues for x in ("-i", S.sound(name))),
         "-filter_complex",
         graph,
         "../mix.wav",
@@ -171,7 +212,17 @@ def build(show: Show, sheet: B.Sheet, voice: str) -> tuple[Path, list[tuple[str,
         "알려 드립니다\n", f"알려 드립니다\n- {show.episode.voices[voice].notice}\n", 1
     )
     out.with_name(out.stem + "_설명란.txt").write_text(about, "utf-8")
+    M.export(show, sheet, out)
     return out, look(film, out, sheet, rows)
+
+
+LULL = 7.0  # 말이 이만큼(초) 넘게 비면 보는 사람이 소리가 끊긴 줄 안다
+
+
+def lulls(rows: list[Placed], seconds: float) -> list[tuple[float, float]]:
+    """말이 오래 비는 곳(시작, 길이). 처음과 끝도 본다."""
+    ends, starts = [0.0, *(r[1] for r in rows)], [*(r[0] for r in rows), seconds]
+    return [(round(a, 1), round(b - a, 1)) for a, b in zip(ends, starts, strict=True) if b - a > LULL]
 
 
 def look(film: Path, out: Path, sheet: B.Sheet, rows: list[Placed]) -> list[tuple[str, str, str]]:
@@ -186,6 +237,7 @@ def look(film: Path, out: Path, sheet: B.Sheet, rows: list[Placed]) -> list[tupl
         (ok("aac" in kinds and abs(kinds["aac"] - sheet.seconds) < 0.1), "음성의 길이", f"{kinds.get('aac', 0):.1f}초 / 영상 {sheet.seconds:.1f}초"),
         (ok(abs(level["input_i"] + 14) <= 1.5 and level["input_tp"] <= -0.9), "소리 크기", f"{level['input_i']:.1f} LUFS, 가장 큰 곳 {level['input_tp']:.1f} dB"),
         (ok(not over), "문장끼리 겹치지 않음", f"{len(rows)}문장, 겹친 곳 {len(over)}"),
+        (ok(not (gaps := lulls(rows, sheet.seconds))), f"{LULL:g}초 넘게 말이 비는 곳", ", ".join(f"{a}초부터 {b}초" for a, b in gaps) or "없음"),
         ("통과", "빠르게 읽은 정도", f"가장 빠른 곳 {fast:g}배"),
     ]  # fmt: skip
 

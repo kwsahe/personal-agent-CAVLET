@@ -93,8 +93,9 @@ class Recording:
         """지금 하는 일. 판단하는 동안에는 없다."""
         return next((a for a in self.actions if a.at <= t < a.end), None)
 
-    def last_done(self, t: float) -> Action | None:
-        return next((a for a in reversed(self.actions) if a.at <= t), None)
+    def last_sent(self, t: float) -> Action | None:
+        """값을 보낸 마지막 일. 읽기처럼 보낸 값이 없는 일은 건너뛴다."""
+        return next((a for a in reversed(self.actions) if a.at <= t and a.args), None)
 
     def clicked(self, t: float, within: float) -> list[Click]:
         """바로 앞에 실제로 누른 것들. 오래된 것부터."""
@@ -177,6 +178,11 @@ class Material:
     check: Callable[[], list[str]] = list  # 가림이 정말 되었는지 모든 프레임에서 본다
     versus: Versus | None = None  # 여러 모델을 견준 자료면 그 결과
     mark: str = ""  # 비어 있지 않으면 모든 장면에 적는다. 가상 자료에 쓴다
+    papers: dict[str, list[list[str]]] = field(default_factory=dict)  # 이름 → 실제 파일에서 읽은 시트의 앞부분
+    seal: str = ""  # 가린 화면의 지문. 적지 않으면 stamp 와 같다
+
+    def __post_init__(self) -> None:
+        self.seal = self.seal or self.stamp
 
 
 def _missing() -> Reader:

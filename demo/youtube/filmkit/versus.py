@@ -100,8 +100,9 @@ class Pane(Footage):
     def screen_box(self) -> tuple[int, int, int, int]:
         return self.box
 
-    def picture(self, i: int) -> Image.Image:
-        return super().picture(min(i, self.shot.frames - 1))  # 먼저 끝난 칸은 마지막 화면에 멈춘다
+    def picture(self, i: int, later: float = 0.0) -> Image.Image:
+        last = self.shot.frames - 1  # 먼저 끝난 칸은 마지막 화면에 멈춘다. 누른 표시는 얼지 않고 사라진다
+        return super().picture(min(i, last), max(0, i - last) / FPS)
 
 
 class SplitScreen(Rivals):
@@ -109,18 +110,24 @@ class SplitScreen(Rivals):
 
     def setup(self) -> None:
         self.foot("")
-        s, tall, n = self.spec, self.pen.layout.tall, len(self.versus.rivals)
+        s, tall, lost = self.spec, self.pen.layout.tall, self.shot.lost
         x, y, w, h = self.room
         gap = 24 if tall else 30
+        shown = [r for r in self.versus.rivals if r.id not in lost]
+        if len(shown) < 2:  # 견줄 것이 남지 않으면 빈 칸도 그대로 두고 그 안에 까닭을 적는다
+            shown = self.versus.rivals
+        self.away = ", ".join(f"{r.name}: {lost[r.id]}" for r in self.versus.rivals if r not in shown)
+        h -= 46 if tall and self.away else 0
+        n = len(shown)
         self.panes: list[tuple[Rival, tuple[int, int, int, int], Pane | None]] = []
         runs = {r.take: r for r in self.shot.runs}
-        for k, r in enumerate(self.versus.rivals):
+        for k, r in enumerate(shown):
             if tall:
                 high = (h - gap * (n - 1)) // n
                 box = (x, y + k * (high + gap), round(w * 0.66), high)
             else:
                 wide = (w - gap * (n - 1)) // n
-                box = (x + k * (wide + gap), y + 62, wide, h - 62 - 74)
+                box = (x + k * (wide + gap), y + 62, wide, h - 62 - 116)
             run, pane = runs.get(f"{r.id}.{s.case}"), None
             if run:
                 spec = ScreenDemo.model_validate({"component": "ScreenDemo", "id": s.id, "seconds": run.frames / FPS, "take": run.take, "pick": {"event": "start", "from": 0, "to": 1}, "views": [v.model_dump() for v in s.views], "step": s.step})  # fmt: skip
@@ -142,6 +149,11 @@ class SplitScreen(Rivals):
                 lay = self.pen.rich(self.shot.lost[r.id], w - 60, 32, 500, 4, "center", boxed=False, color=self.pen.c.muted, gap=1.45)  # fmt: skip
                 self.pen.put(im, lay, (x + 30 - lay.info["edge"], y + (h - lay.height) / 2))
             (self.beside if self.pen.layout.tall else self.around)(im, i, r, box, pane)
+        if self.away:
+            look, c = self.pen.layout, self.pen.c
+            x, y, w, h = self.room
+            at = (x + w / 2, y + h - 18) if look.tall else (look.safe[2], look.note.box[1] + 25)
+            self.pen.text(im, at, self.away, 26, 500, c.muted, "mm" if look.tall else "rm")
 
     def facts(self, i: int, pane: Pane) -> tuple[Run, float, bool, str]:
         """(조각, 원본의 시각, 멈췄는지, 배속 표시)."""
@@ -177,6 +189,7 @@ class SplitScreen(Rivals):
         if not size:
             raise Bad(f"상태를 적을 자리가 모자랍니다: {said}")
         pen.text(im, (x + 4, low), said, size, 700, color)
+        pen.text(im, (x + 4, low + 44), f"호출 {rec.called(t)}번, 비용 {rec.cost(t)}", 26, 500, pen.c.muted)
 
     def beside(self, im: Image.Image, i: int, r: Rival, box: tuple[int, int, int, int], pane: Pane | None) -> None:
         pen, (x, y, w, h) = self.pen, box
@@ -189,8 +202,9 @@ class SplitScreen(Rivals):
         rec, fast = self.takes[run.take], run.speed != 1 and not stopped
         pen.text(im, (left, y + h * 0.36), rec.elapsed(t), 72, 800)
         said, color = self.state(run, t)
+        pen.text(im, (left, y + h * 0.36 + 54), f"호출 {rec.called(t)}번, {rec.cost(t)}", 24, 500, pen.c.muted, room=room)
         lay = pen.rich(said, room, 28, 700, 2, boxed=False, color=color, gap=1.3)
-        pen.put(im, lay, (left - lay.info["edge"], y + h * 0.55 - lay.info["edge"]))
+        pen.put(im, lay, (left - lay.info["edge"], y + h * 0.64 - lay.info["edge"]))
         pen.chip(im, left, y + h - 26, speed, 26, pen.c.on_accent if fast else pen.c.text, pen.c.accent if fast else pen.c.line)  # fmt: skip
 
     def _fits(self, name: str, size: int, room: float) -> int:
