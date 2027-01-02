@@ -58,6 +58,21 @@ def test_an_area_measured_in_part_has_no_total():
     assert "과제 2개 중 1개만 잼" in row and R.R.NONE in row and "0" not in row
 
 
+def test_each_models_own_total_says_how_much_of_it_was_done():
+    """함께 한 과제로 견준 표와 따로, 모델마다 제가 한 과제 전부의 합계를 낸다. 하지 않은 과제는 실패에 넣지 않는다."""
+    rows = [*solo(HAIKU, bad=["3A", "5"]), *solo(SONNET, skip=["3A", "3B", "4A", "4B", "5"]), rec("T1", HAIKU)]
+    rows += [rec("E1", HAIKU, False, void=True, cause="환경")]
+    next(r for r in rows if r["case"] == "E3A")["cause"] = hangul.LONG
+    head, body = R.whole(R.build(rows, "live"))
+    t = {b[0]: dict(zip(head[1:], b[1:], strict=True)) for b in body}
+    haiku, sonnet = "Claude Haiku 5.5", "Claude Sonnet 5.6"
+    assert (t["마친 과제"][haiku], t["마친 과제"][sonnet]) == ("8개 중 8개", "8개 중 3개")
+    assert (t["통과"][haiku], t["통과"][sonnet]) == ("6/8 (75%)", "3/3 (100%)")
+    assert t["그 밖의 시간"][sonnet] == "1분 0초"  # 100초 가운데 대기 60초, 조작 20초
+    assert (t["과제 하나의 평균 비용"][haiku], t["통과 하나에 든 비용"][haiku]) == ("$0.005000", "$0.006667")
+    assert (t["입력 길이 한도에 걸린 과제"][haiku], t["입력 길이 한도에 걸린 과제"][sonnet]) == ("1", "0")
+
+
 def test_practice_and_chain_never_enter_the_score():
     d = R.build([*solo(EXA), rec("T1", EXA, False), rec("F1", EXA), rec("F2A", EXA, False)], "live")
     assert d["points"][0]["total"] == 100 and [len(d["sets"][k]["together"]["tests"]) for k in "EFT"] == [8, 2, 1]

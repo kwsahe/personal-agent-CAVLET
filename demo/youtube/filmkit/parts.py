@@ -8,14 +8,17 @@
 
 import re
 from collections.abc import Iterator
+from itertools import groupby, islice
 from typing import Any
 
 from PIL import Image, ImageDraw
 
 from .board import FPS, Run, Sheet, Shot
 from .pen import Pen, biggest, ease, mix
-from .record import STATES, Action, Grid, Reader, Recording, changed, find_table
+from .record import STATES, Action, Grid, Reader, Recording, changed, find_table, reading
 from .settings import Bad, RowTag, Show, View
+
+BLINK = 1.5  # 영상에서 이보다 짧게 떴다 사라지는 작은 창은 카메라가 따라가지 않는다(초)
 
 # ── 덧그림 ───────────────────────────────────────────────────
 
@@ -190,6 +193,8 @@ class FocusZoom:
             return x + w / 2, y - 6 + wide / ratio / 2, wide
         if view.aim == "caret" and (c := rec.typing(t)) and w > sw * 0.6:
             wide, mid = view.width or 1000, x + w / 2
+            if not rec.page:  # 표에는 가운데가 없다. 쓰는 칸이 왼쪽에 오게 둔다
+                return c[0] + wide * 0.2, c[1], wide
             # 넓게 볼 때는 문서 가운데를 지키고, 좁게 볼 때만 글 쓰는 자리를 따라간다
             return (mid if abs(c[0] - mid) < wide * 0.5 else c[0]), self._inside(rec, c[1], wide / ratio), wide
         return x + w / 2, y + h / 2, view.width or max(w * 1.05, h * ratio * 1.05)
@@ -201,7 +206,26 @@ class FocusZoom:
             return y
         return min(max(y, rec.page[1] + high / 2), rec.page[1] + rec.page[3] - high / 2)
 
+    def _steady(self) -> list[float]:
+        """프레임마다 카메라가 기준으로 삼을 때. 잠깐 떴다 사라지는 작은 창은 없던 것으로 친다. 따라가면 화면이 튄다."""
+        frames = [(r.take, r.at(i)) for r in self.shot.runs for i in range(r.frames)]
+
+        def kind(n: int) -> tuple[str, str, bool] | None:
+            take, t = frames[n]
+            front = self.takes[take].window(t)
+            return (take, front[0], front[1][2] <= self.takes[take].size[0] * 0.6) if front else None
+
+        kinds, out, n = [kind(i) for i in range(len(frames))], [t for _, t in frames], 0
+        for k, group in groupby(kinds):
+            many = len(list(group))
+            if k and k[2] and many < BLINK * FPS:
+                same = (i for i in (*range(n - 1, -1, -1), *range(n + many, len(frames))) if kinds[i] == (*k[:2], False))
+                out[n : n + many] = [frames[i][1] for i in islice(same, 1)] * many or out[n : n + many]
+            n += many
+        return out
+
     def _path(self) -> Any:
+        steady = iter(self._steady())
         ratio = self.size[0] / self.size[1]
         x = y = w = 0.0
         before, held, first, app = "", False, True, ""
@@ -214,7 +238,7 @@ class FocusZoom:
             base = 0 if getattr(self.shot.spec, "clips", None) else sum(r.frames for r in self.shot.runs[:n])
             fresh = first or run.take != before or bool(getattr(self.shot.spec, "clips", None))
             for i in range(run.frames):
-                t, sec = run.at(i), (base + i) / FPS
+                t, sec, calm = run.at(i), (base + i) / FPS, next(steady)
                 front = rec.window(t)
                 if front and front[0] != app:  # 다른 창이 앞에 왔다. 화면이 통째로 바뀌므로 카메라도 바로 옮긴다
                     held, app = held or bool(app), front[0]
@@ -228,7 +252,7 @@ class FocusZoom:
                     view = [v for v in views if v.at <= sec + 1e-6][-1:] or views[:1]
                     fresh = fresh or (view[0].cut and view[0] is not shown)
                     shown = view[0]
-                    if got := self.aim(view[0], rec, t):
+                    if got := self.aim(view[0], rec, t if view[0].aim == "cursor" else calm):
                         tx, ty, tw = got
                         tw = min(tw / self.clear, sw, sh * ratio)
                         tx += tw * (1 - self.clear) / 2
@@ -236,7 +260,8 @@ class FocusZoom:
                             x, y, w, fresh, held = tx, ty, tw, False, False
                         else:
                             w += (tw - w) * self.pull
-                            x += (tx - x) * self.pull
+                            if view[0].aim != "caret" or rec.page or abs(tx - x) > w * 0.3:  # 표에서는 옆 칸으로 갈 때마다 흔들지 않는다
+                                x += (tx - x) * self.pull
                             if view[0].aim != "caret" or abs(ty - y) > w / ratio * 0.16 or abs(tw - w) > 8:
                                 y += (ty - y) * self.pull
                     elif first:
@@ -393,7 +418,8 @@ class Footage(Stage):
         name, at = self.on
         if not self.reader or name != take or t < at or t - at > 4:
             self.close()
-            self.reader = self.takes[take].open(t)
+            ahead = [x for r in self.shot.runs if r.take == take for x in map(r.at, range(r.frames)) if x >= t]
+            self.reader = reading(self.takes[take], [t, *ahead])
         self.on = (take, t)
         return self.reader.at(t)
 
@@ -519,6 +545,8 @@ class ScreenDemo(Footage):
 
     def screen_box(self) -> tuple[int, int, int, int]:
         x, y, w, h = self.pen.layout.screen
+        if self.aside and self.pen.layout.tall:
+            return x, y, w, h - 264
         return (x, y, round(w * 0.59), h) if self.aside else (x, y, w, h)
 
     @property
@@ -554,14 +582,25 @@ class ScreenDemo(Footage):
             self.beside(im, self.takes[run.take], t)
 
     def beside(self, im: Image.Image, rec: Recording, t: float) -> None:
-        """모델이 보낸 값을 옆에 크게. 이미 누른 글자까지 강조색이 된다."""
+        """모델이 보낸 값을 옆에(세로 영상은 아래에) 크게. 이미 누른 글자까지 강조색이 된다."""
         pen, c, (x, y, w, h) = self.pen, self.pen.c, self.area
-        left, wide = x + w + 24, self.pen.layout.screen[2] - w - 24
-        pen.put(im, pen.shape(wide, h, pen.theme.frame.radius, c.panel, c.line, 2), (left, y))
-        pen.text(im, (left + 48, y + 76), self.aside, 36, 700)
         act = rec.last_sent(t) if rec.state(t) != "COMPLETED" else None
         run, _ = self.run_at(0)
-        if not act or (run.kind == "plan" and act.at < self.shot.runs[1].a - 0.01):
+        if run.kind == "plan" and act and act.at < self.shot.runs[1].a - 0.01:
+            act = None
+        if pen.layout.tall:
+            top = y + h + 24
+            pen.put(im, pen.shape(w, 240, pen.theme.frame.radius, c.panel, c.line, 2), (x, top))
+            pen.text(im, (x + 32, top + 38), self.aside, 30, 500, c.muted)
+            if act:
+                self.typed(im, (x + 32, top + 92), act, t, 40, w - 64, 3)
+            else:
+                pen.text(im, (x + 32, top + 110), "아직 정하는 중", 44, 500, c.muted)
+            return
+        left, wide = x + w + 24, pen.layout.screen[2] - w - 24
+        pen.put(im, pen.shape(wide, h, pen.theme.frame.radius, c.panel, c.line, 2), (left, y))
+        pen.text(im, (left + 48, y + 76), self.aside, 36, 700)
+        if not act:
             pen.text(im, (left + 48, y + 160), "아직 정하는 중", 48, 500, c.muted)
             return
         n = self.typed(im, (left + 48, y + 168), act, t, 62, wide - 96, 6)

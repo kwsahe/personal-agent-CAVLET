@@ -27,11 +27,13 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path[:0] = [p for p in (str(HERE.parent),) if p not in sys.path]
 from filmkit.board import FPS, Sheet, Shot  # noqa: E402
+from filmkit.record import reading  # noqa: E402
 from filmkit.settings import Bad, Show, fill  # noqa: E402
-from PIL import Image  # noqa: E402
+from PIL import Image, ImageChops, ImageStat  # noqa: E402
 
 INSIDE = HERE / "blender"
 SAMPLES = 16  # 32 와 눈으로 구별되지 않고 시간은 거의 절반이다
+CALM = {"models", "tables", "grader", "logo"}  # 녹화가 돌지 않고, 자리를 잡은 뒤에는 천천히만 움직이는 장면
 SCREEN = (1600, 955)  # 물체의 화면에 넣는 녹화의 크기
 FONT = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts" / "seguibl.ttf"  # 입체 글자. 로고에만 쓴다
 
@@ -73,17 +75,22 @@ class Job:
         return self.folder / f"{n:05}.png"
 
 
+def length(shot: Shot) -> int:
+    """3D 를 그려 두는 길이(프레임). 장면은 그 앞부분만 쓸 수 있다."""
+    return round((shot.spec.drawn or 0) * FPS) or shot.frames
+
+
 def _screens(show: Show, shot: Shot) -> Callable[[Path], list[str]]:
     def take(where: Path) -> list[str]:
         """가린 뒤의 녹화를 프레임마다 그림으로. 다 꺼낸 뒤에만 제 이름을 갖는다."""
         run = shot.runs[0]
-        names = [f"{n:05}.jpg" for n in range(shot.frames)]
+        names = [f"{n:05}.jpg" for n in range(length(shot))]
         if not where.exists():
             half = where.with_name(where.name + ".half")
             shutil.rmtree(half, ignore_errors=True)
             half.mkdir(parents=True)
             rec = show.material.takes[run.take]
-            src, last = rec.open(run.a), None
+            src, last = reading(rec, [run.at(n) for n in range(len(names))]), None
             try:
                 for n, name in enumerate(names):
                     im = src.at(run.at(n))
@@ -120,18 +127,18 @@ def job(show: Show, target: str, shot: Shot, draft: bool = False, free: tuple[in
     """free 는 썸네일에서 물체가 들어갈 자리다. 적으면 두 배 크기로 곱게 그린다."""
     from .look import Look  # noqa: PLC0415
 
-    store = show.out / "3d"
+    store = show.store / "3d"
     look = Look(show, target, shot, store / "pictures")
     data = look.data()
     body: dict[str, Any] = {
-        "scene": shot.spec.scene, "size": show.layouts[target].size, "room": free or room(show, target, shot), "fps": FPS, "seconds": shot.frames / FPS,
+        "scene": shot.spec.scene, "size": show.layouts[target].size, "room": free or room(show, target, shot), "fps": FPS, "seconds": length(shot) / FPS,
         "colors": show.theme.colors.model_dump(), "data": data, "samples": 12 if draft else 64 if free else SAMPLES, "percent": 50 if draft else 200 if free else 100,
     }  # fmt: skip
     sig = [json.dumps(body, ensure_ascii=False, sort_keys=True), *sorted(look.marks), code(shot.spec.scene).hex()]
     screens = None
     if shot.runs:
         r = shot.runs[0]
-        mark = hashlib.sha256(repr((show.material.seal, r.take, round(r.a, 3), r.speed, shot.frames, SCREEN)).encode()).hexdigest()[:20]
+        mark = hashlib.sha256(repr((show.material.takes[r.take].seal, round(r.a, 3), r.speed, length(shot), SCREEN)).encode()).hexdigest()[:20]
         sig.append(mark)
         body["data"]["ratio"] = SCREEN[0] / SCREEN[1]
         take = _screens(show, shot)
@@ -148,9 +155,35 @@ def jobs(show: Show, sheets: Iterable[Sheet], draft: bool = False, only: str = "
         for s in sh.shots:
             if s.component == "Scene3D" and only in ("", s.id, s.spec.scene):
                 j = job(show, sh.target, s, draft)
-                if j.folder not in out:
+                if j.folder not in out or s.frames > out[j.folder].shot.frames:  # 길게 쓰는 쪽에 맞춘다
                     out[j.folder] = j
     return list(out.values())
+
+
+def near(a: Image.Image, b: Image.Image) -> bool:
+    """한 장 건너 두 프레임이 거의 같은지. 이만큼 가까우면 사이를 평균으로 채워도 실제로 그린 것과 구별되지 않는다.
+
+    2편의 3D 프레임 6,120장으로 쟀다. 이 기준을 넘긴 자리에서 평균과 실제 그림의 차이는 38.8dB 이상(가운데 값 46dB)이었다.
+    """
+    diff = ImageChops.difference(a, b)
+    power = sum(ImageStat.Stat(diff).sum2) / (3 * a.width * a.height)
+    rows, few, top = diff.convert("L").histogram(), a.width * a.height / 1000, 255
+    while top and sum(rows[top:]) < few:
+        top -= 1
+    return power <= 255**2 / 10 ** (32 / 10) and top <= 60
+
+
+def between(j: Job, frames: list[int]) -> None:
+    """앞뒤가 거의 같은 빈 프레임을 두 장의 평균으로 채운다."""
+    for n in frames:
+        if j.have(n) or not (j.have(n - 1) and j.have(n + 1)):
+            continue
+        with Image.open(j.path(n - 1)) as x, Image.open(j.path(n + 1)) as y:
+            a, b = x.convert("RGB"), y.convert("RGB")
+        if near(a, b):
+            half = j.path(n).with_suffix(".half")
+            Image.blend(a, b, 0.5).save(half, "PNG", compress_level=1)
+            half.replace(j.path(n))
 
 
 def draw(j: Job, frames: list[int], tell: Callable[[int, float], None] = lambda n, sec: None) -> float:
@@ -159,6 +192,15 @@ def draw(j: Job, frames: list[int], tell: Callable[[int, float], None] = lambda 
     if not todo:
         return 0.0
     j.folder.mkdir(parents=True, exist_ok=True)
+    if j.body["scene"] in CALM and len(todo) > 2:  # 한 장 걸러 먼저 그리고, 사이는 채울 수 없는 것만 그린다
+        began = time.time()
+        _paint(j, [n for n in frames if n % 2 == 0 or n == frames[-1]], tell)
+        between(j, frames)
+        return time.time() - began + _paint(j, frames, tell)
+    return _paint(j, frames, tell)
+
+
+def _paint(j: Job, frames: list[int], tell: Callable[[int, float], None]) -> float:
     body = j.body
     if j.screens:
         seq = j.screens(j.folder)
@@ -196,7 +238,7 @@ def ready(show: Show, sheets: Iterable[Sheet], draft: bool = False, only: str = 
     free = shutil.disk_usage(show.out.anchor).free
     if free < left * 4e6 + 5e9:
         raise Bad(f"저장 공간이 모자랍니다. 3D 프레임 {left}장에 {left * 4 / 1000:.1f}GB 가 필요합니다.")
-    print(f"3D 장면 {len(mine)}개, 그릴 프레임 {left}장", flush=True)
+    print(f"3D 장면 {len(mine)}개, 준비할 프레임 {left}장", flush=True)
     began, done = time.time(), 0
     for j in mine:
         here = time.time()
@@ -210,6 +252,10 @@ def ready(show: Show, sheets: Iterable[Sheet], draft: bool = False, only: str = 
 
         if draw(j, list(range(j.shot.frames)), tell):
             print(f"3D {j.shot.id} ({j.body['scene']}) {j.shot.frames}장  {time.time() - here:.0f}초 걸림", flush=True)
+    if not draft:
+        from filmkit.make import learned  # noqa: PLC0415 make 가 이 파일을 먼저 읽는다
+
+        learned(show, "3d", time.time() - began, left)
 
 
 def thumbs(show: Show) -> None:
@@ -262,14 +308,17 @@ def main(argv: list[str]) -> None:
     a = ap.parse_args(argv)
     show = Show(a.episode, None, a.rehearse)
     if a.thumbs:
-        thumbs(show)
+        from filmkit.cover import save  # noqa: PLC0415
+
+        save(show)  # 실제 화면으로 만드는 것(covers)
+        thumbs(show)  # 3D 로 그리는 것(thumbs)
         return
     wanted = [t for t in TARGETS if t in show.episode.films] if a.target == "all" else [a.target]
     sheets = [B.sheet(show, t) for t in wanted]
     if not a.still:
         ready(show, sheets, a.draft, a.scene)
         return
-    where = show.out / "3d" / "stills"
+    where = show.out / "stills"
     where.mkdir(parents=True, exist_ok=True)
     for sh in sheets:
         for s in sh.shots:

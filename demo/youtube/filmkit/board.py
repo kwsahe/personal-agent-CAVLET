@@ -5,6 +5,8 @@
 """
 
 import json
+import re
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from functools import lru_cache
 from operator import itemgetter
@@ -206,16 +208,18 @@ def tables(rec: Recording, a: float, b: float) -> tuple[list, list]:
     return list(places), list(into)
 
 
-def speak(shot: Shot, where: str) -> list[tuple[float, float, str]]:
-    t, out = shot.start / FPS + 0.15, []
+def speak(shot: Shot, where: str, free: float = 0) -> list[tuple[float, float, str]]:
+    """free 는 앞 장면에서 넘어온 해설이 끝나는 때다."""
+    t, out = max(shot.start / FPS + 0.15, free + REST if free else 0), []
     for line in shot.spec.say:
         at, s = (0.0, line) if isinstance(line, str) else line
         t = max(t, shot.start / FPS + at)
         need = len("".join(s.split())) / PACE
         out.append((round(t, 3), round(t + need, 3), s))
         t += need + REST
-    if out and out[-1][1] > shot.end / FPS + 0.05:
-        over = out[-1][1] - shot.end / FPS
+    stop = shot.end / FPS + shot.spec.spill
+    if out and out[-1][1] > stop + 0.05:
+        over = out[-1][1] - stop
         raise Bad(f"{where}: 해설이 장면보다 {over:.1f}초 깁니다. say 를 줄이거나 seconds 를 늘려 주세요.")
     return out
 
@@ -263,17 +267,19 @@ def sheet(show: Show, target: str) -> Sheet:
                 shot.runs.append(Run(name, a, 0, shot.frames, "still"))
         elif isinstance(s, Scene3D) and s.take and s.pick:
             a, b = pick(takes[s.take], s.pick, where)
-            speed = s.speed or next((v for v in SPEEDS if (b - a) / v <= s.seconds), SPEEDS[-1])
+            long = s.drawn or s.seconds
+            speed = s.speed or next((v for v in SPEEDS if (b - a) / v <= long), SPEEDS[-1])
             shot.runs.append(Run(s.take, a, speed, shot.frames, "act"))
-            if shot.runs[0].b > takes[s.take].last + 0.05:
+            if (end := a + long * speed) > takes[s.take].last + 0.05:
                 raise Bad(
-                    f"{where}: 녹화가 {shot.runs[0].b - takes[s.take].last:.1f}초 모자랍니다. pick 을 앞당겨 주세요."
+                    f"{where}: 녹화가 {end - takes[s.take].last:.1f}초 모자랍니다. pick 을 앞당겨 주세요."
                 )
         elif isinstance(s, SplitScreen):
             shot.runs, shot.lost = side_by_side(show, s, where)
             if s.pick and any(v.aim in ("table", "changed") for v in s.views):
                 shot.panes = {r.take: tables(takes[r.take], r.a, r.b)[0] for r in shot.runs}
-        shot.lines = speak(shot, where)
+        said = [x[1] for p in shots for x in p.lines]
+        shot.lines = speak(shot, where, said[-1] if said and said[-1] > at / FPS else 0)
         at += shot.frames
         shots.append(shot)
     out = Sheet(target, film, shots)
@@ -296,9 +302,50 @@ def short(t: float) -> str:
     return f"{int(t) // 60}:{int(t) % 60:02}"
 
 
-def srt(sh: Sheet) -> str:
-    rows = [x for s in sh.shots for x in s.lines]
+WIDE, NARROW = 22, 15  # 자막 한 줄의 글자 수. 가로 영상과 세로 영상
+
+
+def _parts(words: list[str], many: int) -> list[list[str]]:
+    """낱말을 many 덩어리로 고르게 나눈다. 쉼표와 마침표 뒤를 먼저 고른다."""
+    if many < 2 or len(words) < 2:
+        return [words]
+    whole, best = len(" ".join(words)), (1e9, 1)
+    for i in range(1, len(words)):
+        off = abs(len(" ".join(words[:i])) - whole / many)
+        best = min(best, (off - (whole / many * 0.5 if words[i - 1][-1] in ",.?!" else 0), i))
+    return [words[: best[1]], *_parts(words[best[1] :], many - 1)]
+
+
+def captions(a: float, b: float, text: str, wide: int, rests: Iterable[float] = (), say: Callable[[str], str] = str) -> list[tuple[float, float, str]]:
+    """한 문장을 두 줄이 넘지 않는 자막으로 나눈다. 나누는 때는 읽는 말(say)의 글자 수로 어림하고, 가까이에 말이 쉬는 곳(rests)이 있으면 맞춘다."""
+    words, many = re.split(r"(?<![A-Za-z]) +| +(?![A-Za-z])", text.strip()), 1  # Claude Haiku 같은 이름은 가르지 않는다
+    while True:
+        parts = [[" ".join(x) for x in _parts(p, 1 + (len(" ".join(p)) > wide))] for p in _parts(words, many)]
+        if many >= len(words) or max(len(x) for p in parts for x in p) <= wide + 4:
+            break
+        many += 1
+    size = [len(say(" ".join(p)).replace(" ", "")) for p in parts]
+    out, t, done = [], a, 0
+    for n, p in enumerate(parts):
+        done += size[n]
+        end = b if n == len(parts) - 1 else a + (b - a) * done / sum(size)
+        near = min(rests, key=lambda r: abs(r - end), default=end)
+        end = near if n < len(parts) - 1 and abs(near - end) <= 0.8 and near > t + 0.4 else end
+        out.append((round(t, 3), round(end, 3), "\n".join(p)))
+        t = end
+    return out
+
+
+def numbered(rows: Iterable[tuple[float, float, str]]) -> str:
     return "\n".join(f"{i}\n{clock(a)} --> {clock(b)}\n{t}\n" for i, (a, b, t) in enumerate(rows, 1))
+
+
+def width(show: Show, sh: Sheet) -> int:
+    return NARROW if show.layouts[sh.target].tall else WIDE
+
+
+def srt(sh: Sheet, wide: int = WIDE) -> str:
+    return numbered(c for s in sh.shots for a, b, t in s.lines for c in captions(a, b, t, wide))
 
 
 def script(sh: Sheet, name: str) -> str:
